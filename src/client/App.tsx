@@ -1,0 +1,446 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import {
+  IconSendOutlineMedium, IconPlusOutlineMedium as Plus, IconCloseOutlineRegular as X,
+  IconCheckOutlineMedium as Check, IconChevronDownOutlineRegular as ChevronDown,
+  IconChevronLeftOutlineRegular as ChevronLeft, IconFlatListOutlineRegular as List,
+  IconLayersOutlineRegular as Layers, IconClockOutlineRegular as History,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  ArrowRight, ArrowUpRight, Bookmark, BookmarkCheck, LoaderCircle, LockKeyhole, MessageCircle, MoonStar,
+  Newspaper, RotateCcw, Settings as SettingsIcon, Square, Sun, Sunrise,
+} from 'lucide-react'
+import { active } from '../shared.ts'
+import type { BriefroomProps, Exchange } from '../shared.ts'
+import { Cover } from './Cover.tsx'
+import { statusLabel } from './Question.tsx'
+import { issues } from './issues.ts'
+import type { Issue, Story } from './issues.ts'
+import {
+  compose, expand, hasStory, latestPlace, listStories, lookup, move, publishedKey, questionLimit,
+  releaseTime, restore, resume, sampleKey, selectionLimit, step, toggle, webLink,
+} from './reader.ts'
+import type { Entries, Place, Reader } from './reader.ts'
+import './app.css'
+import { Thread } from './Thread.tsx'
+import { Settings } from './Settings.tsx'
+import type { Target } from './Thread.tsx'
+
+type Overlay = 'issues' | 'choose' | null
+const number = (i: number) => String(i+1).padStart(2, '0')
+
+function Wordmark({ sample }: { sample: boolean }) {
+  return <div className="br-wordmark">
+    <svg width="31" height="30" viewBox="0 0 32 30" aria-hidden="true">
+      <path d="M3 7L23 1L28 22L8 28Z" fill="var(--br-mark)"/>
+      <path d="M2 7Q2 5 4 5H26V23Q26 26 28 26H5Q2 26 2 23Z" fill="var(--br-ink)" stroke="var(--br-top)" strokeWidth="1.4"/>
+      <path d="M27 10H30V23Q30 25 28.6 25T27 23Z" fill="var(--br-ink)"/>
+      <path d="M7 11H21M7 15H21M7 19H15" stroke="var(--br-top)" strokeWidth="2"/>
+    </svg>
+    <span>Briefroom</span>{sample && <small>样刊</small>}
+  </div>
+}
+
+function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const node = ref.current!
+    node.showModal()
+    return () => node.close()
+  }, [])
+  return <dialog ref={ref} className="br-dialog" aria-label={title}
+    onCancel={event => { event.preventDefault(); close() }}
+    onClick={event => { if (event.target === event.currentTarget) close() }}>
+    <div className="br-sheet">
+      <div className="br-row br-sheet-title">
+        <strong>{title}</strong><button type="button" className="br-icon" aria-label="关闭" onClick={close}><X size={19}/></button>
+      </div>
+      {children}
+    </div>
+  </dialog>
+}
+
+function Sources({ story, sample }: { story: Story; sample: boolean }) {
+  return <>{sample && <p className="br-help">样刊用于体验阅读。链接提供背景资料，模拟情节不代表实时报道。</p>}
+    {story.sources.map((s,i) => {
+      const href = webLink(s.href)
+      const info = <><span><small>{s.publisher}</small><strong>{s.title}</strong></span>
+        {s.restricted && <em><LockKeyhole size={14}/> 受限</em>}</>
+      return href ? <a className="br-line" key={i} href={href} target="_blank" rel="noopener noreferrer">{info}<ArrowUpRight size={18}/></a>
+        : <div className="br-line" key={i}>{info}</div>
+    })}
+    {!sample && story.sources.some(s => s.restricted) &&
+      <p className="br-help">标记为受限的来源可能需要登录或订阅，编辑未能核对完整原文。</p>}
+  </>
+}
+
+function saveButton(story: Story, saved: string[], onSave: (id: string) => void) {
+  const active = saved.includes(story.id)
+  return <button className="br-icon br-bookmark" aria-pressed={active} aria-label={active ? '取消收藏' : '收藏这条'}
+    title={active ? '取消收藏' : '收藏这条'} onClick={() => onSave(story.id)}>
+    <Bookmark size={18} fill={active ? 'currentColor' : 'none'}/>
+  </button>
+}
+
+function Draft({ reader, change, current, toggleId, choose, entries, submit, transfer, pending, waiting, cancel, onOpen }:{
+  reader: Reader; change: (delta: Partial<Reader>) => void; current?: Story
+  toggleId: (id: string) => void; choose: () => void
+  entries: Entries; submit: () => void; transfer: () => void; pending?: Exchange
+  waiting: boolean; cancel: () => void; onOpen: (id: string) => void
+}) {
+  const { draft, selected } = reader
+  const text = useRef<HTMLTextAreaElement>(null)
+  const focus = selected.length === 1 ? lookup(selected[0], entries)?.story : current
+  const suggestions = selected.length > 1 ? ['这几件事有什么联系？', '分别有哪些新进展？'] : focus?.questions
+  const ids = selected.length || !current ? selected : [current.id]
+  const ready = !!draft.trim() && draft.length <= questionLimit && !waiting && !pending
+  return <section className="br-draft" aria-label="追问草稿">
+    {suggestions && <div className="br-suggest">
+      <span><MessageCircle size={15}/> 追问</span>
+      {suggestions.map((q,i) => <button key={i} onClick={() => {
+        change({ draft: draft && !draft.includes(q) ? draft.trimEnd() + ' ' + q : draft || q,
+          selected: ids })
+        text.current?.focus()
+      }}>{q}</button>)}
+    </div>}
+    <div className="br-box">
+      {selected.length > 0 && <div className="br-chips">
+        {selected.map(id => {
+          const item = lookup(id, entries)
+          if (!item) return null
+          const {story, index, issue} = item
+          return <button key={id} onClick={() => toggleId(id)} aria-label={'移除' + story.label}>
+            {issue.id !== reader.place.issueId && <>{issue.date} {releaseTime(issue)}</>} {issue.edition} {number(index)} · {story.label}<X size={13}/>
+          </button>
+        })}
+      </div>}
+      <div className="br-write">
+        <button className="br-add br-icon" onClick={choose} title="选择新闻" aria-label="选择新闻"><Plus size={18}/></button>
+        <textarea aria-label="编辑追问" rows={1} placeholder={selected.length ? '想问编辑什么？' :
+          current ? '追问「' + current.label + '」…' : '询问本期内容，或点加号选择新闻…'}
+          value={draft} ref={text}
+          onKeyDown={e => {
+            if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey ||
+              e.nativeEvent.isComposing || e.keyCode === 229) return
+            e.preventDefault()
+            if (!e.repeat && ready) submit()
+          }}
+          onChange={e => {
+            const value = e.currentTarget.value
+            change({draft: value, selected: value && !draft ? ids : selected})
+          }}/>
+        {draft && <button className="br-icon" aria-label="清空草稿" title="清空草稿" onClick={() => change({ draft: '', selected: [] })}><X size={15}/></button>}
+        {pending ? <button className="br-send" disabled={waiting} onClick={event => { if (event.detail <= 1) cancel() }} title="停止回答" aria-label="停止回答">
+          <Square size={12} fill="currentColor"/>
+        </button> : <button className="br-send" disabled={!ready} onClick={submit}
+          title="发送追问（Enter）" aria-label="发送追问">
+          <IconSendOutlineMedium size={17}/>
+        </button>}
+      </div>
+    </div>
+    <div className="br-fine" role="status">
+      {draft.length > questionLimit ? `问题请控制在 ${questionLimit} 字内` : pending
+        ? pending.status === 'approval' && pending.sessionId
+          ? <button onClick={() => onOpen(pending.sessionId!)}>前往 DSH 确认 <ArrowUpRight size={13}/></button>
+          : statusLabel(pending)
+        : waiting ? '正在发送问题…' : 'Enter 发送 · Shift + Enter 换行'}
+      {!pending && <button onClick={transfer}>带到 DSH 草稿 <ArrowUpRight size={13}/></button>}
+    </div>
+  </section>
+}
+
+function useAction() {
+  const lock = useRef(false)
+  const [waiting, setWaiting] = useState(false)
+  const [error, setError] = useState('')
+  const run = async (task: () => Promise<void>) => {
+    if (lock.current) return
+    lock.current = true
+    setWaiting(true)
+    setError('')
+    try { await task() }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally {
+      lock.current = false
+      setWaiting(false)
+    }
+  }
+  return { run, waiting, error, setError }
+}
+
+function stored(key: string) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+
+const shelfKey = 'briefroom.shelf.v1'
+export function BriefroomApp(props: BriefroomProps) {
+  const [settings,setSettings] = useState(() => location.hash === '#briefroom/settings')
+  const opener = useRef<HTMLButtonElement | null>(null)
+  const back = () => {
+    setSettings(false)
+    if (location.hash === '#briefroom/settings') history.replaceState(history.state,'','#briefroom')
+    requestAnimationFrame(() => opener.current?.focus({preventScroll:true}))
+  }
+  const published = props.snapshot.issues
+  const [shelf, setShelf] = useState(() => ({ sample: stored(shelfKey) === 'sample', initial: '' }))
+  const sample = !published.length || shelf.sample
+  const catalog = sample ? issues : published
+  const switchShelf = (next: Issue) => {
+    const demo = issues.some(it => it.id === next.id)
+    try { localStorage.setItem(shelfKey, demo ? 'sample' : 'published') } catch { /* Optional preference. */ }
+    setShelf({ sample: demo, initial: next.id })
+  }
+  return <div className="br-frame">
+    <ReadingRoom key={sample ? sampleKey : publishedKey} {...props} hidden={settings}
+      configure={button=>{opener.current=button;setSettings(true)}}
+      catalog={catalog} initial={shelf.initial} switchShelf={switchShelf}/>
+    {settings && <Settings onBack={back}/>}
+  </div>
+}
+
+function EditionIcon({ issue }: { issue: Issue }) {
+  return issue.edition === '晨报' ? <Sunrise size={25}/> : issue.edition === '午报' ? <Sun size={24}/> : <MoonStar size={24}/>
+}
+
+function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, error, snapshot, catalog, initial, switchShelf, hidden, configure}:
+  BriefroomProps & { catalog: Issue[]; initial: string; switchShelf: (it: Issue) => void
+    hidden:boolean; configure:(button:HTMLButtonElement)=>void }) {
+  const sample = catalog === issues
+  const key = sample ? sampleKey : publishedKey
+  const [reader, setReader] = useState(() => {
+    const saved = restore(stored(key), catalog)
+    const target = catalog.find(it => it.id === initial)
+    return target ? move(saved, resume(saved, target), 'resume', catalog) : saved
+  })
+  const editing = useAction()
+  const asking = useAction()
+  const [overlay, setOverlay] = useState<Overlay>(null)
+  const [source, setSource] = useState<Story | null>(null)
+  const [target, setTarget] = useState<Target>({ at:'restore' })
+  const [back, setBack] = useState<{place: Place; y: number} | null>(null)
+  const [storageError, setStorageError] = useState(false)
+  const scroll = useRef<HTMLDivElement>(null)
+  const { place, saved, selected } = reader
+  const { view, index } = place
+  const issue = catalog.find(it => it.id === place.issueId)!
+  const allStories = useMemo(() => listStories(catalog), [catalog])
+  const exchanges = useMemo(() => snapshot.exchanges.filter(it => it.issueId === issue.id), [snapshot.exchanges, issue.id])
+  const pending = exchanges.find(active)
+  const approval = snapshot.exchanges.find(it => it.issueId !== issue.id && it.status === 'approval' && it.sessionId)
+  const { edition } = snapshot
+  const generating = active(edition) || editing.waiting
+  const newest = snapshot.issues[0]
+  const items = view === 'saved' ? allStories.filter(it => saved.includes(it.story.id))
+    : allStories.filter(it => it.issue.id === issue.id)
+  const instant = (y = 0) => requestAnimationFrame(() => { if (scroll.current) scroll.current.scrollTop = y })
+  const change = (patch: Partial<Reader>) => setReader(old => ({ ...old, ...patch }))
+  const toggleId = (id: string) => {
+    if (!selected.includes(id) && selected.length >= selectionLimit) {
+      setOverlay('choose')
+      return
+    }
+    change({selected: toggle(selected, id)})
+  }
+  const onSave = (id: string) => change({saved: toggle(saved, id)})
+  const thread = reader.threads[issue.id]
+  const go = (next: Place, remember = false, at: Target['at'] = 'restore') => {
+    setBack(remember ? { place, y: scroll.current?.scrollTop ?? 0 } : null)
+    setTarget({ at })
+    setReader(move(reader, next, at === 'restore' ? 'resume' : 'jump', catalog))
+    setOverlay(null)
+    instant()
+  }
+  const returnTo = () => {
+    go(back?.place ?? resume(reader, issue))
+    if (back) instant(back.y)
+  }
+  const jump = (id: string) => {
+    const target = lookup(id, allStories)
+    if (!target) return
+    go({ issueId: target.issue.id, index: target.index, view: 'story' }, true, target.index)
+  }
+  const navigate = (delta: 1 | -1) => {
+    const next = step(reader,delta,catalog)
+    if (next === reader) return
+    const appended = next.threads[issue.id].length > thread.length
+    setTarget({ at: appended ? 'reply' : next.place.view === 'finish' ? 'bottom' : next.place.index })
+    setReader(next)
+  }
+  const more = (i: number) => {
+    setTarget({at:'reply'})
+    setReader(old => expand(old, i))
+  }
+  const latest = () => {
+    setTarget({ at:'bottom' })
+    setReader(move(reader, latestPlace(issue,thread), 'jump', catalog))
+  }
+  const switchIssue = (it: Issue) => {
+    asking.setError('')
+    if (catalog.some(item => item.id === it.id)) go(resume(reader, it))
+    else switchShelf(it)
+  }
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify(reader)) }
+    catch { setStorageError(true) }
+  }, [key, reader])
+  useEffect(() => {
+    const handle = (e: KeyboardEvent) => {
+      if (hidden || !scroll.current?.getClientRects().length || overlay || source || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.repeat) return
+      const node = e.target as HTMLElement | null
+      if (node?.closest('input,textarea,select,[contenteditable="true"],[role="textbox"]')) return
+      if (node && node !== document.body && !scroll.current.contains(node)) return
+      if ((view === 'story' || (view === 'finish' && e.key === 'ArrowLeft')) && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+        e.preventDefault()
+        navigate(e.key === 'ArrowRight' ? 1 : -1)
+      }
+    }
+    window.addEventListener('keydown', handle)
+    return () => window.removeEventListener('keydown', handle)
+  })
+  const close = () => { setOverlay(null); setSource(null) }
+  const over = view === 'overview'
+  const done = view === 'finish'
+  const library = view === 'saved'
+  const chat = !over && !library
+  const replyTo = reader.context[issue.id]?.replyTo ?? (done ? undefined : index)
+  const current = chat && replyTo !== undefined ? issue.stories[replyTo] : undefined
+  const submit = (repeat?: Exchange) => {
+    if (pending || asking.waiting) return
+    const question = repeat?.question ?? reader.draft.trim()
+    const storyIds = repeat?.storyIds ?? selected
+    if (!question || question.length > questionLimit) return
+    void asking.run(async () => {
+      if (!chat) go(resume(reader, issue), true, 'bottom')
+      else setTarget({ at:'bottom' })
+      await onQuestion({ issueId: issue.id, storyIds, question, after: thread.length })
+      // A delayed acknowledgement must not discard a newer draft or selection.
+      if (!repeat) setReader(old => old.draft === reader.draft && old.selected === selected
+        ? { ...old, draft:'', selected:[] } : old)
+    })
+  }
+  const transfer = (item?: Exchange) => {
+    const ids = item?.storyIds ?? (selected.length || !current || reader.draft ? selected : [current.id])
+    const text = item ? `读者提问\n${item.question}\n\n编辑回答\n${item.answer}` : reader.draft
+    onAsk(compose(ids, text, catalog, issue))
+  }
+  const draft = <Draft reader={reader} change={change} current={current} entries={allStories} toggleId={toggleId}
+    choose={() => setOverlay('choose')} transfer={() => transfer()} submit={() => submit()} pending={pending}
+    waiting={asking.waiting} onOpen={onOpen} cancel={() => pending && asking.run(() => onCancel(pending.id))}/>
+  const generate = () => { if (!generating) void editing.run(onGenerate) }
+  const fault = error || editing.error || asking.error
+
+  return <div className={chat ? 'br-room br-chat' : 'br-room'} lang="zh-CN" ref={scroll} inert={hidden}>
+    <header className="br-mast">
+      <Wordmark sample={sample}/>
+      <nav>
+        <button className="br-generate" aria-label="生成一期" title="生成一期" disabled={generating} onClick={generate}>
+          {generating ? <LoaderCircle size={16} className="br-spinner"/> : <Newspaper size={16}/>}{generating ? '采编中' : '生成一期'}
+        </button>
+        <button aria-label="切换简报" onClick={() => setOverlay('issues')}><History size={16}/>切换简报<ChevronDown size={14}/></button>
+        <button aria-label="我的收藏" aria-pressed={library} onClick={() => library ? returnTo() : go({...place, view:'saved'},true)}>
+          <Bookmark size={16} fill={library ? 'currentColor' : 'none'}/>我的收藏
+        </button>
+        <button className="br-icon" aria-label="简报室设置" title="简报室设置" onClick={e=>configure(e.currentTarget)}><SettingsIcon size={17}/></button>
+      </nav>
+    </header>
+    <main className="br-body">
+      {edition && edition.status !== 'completed' ? <div className="br-notice" role="status">
+        <span>{statusLabel(edition, true)}{edition.error && ' · ' + edition.error}</span>
+        {edition.sessionId && <button onClick={() => onOpen(edition.sessionId!)}>
+          {edition.status === 'approval' ? '处理确认' : '查看采编'}<ArrowUpRight size={14}/></button>}
+        {active(edition) ? <button disabled={editing.waiting} onClick={() => editing.run(() => onCancel(edition.attemptId ?? edition.id))}>停止采编</button>
+          : <button disabled={generating} onClick={() => editing.run(() => onGenerate(edition.attemptId ?? edition.id))}>
+            <RotateCcw size={14}/>重试采编</button>}
+      </div> : newest && newest.id !== issue.id && <div className="br-notice" role="status">
+        <span>{newest.date} · {newest.edition} {releaseTime(newest)} 已发布</span>
+        <button onClick={() => switchIssue(newest)}>打开最新一期<ArrowRight size={14}/></button>
+      </div>}
+      {approval?.sessionId && <div className="br-notice" role="status">
+        <span>另一期的追问正在等待确认</span>
+        <button onClick={() => onOpen(approval.sessionId!)}>前往 DSH 确认<ArrowUpRight size={14}/></button>
+      </div>}
+      {fault && <div className="br-notice" role="alert"><span>{fault}</span>
+        {!error && <button aria-label="关闭提示" onClick={() => { asking.setError(''); editing.setError('') }}><X size={15}/></button>}
+      </div>}
+      {(back || library) && <button className="br-back" onClick={returnTo}>
+        <ChevronLeft size={16}/>{back?.place.view === 'saved' ? '返回收藏' : back?.place.view === 'overview' ? '返回速览' : '返回阅读'}
+      </button>}
+      {storageError && <div role="status">当前浏览器无法保存阅读进度。</div>}
+      <section className="br-row br-heading">
+        <div>
+          <h1>{library ? <><BookmarkCheck/>我的收藏</> : <>
+            <EditionIcon issue={issue}/>
+            {!chat && sample && issue.greeting?.trim() && <>{issue.greeting}<span className="br-head-divider"/></>} {issue.date} · {issue.edition}
+          </>}</h1>
+          <div className="br-meta">{library ? `已收藏 ${saved.length} 条${sample ? '样刊' : ''}报道` :
+            <>{issue.day} {releaseTime(issue)}<b/> {issue.stories.length} 条新闻 <b/> 约 {issue.minutes} 分钟</>}
+          </div>
+        </div>
+        {!library && <div className="br-mode" role="group" aria-label="阅读方式">
+          <button aria-pressed={!over} onClick={() => { if (over) go(resume(reader, issue)) }}><Layers size={15}/>逐条</button>
+          <button aria-pressed={over} onClick={() => { if (!over) go({...place, view:'overview'}) }}><List size={16}/>速览</button>
+        </div>}
+      </section>
+      {!library && !over && <div className="br-progress" aria-label="本期进度">
+        <div>{issue.stories.map((item,i) => <button key={item.id} title={item.title}
+          aria-label={`第 ${i+1} 条，${item.title}`} aria-current={i === index && !done ? 'step' : undefined}
+          onClick={() => go({...place, index:i, view:'story'}, false, i)} data-lit={hasStory(thread,i)}/>)}</div>
+        <span aria-live="polite">{number(index)} <em>/ {number(issue.stories.length-1)}</em></span>
+      </div>}
+      {chat && <Thread key={issue.id} issue={issue} thread={thread} index={index} done={done}
+        sample={sample} exchanges={exchanges} actions={{ entries: allStories, onOpen, retry: submit, transfer, busy: !!pending || asking.waiting }}
+        target={target} jump={jump} source={setSource} more={more} next={() => navigate(1)} latest={latest}
+        bookmark={item => saveButton(item, saved, onSave)}
+        select={item => toggleId(item.id)} selected={selected}
+        review={() => go({...place, view:'overview'})}
+        reread={() => go({...place, index:0, view:'story'}, false, 0)}>
+        {draft}
+      </Thread>}
+      {!sample && over && issue.greeting?.trim() && <p className="br-overview-intro">{issue.greeting}</p>}
+      {(over || library) && <section className="br-paper br-stack">
+        {!items.length && <div className="br-empty"><Bookmark size={36}/><h2>还没有收藏</h2>
+          <p>点一下新闻标题旁的书签，就能在这里找到它。</p>
+          <button className="br-main" onClick={returnTo}>继续阅读 <ArrowRight size={16}/></button></div>}
+        {items.map(({story:entry, index:i, issue:edition}) => <div key={entry.id} className="br-preview">
+          <button className="br-preview-link" onClick={() => jump(entry.id)}>
+            {sample && <span className="br-thumb"><Cover scene={entry.cover} thumbnail/></span>}
+            <span><small>{library ? edition.date+' '+edition.edition : number(i)} · {entry.topic}
+              {entry.correction ? ' · 已更正' : entry.update ? ' · 后续' : ''}</small>
+              <strong>{entry.title}</strong><span>{entry.intro}</span>
+            </span>
+          </button>
+          {saveButton(entry, saved, onSave)}
+        </div>)}
+      </section>}
+      {(over || (library && items.length > 0)) && draft}
+    </main>
+    {overlay === 'issues' && <Sheet title="切换简报" close={close}>
+      {[...snapshot.issues,...issues].map(it => {
+        const sessionId = 'sessionId' in it && it.sessionId
+        return <div key={it.id} className="br-issue-row">
+          <button className="br-line" onClick={() => switchIssue(it)}>
+            <EditionIcon issue={it}/>
+            <span><strong>{issues.includes(it) && '样刊 · '}{it.date} · {it.edition} {releaseTime(it)}</strong>
+              <small>{it.day} · {it.stories.length} 条新闻 · 约 {it.minutes} 分钟</small></span>
+            {it.id === issue.id && <Check size={19}/>}
+          </button>
+          {typeof sessionId === 'string' && <button className="br-icon" title="查看采编"
+            aria-label={`查看采编 · ${it.date} ${it.edition} ${releaseTime(it)}`}
+            onClick={() => { close(); onOpen(sessionId) }}><ArrowUpRight size={17}/></button>}
+        </div>
+      })}
+      <p className="br-help">样刊与正式简报分开阅读，进度保存在本浏览器。</p>
+    </Sheet>}
+    {source && <Sheet title="来源与背景资料" close={close}><Sources story={source} sample={sample}/></Sheet>}
+    {overlay === 'choose' && <Sheet title="选择要追问的新闻" close={close}>
+      {allStories.map(({story: item, issue: it, index:i}) => <label className="br-pick" key={item.id}>
+        <input type="checkbox" checked={selected.includes(item.id)} disabled={selected.length >= selectionLimit && !selected.includes(item.id)} onChange={() => toggleId(item.id)}/>
+        <small>{!sample && <>{it.date} {releaseTime(it)}<br/></>}{it.edition} {number(i)}</small><span>{item.title}</span>
+      </label>)}
+      {selected.length >= selectionLimit && <p className="br-help">一次最多选择 {selectionLimit} 条报道。</p>}
+      <div className="br-row br-sheet-foot"><button onClick={() => change({selected:[]})}>清空选择</button>
+        <button className="br-main" onClick={close}>完成{selected.length ? ` · ${selected.length}` : ''}</button>
+      </div>
+    </Sheet>}
+  </div>
+}

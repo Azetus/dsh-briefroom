@@ -1,0 +1,182 @@
+import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import { z } from 'zod'
+import { personas, resolveSettings } from '../settings.ts'
+import type { SettingsCatalog, SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
+import { SettingsError, settingsFieldsSchema, settingsSlotSchema } from './settings.ts'
+import type { SettingsService } from './settings.ts'
+
+const persona = settingsFieldsSchema.shape.persona.unwrap().partial({text:true})
+const fields = settingsFieldsSchema.extend({persona:persona.optional()})
+const timing = settingsSlotSchema.pick({name:true,time:true,timeZone:true,days:true}).partial()
+const actions = ['list','get','update','create','pause','resume','delete','reset'] as const
+
+// One flat object for DSH's tool registry. The same validator enforces action-
+// specific requirements before any read/modify/write operation.
+export const settingsActionSchema = z.strictObject({
+  action:z.enum(actions),
+  target:z.string().trim().min(1).max(128).optional()
+    .describe('全局用 global，时段优先用 list 返回的 id，也可用唯一名称。create 不填。'),
+  version:z.number().int().nonnegative().optional().describe('写入必须使用最新查询返回的 version。'),
+  fields:fields.optional().describe('仅提供用户要更改的字段。数组整体替换，追加时先读已有值。'),
+  slot:timing.optional().describe('时段草稿。新建需 name 和 HH:mm 的 time。days 为周一到周日 1–7，timeZone 为 IANA 时区。'),
+  reset:z.array(settingsFieldsSchema.keyof()).min(1).optional().describe('仅 reset 使用，列出要恢复默认或继承的字段。'),
+}).superRefine((request,ctx) => {
+  const {action,target,version,fields,slot,reset} = request
+  const fail = (message:string) => ctx.addIssue({code:'custom',message})
+  if (action!=='get' && action!=='list') {
+    if (version===undefined) fail('先查询最新版本，再提供 version。')
+    if (action!=='create' && !target) fail('请明确全局或时段目标 target。')
+  }
+  if (action==='create') {
+    if (target) fail('新建时段时请在 slot 中提供名称，不填写 target。')
+    if (!slot?.name || !slot.time) fail('新建时段需要 slot.name 和 slot.time。')
+  } else if (action==='update') {
+    if (target==='global' && slot) fail('全局设置不接受时段参数。')
+    if (!Object.keys(fields ?? {}).length && !Object.keys(slot ?? {}).length) fail('请选择要更新的设置或时段字段。')
+  } else if (fields || slot) fail('只有 create 和 update 可提供 fields 或 slot。')
+  if (fields?.persona?.preset==='custom' && fields.persona.text===undefined) fail('自定义风格需要 persona.text。')
+  if ((action==='reset') !== !!reset) fail('请仅在 reset 时提供非空的 reset 字段列表。')
+  if (target==='global' && (action==='pause' || action==='resume' || action==='delete')) {
+    fail('请选择具体时段。恢复全局默认请使用 reset 并列明字段。')
+  }
+})
+
+function summary(doc: SettingsDocument, slot: SettingsSlot) {
+  const {id,name,time,timeZone,days,schedule} = slot
+  const {regions,topics,scope} = resolveSettings(doc.global,slot.overrides)
+  return {
+    id,name,time,timeZone,days,regions,topics,scope,
+    state:!schedule ? 'draft' : schedule.enabled ? 'enabled' : 'paused',
+    nextAt:schedule?.enabled ? schedule.nextAt ?? null : null,
+  }
+}
+
+type Summary = ReturnType<typeof summary>
+interface Result {
+  ok:boolean
+  status:'ok'|'saved'|'unchanged'|'deleted'|'invalid'|'not_found'|'ambiguous'|'conflict'|'unavailable'|'failed'
+  version:number
+  message?:string
+  target?:string
+  catalog?:SettingsCatalog
+  slots?:Summary[]
+  matches?:Summary[]
+  slot?:Summary
+  effective?:SettingsFields
+  fields?:Partial<SettingsFields>
+}
+
+function find(doc:SettingsDocument, target:string) {
+  const id = doc.slots.find(s=>s.id===target)
+  return id ? [id] : doc.slots.filter(s=>s.name===target)
+}
+
+function readback(doc:SettingsDocument, catalog:SettingsCatalog, slot?:SettingsSlot) {
+  return {
+    version:doc.version, target:slot?.id ?? 'global', catalog,
+    ...(slot ? {slot:summary(doc,slot)} : {}),
+    fields:slot?.overrides ?? doc.global,
+    effective:resolveSettings(doc.global,slot?.overrides),
+  }
+}
+
+function conflict(doc:SettingsDocument, catalog:SettingsCatalog, target?:string):Result {
+  const matches = target && target!=='global' ? find(doc,target) : []
+  const current = target && (target==='global' || matches.length===1)
+    ? readback(doc,catalog,matches[0]) : {slots:doc.slots.map(s=>summary(doc,s))}
+  return {...current,ok:false,status:'conflict',version:doc.version,
+    message:'其他位置已更新设置，本次未保存。请核对最新值，涉及同一字段的改动需向读者确认。'}
+}
+
+function patch(input: z.infer<typeof fields> = {}):Partial<SettingsFields> {
+  const {persona,...rest} = input
+  if (!persona) return rest
+  return {...rest,persona:{preset:persona.preset,text:persona.text ?? personas[persona.preset].text}}
+}
+
+// C1 supports offline editing. Check an explicit model change against the
+// available directory without blocking unrelated edits to a stale selection.
+function modelCheck(doc:SettingsDocument, id:string|undefined, catalog:SettingsCatalog) {
+  const effective = resolveSettings(doc.global,doc.slots.find(s=>s.id===id)?.overrides)
+  const model = effective.model ?? catalog.current
+  if (!catalog.models.length || !model) return {warning:'模型目录或宿主默认值不可用，尚未核实模型和档位。'}
+  const entry = catalog.models.find(m=>m.provider===model.provider && m.model===model.model)
+  if (!entry) return {error:'未在当前目录找到模型，请按 catalog.models 的 provider 和 model 选择。'}
+  if (effective.effort && !entry.efforts.includes(effective.effort)) {
+    return {error:'所选模型不支持该思考强度，请按目录改用支持的档位或将 effort 设为 null。'}
+  }
+  return {}
+}
+
+export async function settingsAction(
+  service:SettingsService, input:unknown, catalog:SettingsCatalog, signal:AbortSignal,
+):Promise<Result> {
+  signal.throwIfAborted()
+  const doc = service.read()
+  const {version} = doc
+  const parsed = settingsActionSchema.safeParse(input)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    const message = issue.code==='custom' ? issue.message :
+      '请检查参数 '+(issue.path.join('.') || '和允许的字段')+'。本次未保存。'
+    return {ok:false,status:'invalid',version,message}
+  }
+  const {action,target,fields,slot,reset} = parsed.data
+  const global = target===undefined || target==='global'
+  const matches = global ? [] : find(doc,target)
+  if (action==='list') return {ok:true,status:'ok',version,
+    slots:(global ? doc.slots : matches).map(s=>summary(doc,s)),catalog}
+  if (action!=='get' && version!==parsed.data.version) return conflict(doc,catalog,target)
+  if (!global && !matches.length) return {ok:false,status:'not_found',version,
+    slots:doc.slots.map(s=>summary(doc,s)),message:'未找到此时段，请查询并确认目标。'}
+  if (matches.length>1) return {ok:false,status:'ambiguous',version,
+    matches:matches.map(s=>summary(doc,s)),message:'有重名时段，请向读者核对时间和范围后按 id 操作。'}
+  const current = matches[0]
+  if (action==='get') return {ok:true,status:'ok',...readback(doc,catalog,current)}
+  if (action==='pause' || action==='resume' || (current?.schedule && (slot || action==='delete'))) {
+    return {ok:false,status:'unavailable',...readback(doc,catalog,current),
+      message:'尚未接入 DSH 定时调度。本次未修改出刊时间、启停状态或任务。'}
+  }
+
+  const next = structuredClone(doc)
+  let id = current?.id
+  if (action==='create') {
+    if (doc.slots.length>=20) return {ok:false,status:'invalid',version,message:'时段已达 20 个上限，本次未创建。'}
+    id = randomUUID()
+    next.slots.push({
+      id,name:slot!.name!,time:slot!.time!,days:slot?.days ?? [1,2,3,4,5,6,7],
+      timeZone:slot?.timeZone ?? catalog.timeZone,overrides:patch(fields),
+    })
+  } else if (action==='delete') {
+    next.slots = next.slots.filter(s=>s.id!==id)
+  } else {
+    const edited = next.slots.find(s=>s.id===id)
+    if (edited && slot) Object.assign(edited,slot)
+    const dest = edited?.overrides ?? next.global
+    for (const key of reset ?? []) delete dest[key]
+    Object.assign(dest,patch(fields))
+  }
+  const check = fields && ('model' in fields || 'effort' in fields) ? modelCheck(next,id,catalog) : {}
+  if (check.error) return {ok:false,status:'invalid',version,message:check.error,catalog}
+  if (isDeepStrictEqual(doc,next)) {
+    return {ok:true,status:'unchanged',...readback(doc,catalog,current),...(check.warning ? {message:check.warning} : {})}
+  }
+
+  signal.throwIfAborted()
+  try {
+    const saved = await service.update(next,signal)
+    if (action==='delete') return {ok:true,status:'deleted',version:saved.version,target:id,
+      slots:saved.slots.map(s=>summary(saved,s)),message:'已删除时段草稿。'}
+    const updated = saved.slots.find(s=>s.id===id)
+    const message = updated && !updated.schedule ? '已保存时段草稿，不会自动出刊。' : '设置已保存，暂不影响实际采编。'
+    return {ok:true,status:'saved',...readback(saved,catalog,updated),message:message+(check.warning ?? '')}
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof SettingsError) {
+      if (error.status===409) return conflict(service.read(),catalog,target)
+      return {ok:false,status:'invalid',version,message:error.message}
+    }
+    return {ok:false,status:'failed',version,message:'未能确认保存结果，请先重新查询。'}
+  }
+}

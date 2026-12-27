@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { SettingsData, SettingsDocument, SettingsUpdate } from '../settings.ts'
+import { mergeDraft, same, validateDraft } from './settings-draft.ts'
+import type { Draft } from './settings-draft.ts'
+
+class Conflict extends Error {}
+
+async function request(signal: AbortSignal, since?: number, patch?: SettingsUpdate): Promise<SettingsData | undefined> {
+  const res = await fetch('briefroom/settings' + (since === undefined ? '' : '?since=' + since), {
+    method:patch ? 'POST' : 'GET', credentials:'same-origin', cache:'no-store', signal,
+    headers:{'X-Briefroom':'1', ...(patch ? {'Content-Type':'application/json'} : {})},
+    body: patch ? JSON.stringify(patch) : undefined,
+  })
+  if (res.status === 204 && !patch) return
+  if (!res.headers.get('content-type')?.includes('application/json')) throw new Error('请检查 DSH 登录和插件状态。')
+  const result = await res.json()
+  if (res.status === 409) throw new Conflict(result.error)
+  if (!res.ok || !result.document || !result.catalog) throw new Error(result.error || '设置读取失败。')
+  return result
+}
+
+// DSH may unmount the bundle page or reader when switching panels. Keep
+// unsaved work in this window only. Neither entrance can save the other's draft.
+const drafts = new Map<string,Draft>()
+
+export function useSettings(entry: 'reader' | 'plugin') {
+  const [data, setData] = useState<SettingsData>()
+  const [draft, setDraft] = useState<Draft | undefined>(() => drafts.get(entry))
+  const [error, setError] = useState('')
+  const [offline, setOffline] = useState('')
+  const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const reading = useRef<AbortController | null>(null)
+  const busy = useRef(false)
+  const version = useRef<number | undefined>(undefined)
+  const mounted = useRef(false)
+  const receive = (next: SettingsData) => {
+    setData(next)
+    version.current = next.document.version
+    setOffline('')
+  }
+  const refresh = useCallback(async (full = true) => {
+    if (busy.current) return
+    if (!full && (reading.current || document.hidden)) return
+    reading.current?.abort()
+    const ctrl = new AbortController()
+    reading.current = ctrl
+    try {
+      const next = await request(AbortSignal.any([ctrl.signal,AbortSignal.timeout(15000)]),full ? undefined : version.current)
+      if (ctrl.signal.aborted) return
+      if (next) receive(next)
+      else setOffline('')
+    } catch (e) {
+      if (!ctrl.signal.aborted) setOffline(e instanceof TypeError || e instanceof DOMException
+        ? '连接已中断，正在重试。' : (e as Error).message)
+    } finally {
+      if (reading.current === ctrl) reading.current = null
+    }
+  },[])
+  useEffect(() => {
+    mounted.current = true
+    let round = 0
+    const resume = () => { if (!document.hidden) void refresh() }
+    void refresh()
+    const timer = setInterval(() => { if (!document.hidden) void refresh(++round % 8 === 0) },4000)
+    window.addEventListener('online',resume)
+    window.addEventListener('focus',resume)
+    document.addEventListener('visibilitychange',resume)
+    return () => {
+      mounted.current = false
+      reading.current?.abort()
+      clearInterval(timer)
+      window.removeEventListener('online',resume)
+      window.removeEventListener('focus',resume)
+      document.removeEventListener('visibilitychange',resume)
+    }
+  },[refresh])
+  useEffect(() => {
+    if (!draft) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true }
+    window.addEventListener('beforeunload',warn)
+    return () => window.removeEventListener('beforeunload',warn)
+  },[draft])
+  useEffect(() => {
+    if (!saved) return
+    const timer = setTimeout(()=>setSaved(false),3000)
+    return () => clearTimeout(timer)
+  },[saved])
+
+  const latest = data?.document
+  const doc = draft?.mine ?? latest
+  const conflict = draft && latest && !same(draft.base,latest) ? mergeDraft(draft,latest) : undefined
+  const issue = doc && validateDraft(doc)
+  const change = (mine?: SettingsDocument, base = draft?.base ?? latest) => {
+    if (busy.current) return
+    const next = mine && base && !same(mine,base) ? {base,mine} : undefined
+    if (next) drafts.set(entry,next)
+    else drafts.delete(entry)
+    setDraft(next)
+    setError('')
+    setSaved(false)
+  }
+  async function save() {
+    if (!draft || !latest || busy.current || issue || conflict) return
+    busy.current = true
+    reading.current?.abort()
+    setSaving(true)
+    setError('')
+    try {
+      const {mine,base} = draft
+      const update: SettingsUpdate = {version:base.version}
+      if (!same(mine.global,base.global)) update.global = mine.global
+      if (!same(mine.slots,base.slots)) update.slots = mine.slots
+      const next = await request(AbortSignal.timeout(20000),undefined,update)
+      if (!next) throw new Error('未收到保存回执。')
+      if (drafts.get(entry) === draft) drafts.delete(entry)
+      if (!mounted.current) return
+      receive(next)
+      setDraft(undefined)
+      setSaved(true)
+    } catch (e) {
+      if (!mounted.current) return
+      if (!(e instanceof Conflict)) setError(e instanceof TypeError || e instanceof DOMException
+        ? '尚未确认保存结果，重新连接后请核对。' : (e as Error).message)
+    } finally {
+      busy.current = false
+      if (mounted.current) { setSaving(false); void refresh() }
+    }
+  }
+  return { doc, catalog:data?.catalog, dirty:!!draft, change, issue, conflict,
+    merge:()=>change(conflict?.result,latest), save, saving, saved, offline, error, refresh }
+}

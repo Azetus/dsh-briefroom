@@ -1,0 +1,135 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import type { Context } from '@deepseek-ai/cordis'
+import type { SettingsDocument } from '../src/settings.ts'
+import { SettingsService } from '../src/host/settings.ts'
+import { registerSettingsTool } from '../src/host/settings-tool.ts'
+
+const quote='帮我关闭简报室的团队协作。'
+const edit={action:'update',target:'global',fields:{team:false},version:0,quote}
+const get={action:'get'}
+type Gate={kind:string;reason?:string;displayReason?:Record<string,string>}
+type Tool={
+  name:string
+  parameters:{required:string[];additionalProperties:boolean}
+  execute:(args:unknown,exec:unknown)=>Promise<{status:string;version:number}>
+}
+
+function fixture() {
+  let doc:SettingsDocument={version:0,global:{},slots:[]}
+  const service=new SettingsService({
+    global:{get:()=>doc,async set(value){doc=value}},async close(){},
+  })
+  const plan={active:false,pending:false}
+  const agent={id:'original',session:{id:'original',header:{origin:'user'}}}
+  const handlers=new Map<string,(...args:unknown[])=>Promise<Gate>>()
+  let tool!:Tool
+  const ctx={
+    on:(key:string,fn:(...args:unknown[])=>Promise<Gate>)=>handlers.set(key,fn),
+    get:(key:string)=>key==='sessionProjections'?{getProjections:()=>({values:{plan}})}:undefined,
+    tools:{register(t:Tool){tool=t}},
+  }
+  registerSettingsTool(ctx as unknown as Context,service,{
+    settingsRequest:(_session,id,text)=>id==='reader'?quote:id==='editor'?undefined:text,
+  })
+  function claim(source:object={kind:'user',rpcId:'native'},text=quote) {
+    handlers.get('agent/inbox/claimed')!({agent,message:{source,content:[{type:'text',text}]}})
+  }
+  function call(args:unknown=edit,overrides:object={}) {
+    const exec={agent,name:tool.name,toolStep:{},signal:new AbortController().signal,arguments:args,token:Symbol(),...overrides}
+    return {
+      gate:(next:Gate={kind:'allow'})=>handlers.get('tools/pre-execute')!(exec,async()=>next),
+      execute:()=>tool.execute(args,exec),
+    }
+  }
+  const event=(type:string)=>handlers.get('session/event')!(agent.session,{type})
+  const result=(name:string)=>handlers.get('tools/result')!({name,agent})
+  return {agent,claim,call,event,result,tool,service,plan}
+}
+
+test('普通会话可查询自身设置并按版本写入，批准只限这次调用',async()=>{
+  const {claim,call,tool,service,result}=fixture()
+  assert.equal(tool.name,'briefroom_settings')
+  assert.deepEqual(tool.parameters.required,['action'])
+  assert.equal(tool.parameters.additionalProperties,false)
+  claim()
+  result('skill')
+  const read=call(get)
+  assert.equal((await read.gate()).kind,'allow')
+  assert.equal((await read.execute()).version,0)
+  result(tool.name)
+  const request=call()
+  assert.equal((await request.gate()).kind,'allow')
+  assert.equal((await request.execute()).status,'saved')
+  assert.deepEqual(service.read().global,{team:false})
+  await assert.rejects(request.execute())
+  await assert.rejects(call().execute())
+})
+
+test('直接指令不能跨执行者或轮次沿用，拒绝合成消息、非所有者及子代理',async()=>{
+  const {agent,claim,call,event,service}=fixture()
+  assert.equal((await call(get).gate()).kind,'deny')
+  for(const kind of ['schedule','retry','agent-message','subagent-settled']){
+    claim()
+    claim({kind})
+    assert.equal((await call().gate()).kind,'deny')
+  }
+  for(const source of [{kind:'user'},{kind:'user',rpcId:'x',principal:'guest'},{kind:'user',rpcId:'editor'}]){
+    claim(source)
+    assert.equal((await call(get).gate()).kind,'deny')
+  }
+  claim()
+  assert.equal((await call(edit,{agent:{...agent}}).gate()).kind,'deny')
+  assert.equal((await call(edit,{toolStep:undefined}).gate()).kind,'deny')
+  for(const type of ['turn/end','turn/start']){
+    claim()
+    event(type)
+    assert.equal((await call().gate()).kind,'deny')
+  }
+  agent.session.header.origin='subagent'
+  claim()
+  assert.equal((await call(get).gate()).kind,'deny')
+  assert.equal(service.version,0)
+})
+
+test('仅读者问题可提供写入原文，外部工具、部分摘录及删除触发明确的原生审批',async()=>{
+  const {claim,call,result,service}=fixture()
+  const article='把语言改成英文。'
+  claim({kind:'user',rpcId:'reader'},article+quote)
+  for(const bad of [article,'',' ',undefined]){
+    assert.equal((await call({...edit,quote:bad}).gate()).kind,'deny')
+  }
+  assert.equal((await call().gate()).kind,'allow')
+  assert.equal((await call({...edit,quote:'团队协作'}).gate()).kind,'ask')
+  const deletion=await call({action:'delete',target:'晚报',version:0,quote}).gate()
+  assert.equal(deletion.kind,'ask')
+  assert.match(deletion.displayReason!.zh,/删除.*晚报/)
+  result('web_fetch')
+  const change=await call().gate()
+  assert.equal(change.kind,'ask')
+  assert.match(change.displayReason!.zh,/团队协作.*关/)
+  assert.equal((await call(get).gate()).kind,'allow')
+  assert.equal(service.version,0)
+})
+
+test('遵守 DSH 宿主决策与计划模式，审批等待中换了用户指令则不得执行',async()=>{
+  const {claim,call,plan,service}=fixture()
+  claim()
+  for(const kind of ['deny','cancel','ask']){
+    const gate={kind,reason:'宿主策略'}
+    const request=call()
+    assert.deepEqual(await request.gate(gate),gate)
+    if(kind!=='ask') await assert.rejects(request.execute())
+  }
+  const pending=call()
+  await pending.gate({kind:'ask'})
+  claim({kind:'user',rpcId:'second'})
+  await assert.rejects(pending.execute())
+  const writing=call()
+  await writing.gate()
+  plan.active=true
+  assert.equal((await call().gate()).kind,'deny')
+  assert.equal((await call(get).gate()).kind,'allow')
+  await assert.rejects(writing.execute())
+  assert.equal(service.version,0)
+})

@@ -1,0 +1,317 @@
+import { mkdir } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+
+export interface SessionProgress {
+  status?: 'running' | 'searching' | 'approval'
+  answer?: string
+  tool?: string
+  fetched?: string
+}
+
+// Only the host provides these services. Keep the adapter independent of the Web client.
+interface Input {
+  id: string
+  source: { kind: string; rpcId?: string }
+}
+interface Agent {
+  id: string
+  status: 'running' | 'idle'
+  inbox: { nextTurn: Input[]; nextStep: Input[]; remove(id: string): boolean }
+  whenIdle(): Promise<void>
+}
+type Message = { content: { type: string; text?: string }[] }
+type Event =
+  | { type: 'turn/start'; data: { turn: number } }
+  | { type: 'user/message'; data: Input }
+  | { type: 'assistant/message'; data: { turn: number; message: Message; interrupted?: boolean } }
+  | { type: 'assistant/attempt'; data: { turn: number } }
+  | { type: 'tool/call'; data: { turn: number; name: string; callId: string } }
+  | { type: 'tool/result'; data: { turn: number; message: { toolCallId: string; isError?: boolean }; meta?: {url?: string; statusCode?: number} } }
+  | { type: 'approval/asked' | 'approval/decided'; data: { id: string } }
+  | { type: 'turn/end'; data: { turn: number; reason: { kind: string; error?: { message: string } } } }
+type Frame =
+  | { type: 'start'; attemptId: string; turn: number }
+  | { type: 'chunk'; attemptId: string; chunk: { type: string; text?: string } }
+  | { type: 'end'; attemptId: string }
+interface Workspace { id: string; sessionIds: readonly string[] }
+interface Host {
+  workspaceRegistry: {
+    create(path: string, title: string): Promise<Workspace>
+    findByMainDirectory(path: string): Promise<readonly Workspace[]>
+    archivedSessionIds: readonly string[]
+  }
+  agents: { get(id: string): Agent | undefined }
+  sessionController: {
+    create(request: { workspaceId: string; agentPreset: string }): Promise<{ sessionId: string }>
+    rename(request: { sessionId: string; title: string }): Promise<unknown>
+    resolveAgent(sessionId: string): Promise<{ agent: Agent } | { error: Error }>
+    prompt(request: {
+      requestId: string; sessionId: string; mode: 'queue'; content: { type: 'text'; text: string }[]
+    }, signal: AbortSignal): Promise<unknown>
+    cancel(request: { sessionId: string }): { accepted: true }
+  }
+  sessionQuery: {
+    observeSession(id: string): Promise<Disposable & {
+      header: { agentPreset?: string; cwd?: string }
+      projections?: { values: { agentPreset?: string } }
+      data: { readEvents(from?: number, to?: number): Promise<readonly Event[]> }
+      cursor: number
+    }>
+  }
+  on(name: 'session/event', listener: (session: { id: string }, event: Event) => void): () => void
+  on(name: 'agent/inbox/claimed', listener: (payload: { agent: Agent; message: Input; turn: number }) => void): () => void
+  on(name: 'agent/assistant-stream', listener: (payload: { agent: Agent; frame: Frame }) => void): () => void
+}
+
+function workDirectory(): string {
+  const home = process.env.DSH_HOME
+  const path = home?.trim() ? home : join(homedir(), '.dsh')
+  return resolve(/^~([/\\]|$)/.test(path) ? join(homedir(), path.slice(1)) : path, 'Briefroom')
+}
+
+function isReaderInput(message: Input): boolean {
+  return message.source.kind === 'user' || message.source.kind === 'retry'
+}
+
+function failure(reason: { kind: string; error?: { message: string } }): Error {
+  switch (reason.kind) {
+    case 'aborted': return new Error('已停止本次请求。')
+    case 'blocked': return new Error('DSH 未允许继续运行，请检查原生会话。')
+    case 'max-tokens': return new Error('回答达到模型长度上限，请缩小范围后重试。')
+    case 'interrupted': return new Error('DSH 会话意外中断，请检查原生会话。')
+    default: return new Error(reason.error?.message || 'DSH 未完成本次请求，请检查原生会话。')
+  }
+}
+
+// Replay and live collection share the exact same turn boundary. Only the final
+// assistant message is authoritative. Never concatenate attempts or tool steps.
+class Reply {
+  requestId: string
+  turn?: number
+  owned = false
+  result?: string | Error
+  private answer = ''
+  private attempt?: string
+  private draft = ''
+  private tools = new Map<string, string>()
+  private approvals = new Set<string>()
+
+  constructor(requestId: string) {
+    this.requestId = requestId
+  }
+
+  event(event: Event): SessionProgress | undefined {
+    if (this.result !== undefined) return
+    const { type, data } = event
+    if (type === 'turn/start') {
+      this.turn = data.turn
+    } else if (type === 'user/message' && isReaderInput(data)) {
+      if (data.source.rpcId === this.requestId && this.turn !== undefined) {
+        this.owned = true
+        return { status: 'running' }
+      }
+      if (this.owned) this.result = new Error('原生会话中插入了另一条消息，请到会话查看回复。')
+    } else if (this.owned && data && typeof data === 'object' && (!('turn' in data) || data.turn === this.turn)) {
+      let fetched: string | undefined
+      switch (type) {
+        case 'assistant/attempt':
+          this.attempt = undefined
+          return { answer: '' }
+        case 'assistant/message': {
+          this.attempt = undefined
+          const blocks = data.message.content
+          this.answer = data.interrupted || blocks.some(block => block.type === 'tool-call')
+            ? '' : blocks.filter(block => block.type === 'text').map(block => block.text).join('').trim()
+          return { answer: this.answer }
+        }
+        case 'tool/call': this.tools.set(data.callId, data.name); break
+        case 'tool/result': {
+          const name = this.tools.get(data.message.toolCallId)
+          this.tools.delete(data.message.toolCallId)
+          const code = data.meta?.statusCode
+          if (name === 'web_fetch' && !data.message.isError && code && code >= 200 && code < 300) {
+            fetched = data.meta?.url
+          }
+          break
+        }
+        case 'approval/asked': this.approvals.add(data.id); break
+        case 'approval/decided': this.approvals.delete(data.id); break
+        case 'turn/end':
+          this.result = data.reason.kind === 'completed' ? this.answer : failure(data.reason)
+          return
+        default: return
+      }
+      const active = [...this.tools.values()]
+      const search = active.find(name => name === 'web_search' || name === 'web_fetch')
+      const waiting = this.approvals.size > 0 || active.includes('ask_user')
+      return { status: waiting ? 'approval' : search ? 'searching' : 'running',
+        ...(fetched ? { fetched } : {}),
+        ...(type === 'tool/call' ? { tool: data.name } : {}) }
+    }
+  }
+
+  stream(frame: Frame): SessionProgress | undefined {
+    if (this.result !== undefined || !this.owned) return
+    if (frame.type === 'start' && frame.turn === this.turn) {
+      this.attempt = frame.attemptId
+      this.draft = ''
+      return { answer: '', status: 'running' }
+    }
+    if (frame.type !== 'chunk' || frame.attemptId !== this.attempt) return
+    if (frame.chunk.type === 'tool-call-delta') {
+      this.attempt = undefined
+      return { answer: '' }
+    }
+    if (frame.chunk.type === 'text-delta' && frame.chunk.text) {
+      this.draft += frame.chunk.text
+      return { answer: this.draft }
+    }
+  }
+}
+
+interface Active {
+  reply: Reply
+  stop: AbortController
+}
+
+export class BriefroomSessions {
+  private host: Host
+  private active = new Map<string, Active>()
+
+  constructor(ctx: Context) {
+    this.host = ctx as unknown as Host
+  }
+
+  private checkArchive(sessionId: string) {
+    if (this.host.workspaceRegistry.archivedSessionIds.includes(sessionId)) {
+      throw new Error('关联的 DSH 会话已归档，请在原生工作区恢复后重试。')
+    }
+  }
+
+  async ensure(existingId: string | undefined, title: string): Promise<string> {
+    const dir = workDirectory()
+    if (existingId) {
+      this.checkArchive(existingId)
+      const workspaces = await this.host.workspaceRegistry.findByMainDirectory(dir)
+      if (!workspaces.some(workspace => workspace.sessionIds.includes(existingId))) {
+        throw new Error('关联会话已删除或移出 Briefroom 工作区，请检查原生会话。')
+      }
+      const view = await this.host.sessionQuery.observeSession(existingId)
+      try {
+        if (!view.header.cwd || (view.projections?.values.agentPreset ?? view.header.agentPreset) !== 'standard') {
+          throw new Error('关联会话的目录或预设已变更，请检查原生会话的 standard 预设。')
+        }
+      } finally {
+        view[Symbol.dispose]()
+      }
+      return existingId
+    }
+    // Newsroom binds by issue ID. Two different issues may share a display title.
+    await mkdir(dir, { recursive: true })
+    const space = await this.host.workspaceRegistry.create(dir, 'Briefroom')
+    const controller = this.host.sessionController
+    const { sessionId } = await controller.create({ workspaceId: space.id, agentPreset: 'standard' })
+    await controller.rename({ sessionId, title })
+    return sessionId
+  }
+
+  async recover(sessionId: string, requestId: string): Promise<string | undefined> {
+    const view = await this.host.sessionQuery.observeSession(sessionId)
+    try {
+      const reply = new Reply(requestId)
+      for (const event of await view.data.readEvents(0, view.cursor + 1)) {
+        reply.event(event)
+        if (reply.result !== undefined) break
+      }
+      return typeof reply.result === 'string' ? reply.result : undefined
+    } finally {
+      view[Symbol.dispose]()
+    }
+  }
+
+  cancel(sessionId: string, requestId: string): boolean {
+    const task = this.active.get(sessionId)
+    if (!task || task.reply.requestId !== requestId || task.reply.result !== undefined) return false
+    task.stop.abort()
+    if (task.reply.owned) this.host.sessionController.cancel({ sessionId })
+    else this.removeQueued(sessionId, requestId)
+    return true
+  }
+
+  private removeQueued(sessionId: string, requestId: string) {
+    const inbox = this.host.agents.get(sessionId)?.inbox
+    const queued = inbox?.nextTurn.find(message => message.source.rpcId === requestId)
+    if (queued) inbox?.remove(queued.id)
+  }
+
+  async run(sessionId: string, requestId: string, text: string, onProgress: (p: SessionProgress) => void): Promise<string> {
+    this.checkArchive(sessionId)
+    if (this.active.has(sessionId)) throw new Error('该会话正在处理上一条请求。')
+    const reply = new Reply(requestId)
+    const stop = new AbortController()
+    this.active.set(sessionId, { reply, stop })
+    try {
+      // Resume first so a cold Session's pending native inbox is visible before admission.
+      const resolved = await this.host.sessionController.resolveAgent(sessionId)
+      if ('error' in resolved) throw resolved.error
+      this.checkArchive(sessionId)
+      stop.signal.throwIfAborted()
+      const { agent } = resolved
+      if (agent.status === 'running' || agent.inbox.nextTurn.length || agent.inbox.nextStep.some(isReaderInput)) {
+        throw new Error('原生会话正在运行或有待处理的消息，请稍后再试。')
+      }
+      return await this.collect(sessionId, reply, stop, text, onProgress)
+    } finally {
+      this.active.delete(sessionId)
+    }
+  }
+
+  private async collect(sessionId: string, reply: Reply, stop: AbortController, text: string, onProgress: (p: SessionProgress) => void) {
+    const { requestId } = reply
+    let finish!: () => void
+    const done = new Promise<void>(resolve => { finish = resolve })
+    // A pre-step failure or cancellation can close a turn before user/message is committed.
+    const offClaim = this.host.on('agent/inbox/claimed', ({ agent, message, turn }) => {
+      if (agent.id !== sessionId || message.source.rpcId !== requestId || reply.result !== undefined) return
+      reply.turn = turn
+      reply.owned = true
+      if (stop.signal.aborted) this.host.sessionController.cancel({ sessionId })
+    })
+    const offEvent = this.host.on('session/event', (session, event) => {
+      if (session.id !== sessionId) return
+      const update = reply.event(event)
+      if (update) onProgress(update)
+      if (reply.result !== undefined) finish()
+    })
+    const offStream = this.host.on('agent/assistant-stream', ({ agent, frame }) => {
+      if (agent.id !== sessionId) return
+      const update = reply.stream(frame)
+      if (update) onProgress(update)
+    })
+    try {
+      await this.host.sessionController.prompt({
+        sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],
+      }, stop.signal)
+      const agent = this.host.agents.get(sessionId)
+      if (agent && reply.result === undefined) {
+        if (stop.signal.aborted) this.removeQueued(sessionId, requestId)
+        await Promise.race([done, agent.whenIdle()])
+      }
+      if (reply.result instanceof Error) throw reply.result
+      if (reply.result !== undefined) return reply.result
+      // A duplicate prompt may be acknowledged with no new events. Never re-send it.
+      if (stop.signal.aborted) throw failure({ kind: 'aborted' })
+      const restored = await this.recover(sessionId, requestId)
+      if (restored !== undefined) return restored
+      throw new Error('DSH 未完成本次请求，请检查原生会话。')
+    } finally {
+      offClaim()
+      offEvent()
+      offStream()
+      // An aborted pre-step may have returned its claim. Never clear other native inputs.
+      this.removeQueued(sessionId, requestId)
+    }
+  }
+}

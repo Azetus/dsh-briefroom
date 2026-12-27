@@ -1,0 +1,66 @@
+import { z } from 'zod'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Exchange, Job, Published } from '../shared.ts'
+
+const str = z.string()
+const job = z.object({
+  id: str, attemptId: str.optional(), sessionId: str.optional(), tools: z.array(str),
+  instructions: str.optional(),
+  startedAt: z.number(), endedAt: z.number().optional(), error: str.optional(),
+  status: z.enum(['starting','running','searching','approval','completed','cancelled','failed']),
+})
+const strings = z.array(str)
+const story = z.object({
+  id: str, eventId: str.optional(), title: str, intro: str, label: str, topic: str,
+  chat: z.object({ linkIn: str.optional(), opener: str, follow: str, details: strings }),
+  paragraphs: strings, note: str.optional(), cover: z.enum(['moon','chip','marsh','city','books','peaks']),
+  questions: z.tuple([str,str]),
+  sources: z.array(z.object({
+    title: str, publisher: str, href: z.url({protocol:/^https?$/}).optional(), restricted: z.boolean().optional(),
+  })),
+  link: z.object({id:str, label:str}).optional(), update: str.optional(), correction: str.optional(),
+})
+export const publicationSchema = z.object({
+  id:str, runId:str, sessionId:str, publishedAt:z.number(), date:str, day:str, greeting:str.optional(),
+  edition:str, minutes:z.number(), stories:z.array(story).min(1),
+})
+const exchange = job.extend({
+  issueId: str, storyIds: strings, question: str, answer: str, after: z.number().int().nonnegative(),
+})
+
+// A publication is a single durable record. Its run ID also serves as the
+// idempotency key if the Host exits before it can mark the job complete.
+const spec = {
+  name: 'briefroom',
+  version: 1,
+  layout: 'per-record',
+  tables: {
+    issues: { valueSchema: publicationSchema },
+    jobs: { valueSchema: job },
+    exchanges: { valueSchema: exchange },
+  },
+}
+
+export interface Table<T> {
+  get(id: string): T | undefined
+  put(id: string, record: T): Promise<void>
+  entries(): IterableIterator<[string,T]>
+}
+export interface Storage {
+  issues: Table<Published>
+  jobs: Table<Job>
+  exchanges: Table<Exchange>
+}
+interface Domain {
+  table<K extends keyof Storage>(name: K): Storage[K]
+  close(): Promise<void>
+}
+
+export async function openStorage(ctx: Context): Promise<Storage & {close(): Promise<void>}> {
+  const host = ctx as Context & {storageDomain: {open(specification: typeof spec): Promise<Domain>}}
+  const domain = await host.storageDomain.open(spec)
+  return {
+    issues: domain.table('issues'), jobs: domain.table('jobs'), exchanges: domain.table('exchanges'),
+    close: () => domain.close(),
+  }
+}

@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { defaults, personas, resolveSettings, settingSource } from '../src/settings.ts'
+import type { SettingsDocument, SettingsSlot } from '../src/settings.ts'
+import { mergeDraft, same, validateDraft } from '../src/client/settings-draft.ts'
+
+function slot(id: string, fields: Partial<SettingsSlot> = {}): SettingsSlot {
+  return { id, name:id, time:'09:00', timeZone:'Asia/Shanghai', days:[1,2,3,4,5], overrides:{}, ...fields }
+}
+
+function document(...slots: SettingsSlot[]): SettingsDocument {
+  return { version:3, global:{}, slots }
+}
+
+test('内置默认、全局、时段和本次要求依次按字段覆盖，预览与源数据隔离', () => {
+  const global = {language:'English', team:true, topics:['游戏'], regions:['国内'], instructions:'不要剧透'}
+  const overrides = {team:false, topics:[], instructions:'', model:null, effort:null}
+  const once = {topics:['电影'], persona:{preset:'custom' as const, text:'只写短句。'}}
+  const preview = resolveSettings(global,overrides,once)
+  assert.equal(preview.language,'English')
+  assert.deepEqual(preview.regions,['国内'])
+  assert.equal(preview.team,false)
+  assert.equal(preview.instructions,'')
+  assert.equal(preview.model,null)
+  assert.equal(preview.effort,null)
+  assert.deepEqual(preview.topics,['电影'])
+  assert.deepEqual(preview.persona,once.persona)
+  assert.deepEqual(resolveSettings(global,overrides).topics,[])
+  assert.equal(resolveSettings().model?.model,'deepseek-flash')
+  assert.equal(resolveSettings().effort,'high')
+  assert.equal(resolveSettings().team,true)
+  assert.equal(resolveSettings().persona.text,personas.concise.text)
+  preview.regions.push('国际')
+  preview.persona.text = '改写'
+  const fallback = resolveSettings()
+  fallback.persona.text = '新风格'
+  assert.deepEqual(global.regions,['国内'])
+  assert.equal(once.persona.text,'只写短句。')
+  assert.equal(defaults.persona.text,personas.concise.text)
+})
+
+test('逐项恢复继承会改变来源，保留其他显式覆盖和原生任务信息', () => {
+  const morning = slot('晨报',{overrides:{effort:null,team:false},schedule:{id:'ds-1',enabled:false}})
+  const base = document(morning)
+  base.global = {effort:'low'}
+  const mine = structuredClone(base)
+  delete mine.slots[0].overrides.effort
+  const latest = structuredClone(base)
+  latest.version++
+  latest.global.effort = 'max'
+  latest.slots[0].schedule = {id:'ds-1',enabled:true,nextAt:'2026-12-28T01:00:00Z'}
+  const {result,conflicts} = mergeDraft({base,mine},latest)
+  const merged = result.slots[0]
+  assert.equal(conflicts,0)
+  assert.equal(result.version,latest.version)
+  assert.equal(settingSource('effort',base,morning),'时段')
+  assert.equal(settingSource('effort',result,merged),'全局')
+  assert.equal(settingSource('team',result,merged),'时段')
+  assert.equal(settingSource('model',result,merged),'内置')
+  assert.equal(resolveSettings(result.global,merged.overrides).effort,'max')
+  assert.deepEqual(merged.overrides,{team:false})
+  assert.deepEqual(merged.schedule,latest.slots[0].schedule)
+  assert.equal(morning.overrides.effort,null)
+})
+
+test('同一时段不同字段、其他时段及全局写入均可并存，按 ID 合并重名时段', () => {
+  const base = document(slot('am',{name:'每日'}),slot('pm',{name:'每日',time:'18:00'}))
+  const mine = structuredClone(base)
+  const latest = structuredClone(base)
+  mine.global.instructions = '关注新作'
+  mine.slots[0].overrides.regions = ['国际']
+  latest.version++
+  latest.global.language = '繁體中文'
+  latest.slots[0].overrides.topics = ['游戏']
+  latest.slots[1].time = '19:00'
+  latest.slots.reverse()
+  const {result,conflicts} = mergeDraft({base,mine},latest)
+  assert.equal(conflicts,0)
+  assert.deepEqual(result.global,{language:'繁體中文',instructions:'关注新作'})
+  assert.deepEqual(result.slots[0],latest.slots[0])
+  assert.deepEqual(result.slots[1].overrides,{regions:['国际'],topics:['游戏']})
+  assert.deepEqual(latest.slots[1].overrides,{topics:['游戏']})
+})
+
+test('冲突保留草稿供确认，同值修改不重复计数，数组、模型与风格各为一个设置项', () => {
+  const base = document(slot('晨报',{overrides:{effort:'high'}}))
+  const mine = structuredClone(base)
+  const latest = structuredClone(base)
+  mine.global = {team:false,topics:['科技','游戏'],model:null,persona:{preset:'analysis',text:'本地'}}
+  latest.global = {
+    team:false, topics:['影视'], model:{provider:'test',model:'other'},
+    persona:{preset:'custom',text:'外部'}, language:'English',
+  }
+  delete mine.slots[0].overrides.effort
+  latest.slots[0].overrides.effort = 'max'
+  const {result,conflicts} = mergeDraft({base,mine},latest)
+  assert.equal(conflicts,4)
+  assert.deepEqual(result.global,{...mine.global,language:'English'})
+  assert.deepEqual(result.slots[0].overrides,{})
+  assert.equal(same({team:false,topics:['科技']},{topics:['科技'],team:false}),true)
+  assert.equal(same(['科技','游戏'],['游戏','科技']),false)
+  assert.equal(same({model:null},{}),false)
+})
+
+test('同时删除、删除与修改冲突、独立新增和相同 ID 的新增分别处理', () => {
+  const base = document(slot('都删除'),slot('本地删除'),slot('外部删除'),slot('外部单删'))
+  const mine = document(
+    slot('外部删除',{time:'08:30'}),slot('外部单删'),slot('本地新增'),
+    slot('相同新增'),slot('同 ID 新增',{time:'10:00'}),
+  )
+  const latest = document(
+    slot('本地删除',{days:[7]}),slot('外部新增'),slot('相同新增'),
+    slot('同 ID 新增',{time:'12:00'}),
+  )
+  latest.version++
+  const {result,conflicts} = mergeDraft({base,mine},latest)
+  assert.equal(conflicts,3)
+  assert.deepEqual(result.slots.map(s=>s.id).sort(),['本地新增','外部新增','相同新增','同 ID 新增','外部删除'].sort())
+  assert.equal(result.slots.find(s=>s.id==='外部删除')?.time,'08:30')
+  assert.equal(result.slots.find(s=>s.id==='同 ID 新增')?.time,'10:00')
+})
+
+test('全局和每个时段按实际继承值验证篇幅与语言，提示出错的时段', () => {
+  const doc = document(slot('晨报'),slot('晚报',{overrides:{maxStories:4}}))
+  doc.global = {minStories:4,maxStories:5}
+  assert.equal(validateDraft(doc),undefined)
+  doc.global.minStories = 5
+  assert.match(validateDraft(doc) ?? '',/晚报.*下限/)
+  doc.slots[1].overrides.minStories = 3
+  assert.equal(validateDraft(doc),undefined)
+  doc.global.maxStories = 4
+  assert.match(validateDraft(doc) ?? '',/下限/)
+  doc.global = {language:'  '}
+  assert.match(validateDraft(doc) ?? '',/语言/)
+  doc.global = {}
+  doc.slots[1].overrides.language = '  '
+  assert.match(validateDraft(doc) ?? '',/晚报.*语言/)
+})
+
+test('独立编辑合并后也要检查继承值，不能只验证两个原始草稿', () => {
+  const base = document(slot('周报'))
+  const mine = structuredClone(base)
+  const latest = structuredClone(base)
+  mine.slots[0].overrides.minStories = 5
+  latest.global.maxStories = 4
+  latest.version++
+  assert.equal(validateDraft(mine),undefined)
+  assert.equal(validateDraft(latest),undefined)
+  const {result,conflicts} = mergeDraft({base,mine},latest)
+  assert.equal(conflicts,0)
+  assert.match(validateDraft(result) ?? '',/周报.*下限/)
+})
+
+test('缺失名称、时间、出刊日或无效时区不能保存，合法时区可通过', () => {
+  const check = (fields: Partial<SettingsSlot>) => validateDraft(document(slot('晨报',fields))) ?? ''
+  assert.match(check({name:' '}),/名字/)
+  assert.match(check({time:''}),/晨报.*时间/)
+  assert.match(check({time:'24:00'}),/晨报.*时间/)
+  assert.match(check({days:[]}),/晨报.*出刊日/)
+  assert.match(check({days:[8]}),/晨报.*出刊日/)
+  assert.match(check({timeZone:'Invalid/Timezone'}),/晨报.*时区/)
+  assert.match(check({timeZone:'+08:00'}),/晨报.*时区/)
+  assert.match(check({overrides:{minStories:0}}),/晨报.*整数/)
+  assert.match(check({overrides:{maxStories:21}}),/晨报.*整数/)
+  assert.equal(check({timeZone:'UTC',time:'00:00',days:[7]}),'')
+})

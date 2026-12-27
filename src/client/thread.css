@@ -1,0 +1,175 @@
+/* The transcript owns its scroll area. The issue and reply controls stay
+   reachable even when a long conversation fills the panel. */
+.br-chat {
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+}
+.br-chat .br-mast { flex:none; }
+.br-chat .br-body {
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  margin:clamp(14px,3vh,32px) auto 0;
+}
+.br-chat .br-back { align-self:flex-start; margin:0 0 6px; }
+.br-chat .br-heading { margin-bottom:9px; }
+.br-chat .br-progress { margin:0; }
+.br-chat .br-progress button[data-lit=true]:not([aria-current])::before { opacity:.65; }
+.br-history { flex:1; position:relative; min-height:0; }
+.br-transcript {
+  --br-width:min(84%,555px);
+  height:100%;
+  margin:0 -20px;
+  padding:clamp(14px,2.6vh,32px) 20px 10px;
+  scrollbar-width:thin;
+  scrollbar-color:color-mix(in srgb, var(--br-dim) 28%, transparent) transparent;
+  overflow:auto;
+  overflow-anchor:auto;
+  overscroll-behavior:contain;
+  outline-offset:-3px;
+  outline-color:var(--br-accent);
+}
+.br-turn + .br-turn { margin-top:20px; }
+.br-incoming { display:flex; align-items:flex-start; flex-direction:column; gap:9px; }
+.br-byline { display:flex; gap:10px; font-size:12px; line-height:20px; color:var(--br-dim); overflow-wrap:anywhere; }
+.br-bubble, .br-attachment {
+  max-width:var(--br-width);
+  font-size:var(--dsh-content-font-size,14px);
+  line-height:calc(24px + var(--dsh-content-font-delta,0px));
+  overflow-wrap:anywhere;
+}
+.br-bubble {
+  background:var(--br-top);
+  box-shadow:inset 0 0 0 var(--dsh-hairline-width,1px) var(--br-edge);
+  padding:11px 16px;
+  border-radius:var(--dsw-radius-xl);
+}
+.br-attachment { width:var(--br-width); }
+.br-inline-art {
+  width:100%;
+  height:clamp(110px,15vh,156px);
+  position:relative;
+  overflow:hidden;
+  border-radius:var(--dsw-radius-lg);
+}
+.br-aside {
+  display:block;
+  color:var(--br-copy);
+  background:var(--br-tint);
+  border-radius:var(--dsw-radius-lg);
+  padding:12px 17px;
+}
+.br-aside strong { color:var(--br-accent); margin-right:10px; }
+.br-question .br-bubble { max-width:94%; }
+.br-question .br-reply span { white-space:pre-wrap; overflow-wrap:anywhere; }
+.br-question .br-status { flex-wrap:wrap; }
+.br-question .br-status span { color:var(--br-dim); }
+.br-question .br-story-tools:empty { display:none; }
+.br-md { min-width:0; }
+.br-room .br-md :is(h1,h2,h3,h4,h5,h6,p,ul,ol,blockquote,pre,hr,.br-table) { margin:.65em 0; color:inherit; }
+.br-room .br-md :is(h1,h2,h3,h4,h5,h6) { font-size:1.08em; line-height:1.55; font-weight:650; }
+.br-room .br-md :is(ul,ol) { padding-inline-start:1.6em; }
+.br-md ul { list-style:disc; }
+.br-md ol { list-style:decimal; }
+.br-md li + li { margin-top:.3em; }
+.br-md .task-list-item { list-style:none; }
+.br-md blockquote { padding-left:12px; border-left:3px solid var(--br-edge); }
+.br-room .br-md hr { border:none; border-top:1px solid var(--br-edge); }
+.br-room .br-md a { color:var(--br-accent); text-decoration:underline; text-underline-offset:.18em; }
+.br-md code { font: .92em/1.6 ui-monospace, Consolas, monospace; background:var(--br-hover); border-radius:4px; padding:2px 4px; }
+.br-room .br-md pre { white-space:pre; overflow:auto; border-radius:8px; background:var(--br-hover); padding:10px 12px; }
+.br-md pre code { padding:0; background:transparent; }
+.br-md .br-table { overflow:auto; scrollbar-width:thin; }
+.br-md table { border-collapse:collapse; width:100%; font-size:.94em; line-height:1.6; }
+.br-md :is(th, td) { text-align:left; vertical-align:top; border:1px solid var(--br-edge); padding:7px 10px; min-width:6em; }
+.br-md th { font-weight:600; background:var(--br-tint); }
+.br-room .br-md > :first-child { margin-top:0; }
+.br-room .br-md > :last-child { margin-bottom:0; }
+.br-chat .br-connection { margin:0; text-align:left; }
+.br-story-tools { display:flex; flex-wrap:wrap; align-items:center; gap:2px; margin:-3px 0 0 -6px; color:var(--br-dim); }
+.br-story-tools button { min-height:33px; padding:5px 8px; font-size:12.5px; gap:5px; }
+.br-story-tools button[aria-pressed=true] { color:var(--br-accent); }
+.br-story-tools .br-catch-up { color:var(--br-accent); }
+.br-transcript .br-reply { width:fit-content; max-width:var(--br-width); margin:0 0 16px auto; }
+.br-reply small { display:block; margin-bottom:5px; padding-bottom:5px; border-bottom:1px solid var(--br-edge); color:var(--br-copy); font-size:12px; }
+.br-responses .br-native { gap:8px; }
+.br-responses .br-latest, .br-responses small { margin-right:auto; font-size:12px; color:var(--br-dim); }
+.br-responses .br-latest { padding:9px; color:var(--br-accent); }
+.br-room .br-typing { background:var(--br-top); padding:15px 16px; gap:4px; border-radius:var(--dsw-radius-xl); }
+.br-typing i { width:6px; height:6px; border-radius:50%; background:var(--br-dim); }
+@media (prefers-reduced-motion:no-preference) {
+  .br-chat :is(.br-bubble,.br-attachment,.br-reply) { animation:br-arrive .19s ease-out; }
+  .br-typing i { animation:br-typing .84s ease infinite alternate; }
+  .br-typing i:nth-child(2) { animation-delay:.12s; }
+  .br-typing i:nth-child(3) { animation-delay:.24s; }
+}
+@keyframes br-arrive { from { opacity:.2; transform:translateY(5px) } }
+@keyframes br-typing { 0%,70% { opacity:.4 } 35% { opacity:1; transform:translateY(-3px) } }
+.br-chat .br-dock { flex:none; padding-bottom:clamp(12px,2.5vh,30px); }
+.br-responses { display:flex; align-items:center; justify-content:flex-end; gap:10px; padding:10px 0 16px; }
+.br-chat .br-draft { border-top:1px solid var(--br-edge); margin:0; padding-top:14px; }
+.br-chat .br-suggest { margin-bottom:9px; }
+.br-chat .br-suggest button { max-width:100%; text-align:left; overflow-wrap:anywhere; }
+.br-chat .br-box { padding-block:9px; }
+.br-chat .br-fine { padding-top:9px; }
+.br-chat .br-chips { flex-wrap:nowrap; overflow:auto; scrollbar-width:thin; }
+.br-chat textarea { max-height:min(14vh,110px); }
+@media (max-height:900px) {
+  .br-chat .br-body { margin-top:14px; }
+  .br-chat .br-meta { margin-top:2px; }
+  .br-chat .br-heading { margin-bottom:3px; }
+  .br-chat .br-heading h1 { font-size:20px; }
+  .br-chat .br-transcript { padding-block:12px 4px; }
+  .br-chat .br-incoming { gap:7px; }
+  .br-chat .br-responses { padding:6px 0 10px; }
+  .br-chat .br-draft { padding-top:8px; }
+  .br-chat .br-suggest { margin-bottom:7px; }
+  .br-chat .br-box { padding-block:6px; }
+  .br-chat .br-dock { padding-bottom:10px; }
+  .br-chat .br-fine { padding-top:6px; }
+}
+@container briefroom (max-width:660px) {
+  .br-chat .br-body { margin-top:14px; }
+  .br-chat .br-heading h1 { font-size:17px; }
+  .br-chat .br-heading { margin-bottom:3px; }
+  .br-chat .br-transcript { --br-width:96%; margin:0 -12px; padding:13px 12px 6px; }
+  .br-inline-art { height:clamp(92px,26cqw,135px); }
+  .br-chat .br-story-tools { gap:0; }
+  .br-chat .br-story-tools button { font-size:12px; gap:4px; padding:4px 6px; }
+  .br-chat .br-story-tools .br-bookmark { width:30px; }
+  .br-chat .br-dock { padding-bottom:max(8px, env(safe-area-inset-bottom)); }
+  .br-chat .br-draft { padding-top:9px; }
+  .br-chat .br-suggest { display:flex; flex-wrap:nowrap; overflow:auto; scrollbar-width:none; gap:6px; }
+  .br-chat .br-suggest>span { display:none; }
+  .br-chat .br-suggest button { padding:6px 9px; white-space:nowrap; max-width:none; }
+  .br-chat .br-fine { font-size:11px; }
+  .br-chat .br-responses { padding:6px 0 11px; }
+}
+@container briefroom (max-width:355px) {
+  .br-chat .br-story-tools button { font-size:11.5px; padding-inline:4px; }
+  .br-chat .br-story-tools .br-bookmark { width:25px; }
+  .br-chat .br-fine { font-size:10px; }
+  .br-responses small { font-size:11px; white-space:nowrap; }
+}
+@container briefroom (max-width:390px) {
+  .br-responses .br-latest span { display:none; }
+  .br-responses { gap:6px; }
+  .br-responses .br-native { padding-inline:10px; font-size:13px; gap:5px; }
+}
+@media (max-height:620px) {
+  .br-chat .br-mast { height:44px; }
+  .br-chat .br-body { margin-top:5px; }
+  .br-chat .br-meta, .br-chat .br-draft .br-suggest { display:none; }
+  .br-chat .br-draft { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+  .br-chat .br-box { flex:1; min-width:0; padding:3px 6px; }
+  .br-chat .br-fine { width:100%; padding:0; }
+  .br-chat .br-responses { padding-block:4px; }
+}
+@media (max-height:500px) {
+  .br-chat { overflow:auto; }
+  .br-chat .br-body { min-height:fit-content; }
+  .br-chat .br-history { min-height:160px; }
+  .br-chat .br-transcript { position:absolute; inset:0; }
+}
