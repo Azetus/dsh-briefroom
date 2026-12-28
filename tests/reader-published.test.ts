@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Exchange } from '../src/shared.ts'
 import { issues } from './fixtures.ts'
+import { dictionaries, type Translate } from '../src/client/dictionaries.ts'
 import {
-  compose, expand, listStories, lookup, move, publishedKey, readingLines, replyBlocks, restore, resume,
+  compose, expand, issueLabels, listStories, lookup, move, publishedKey, readingLines, replyBlocks, restore, resume,
   selectionLimit, step, timeline, webLink,
 } from '../src/client/reader.ts'
 
@@ -14,6 +15,27 @@ const catalog = issues.map((issue,i) => ({
   })),
 }))
 const [current, previous] = catalog
+
+test('语言切换只改变内置刊名、日期与阅读提示，保留时段自定义标题和原稿',()=>{
+  const issue={...current,edition:'晨报',publishedAt:new Date(2026,11,28,9,25).getTime()}
+  const before=structuredClone(issue)
+  for(const [locale,dictionary] of Object.entries(dictionaries)){
+    const t:Translate=(key,params)=>(dictionary as Record<string,string>)[key]
+      .replace(/\{(\w+)\}/g,(_,name)=>String(params?.[name]))
+    const labels=issueLabels(issue,t,locale)
+    assert.equal(labels.edition,dictionary['reader.morning'])
+    assert.equal(labels.day,new Intl.DateTimeFormat(locale,{weekday:'short'}).format(issue.publishedAt))
+    assert.equal(labels.date,new Intl.DateTimeFormat(locale,{month:'short',day:'numeric'}).format(issue.publishedAt))
+    assert.equal(issueLabels({...issue,slotId:'slot'},t,locale).edition,issue.edition)
+    assert.deepEqual(readingLines(issue,{kind:'finish',index:1},t),[dictionary['reader.finishText']])
+    const question='【読者】What next?'
+    const handoff=compose([issue.stories[0].id],question,[issue],issue,t,locale)
+    assert.ok(handoff.startsWith(dictionary['reader.referenceIntro']))
+    assert.ok(handoff.includes(labels.edition) && handoff.includes(issue.stories[0].title))
+    assert.ok(handoff.endsWith(question))
+  }
+  assert.deepEqual(issue,before)
+})
 
 test('同一篇报道按刊出内容显示可选文案，省略时直接读正文和展开材料', () => {
   const article = current.stories[0]

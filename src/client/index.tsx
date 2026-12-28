@@ -6,6 +6,8 @@ import type { SidebarPanelIconOwnerProps } from '@deepseek-ai/dsh-client-ui-side
 import { Newspaper } from 'lucide-react'
 import { Connected } from './Connected.tsx'
 import { Settings } from './Settings.tsx'
+import { dictionaries } from './dictionaries.ts'
+import { Localization, namespace, useLocale, type LocaleService } from './i18n.tsx'
 
 // The plugin manager is optional. Declare only the view it passes to bundle
 // settings so the reading panel also works on hosts without that package.
@@ -15,14 +17,20 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
-export const inject = ['slots', 'layout', 'uiWorkspace']
+export const inject = ['slots', 'layout', 'uiWorkspace', 'locale']
 const panelId = 'briefroom' as MainPanelId
 
 function BriefroomIcon({ size }: SidebarPanelIconOwnerProps) {
   return <Newspaper size={size} strokeWidth={1.75} aria-hidden="true" />
 }
 
+function Summary() {
+  return <>{useLocale().t('plugin.summary')}</>
+}
+
 export function apply(ctx: Context): void {
+  const locale:LocaleService=ctx.get('locale')
+  ctx.effect(()=>locale.register(namespace,dictionaries))
   const hash = globalThis.location?.hash
   let openOnLoad = hash === '#briefroom' || hash === '#briefroom/settings' || hash === '#briefroom/settings/slots'
   ctx.slots.inject('main', () => {
@@ -32,7 +40,7 @@ export function apply(ctx: Context): void {
         onOpen: (sessionId: string) => ctx.uiWorkspace.openSession(sessionId as Parameters<typeof ctx.uiWorkspace.openSession>[0]),
         onAsk: (prompt: string) => ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' }),
       }),
-    }, Connected)
+    }, props=><Localization service={locale}><Connected {...props}/></Localization>)
     if (openOnLoad) {
       openOnLoad = false
       ctx.layout.selectPanel(panelId)
@@ -44,5 +52,5 @@ export function apply(ctx: Context): void {
   }, BriefroomIcon))
   ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
     name: 'plugins.bundle.config', key: 'dsh-briefroom',
-  }, ({ view }) => view === 'page' ? <Settings /> : <>简报时段、内容偏好与写作风格</>))
+  }, ({view})=><Localization service={locale}>{view==='page'?<Settings/>:<Summary/>}</Localization>))
 }

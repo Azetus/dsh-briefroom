@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
+import { useLocale } from './i18n.tsx'
 import { legacyReader, progressOf, resumeLibrary } from '../library.ts'
 import type { LibraryData } from '../library.ts'
 import { publishedKey, restore, type Reader } from './reader.ts'
@@ -14,8 +15,8 @@ export async function requestLibrary(body?:object):Promise<LibraryData> {
     ...(body && {body:JSON.stringify(body)}),
   })
   const result=await response.json()
-  if(response.status===400 || response.status===409) throw new Rejected(result.error || '请核对最新阅读记录。')
-  if(!response.ok || !Array.isArray(result.saved)) throw new Error('阅读记录暂不可用。')
+  if(response.status===400 || response.status===409) throw new Rejected(result.error || 'settings.reviewLibrary')
+  if(!response.ok || !Array.isArray(result.saved)) throw new Error('settings.libraryUnavailable')
   return result
 }
 
@@ -39,6 +40,7 @@ function legacy(catalog:Issue[]) {
 
 type Pending=Record<string,unknown>
 export function useLibrary(reader:Reader,setReader:Dispatch<SetStateAction<Reader>>,catalog:Issue[],initial?:string) {
+  const {t,message}=useLocale()
   const [data,setData]=useState<LibraryData>()
   const [error,setError]=useState('')
   const [sync]=useState(()=>({
@@ -90,7 +92,7 @@ export function useLibrary(reader:Reader,setReader:Dispatch<SetStateAction<Reade
         return restored
       })
     } catch {
-      if(sync.alive) setError('阅读记录未同步，重新连接后会重试。')
+      if(sync.alive) setError('settings.syncError')
     } finally { sync.busy=false }
   },[sync,setReader])
   const send=useCallback((body:Pending)=>{
@@ -136,7 +138,7 @@ export function useLibrary(reader:Reader,setReader:Dispatch<SetStateAction<Reade
   }
   const later=data?.later ?? []
   return {
-    error,enabled:!!data?.enabled,later,excluded:data?.excluded ?? [],
+    error:error && (error.startsWith('settings.') ? t(error) : message(error)),enabled:!!data?.enabled,later,excluded:data?.excluded ?? [],
     toggleLater(storyId:string){ send({action:'later',storyId,value:!later.includes(storyId)}) },
     skip(storyId:string){ signal('skip',[storyId]) },
     question(storyIds:string[]){ signal('question',storyIds) },

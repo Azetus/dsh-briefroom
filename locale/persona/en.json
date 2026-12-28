@@ -1,0 +1,14 @@
+{
+  "persona.concise.name": "Concise and objective",
+  "persona.concise.description": "Lead with concrete facts. Say what happened and why it matters in short sentences. Skip greetings, broadcast transitions and personal commentary.",
+  "persona.analysis.name": "In-depth analysis",
+  "persona.analysis.description": "Summarize the change, then explain the context and causes. Identify who is affected and what remains uncertain. Clearly distinguish facts from analysis.",
+  "persona.casual.name": "Easy reading",
+  "persona.casual.description": "Write short paragraphs in everyday language. Explain unfamiliar terms through their relevance to the reader. Avoid hype and forced jokes.",
+  "persona.dialogue.name": "Conversational",
+  "persona.dialogue.description": "Write as if talking to a familiar reader. Occasionally use a short question to introduce context. Focus each story on one point and leave room for follow-up questions.",
+  "persona.custom.name": "Custom",
+  "plugin.summary": "Schedules, coverage and writing style",
+  "plugin.editor": "Editing",
+  "plugin.question": "Q&A"
+}

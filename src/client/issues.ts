@@ -24,6 +24,7 @@ export interface Story {
 }
 
 export interface Issue {
+  slotId?: string
   id: string
   edition: string
   date: string

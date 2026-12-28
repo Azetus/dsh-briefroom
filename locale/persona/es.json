@@ -1,0 +1,14 @@
+{
+  "persona.concise.name": "Breve y objetivo",
+  "persona.concise.description": "Abre con hechos concretos. Explica en frases cortas qué ocurrió y qué consecuencias tiene. Omite saludos, transiciones de noticiero y opiniones personales.",
+  "persona.analysis.name": "Análisis en profundidad",
+  "persona.analysis.description": "Resume los cambios y explica después el contexto y las causas. Señala a quiénes afectan y qué dudas persisten. Distingue los hechos del análisis.",
+  "persona.casual.name": "Lectura fácil",
+  "persona.casual.description": "Escribe párrafos cortos con palabras cotidianas. Explica los términos técnicos a partir de su relevancia para el lector. Evita las exageraciones y las bromas forzadas.",
+  "persona.dialogue.name": "Conversacional",
+  "persona.dialogue.description": "Escribe como si hablaras con un lector habitual. Introduce el contexto con alguna pregunta breve. Céntrate en una idea por noticia y deja los detalles para las preguntas posteriores.",
+  "persona.custom.name": "Personalizado",
+  "plugin.summary": "Horarios, temas y estilo de redacción",
+  "plugin.editor": "Redacción",
+  "plugin.question": "Preguntas"
+}

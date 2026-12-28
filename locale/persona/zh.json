@@ -1,0 +1,14 @@
+{
+  "persona.concise.name": "简洁客观",
+  "persona.concise.description": "先写发生了什么，再说明影响。用具体事实开篇，句子简短。省略问候、播报式串场和主观点评。",
+  "persona.analysis.name": "深度分析",
+  "persona.analysis.description": "先概括变化，再交代背景和因果关系。指出谁受影响、还有哪些不确定性。明确区分事实与分析。",
+  "persona.casual.name": "轻松阅读",
+  "persona.casual.description": "用日常语言写短段落。遇到专业词汇时，顺手解释它和读者有什么关系。避免夸张和刻意的俏皮话。",
+  "persona.dialogue.name": "对话式编辑",
+  "persona.dialogue.description": "像和一位熟悉的读者聊天，偶尔用简短的提问引出背景。每条只讲清一个重点，把更多细节留给追问。",
+  "persona.custom.name": "自定义",
+  "plugin.summary": "简报时段、内容偏好与写作风格",
+  "plugin.editor": "采编",
+  "plugin.question": "追问"
+}

@@ -1,0 +1,14 @@
+{
+  "persona.concise.name": "Breve e objetivo",
+  "persona.concise.description": "Comece com fatos concretos. Explique em frases curtas o que aconteceu e quais são os impactos. Evite saudações, transições de telejornal e comentários pessoais.",
+  "persona.analysis.name": "Análise aprofundada",
+  "persona.analysis.description": "Resuma a mudança e explique o contexto e as causas. Indique quem é afetado e quais dúvidas permanecem. Separe fatos de análise.",
+  "persona.casual.name": "Leitura leve",
+  "persona.casual.description": "Escreva parágrafos curtos em linguagem cotidiana. Explique os termos técnicos mostrando sua relação com a vida do leitor. Evite exageros e piadas forçadas.",
+  "persona.dialogue.name": "Conversa",
+  "persona.dialogue.description": "Escreva como se conversasse com um leitor conhecido. Use uma pergunta breve de vez em quando para introduzir o contexto. Foque em um ponto por notícia e deixe os detalhes para as próximas perguntas.",
+  "persona.custom.name": "Personalizado",
+  "plugin.summary": "Horários, assuntos e estilo de escrita",
+  "plugin.editor": "Redação",
+  "plugin.question": "Perguntas"
+}

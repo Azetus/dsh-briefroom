@@ -1,0 +1,14 @@
+{
+  "persona.concise.name": "Kurz und sachlich",
+  "persona.concise.description": "Beginne mit konkreten Fakten. Beschreibe in kurzen Sätzen, was passiert ist und welche Folgen es hat. Verzichte auf Begrüßungen, Anmoderationen und persönliche Kommentare.",
+  "persona.analysis.name": "Ausführliche Analyse",
+  "persona.analysis.description": "Fasse die Veränderung zusammen und erkläre dann Hintergründe und Ursachen. Zeige, wer betroffen ist und was ungewiss bleibt. Trenne Fakten und Analyse klar voneinander.",
+  "persona.casual.name": "Leicht verständlich",
+  "persona.casual.description": "Schreibe kurze Absätze in Alltagssprache. Erkläre Fachbegriffe anhand ihrer Bedeutung für die Lesenden. Vermeide Übertreibungen und erzwungene Witze.",
+  "persona.dialogue.name": "Im Gespräch",
+  "persona.dialogue.description": "Schreibe wie im Gespräch mit einer vertrauten Person. Leite gelegentlich mit einer kurzen Frage zum Hintergrund über. Konzentriere dich pro Meldung auf einen Punkt und lass Raum für Nachfragen.",
+  "persona.custom.name": "Eigener Stil",
+  "plugin.summary": "Zeitplan, Themen und Schreibstil",
+  "plugin.editor": "Redaktion",
+  "plugin.question": "Rückfragen"
+}

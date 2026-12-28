@@ -3,6 +3,8 @@ import { resolveSettings } from '../settings.ts'
 
 export interface Draft { base: SettingsDocument; mine: SettingsDocument }
 
+export interface LanguageOption { readonly id:string; readonly label:string }
+
 export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false

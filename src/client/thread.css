@@ -101,7 +101,7 @@
 @keyframes br-arrive { from { opacity:.2; transform:translateY(5px) } }
 @keyframes br-typing { 0%,70% { opacity:.4 } 35% { opacity:1; transform:translateY(-3px) } }
 .br-chat .br-dock { flex:none; padding-bottom:clamp(12px,2.5vh,30px); }
-.br-responses { display:flex; align-items:center; justify-content:flex-end; gap:10px; padding:10px 0 16px; }
+.br-responses { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:10px; padding:10px 0 16px; }
 .br-chat .br-draft { border-top:1px solid var(--br-edge); margin:0; padding-top:14px; }
 .br-chat .br-suggest { margin-bottom:9px; }
 .br-chat .br-suggest button { max-width:100%; text-align:left; overflow-wrap:anywhere; }

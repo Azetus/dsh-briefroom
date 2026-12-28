@@ -1,3 +1,4 @@
+import { useLocale, type Translate } from './i18n.tsx'
 import { memo } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -5,7 +6,7 @@ import { UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ArrowUpRight, LoaderCircle, RotateCcw } from 'lucide-react'
 import { active } from '../shared.ts'
 import type { Exchange, Job } from '../shared.ts'
-import { lookup, releaseTime, replyBlocks, webLink } from './reader.ts'
+import { lookup, issueLabels, replyBlocks, webLink } from './reader.ts'
 import type { Entries } from './reader.ts'
 
 // Updates to a streaming answer or draft shouldn't reparse earlier articles.
@@ -21,16 +22,16 @@ export const Formatted = memo(function Formatted({ text }: { text: string }) {
   </div>
 })
 
-export function statusLabel(job: Job, edition = false) {
+export function statusLabel(t: Translate, job: Job, edition = false) {
   switch (job.status) {
-    case 'starting': return edition ? '正在准备采编' : '正在发送问题'
-    case 'running': return edition ? '正在采编本期' : '正在回答'
-    case 'searching': return '正在查证资料'
-    case 'waiting': return '等待采编成员回报'
-    case 'approval': return '等待你在 DSH 中确认'
-    case 'failed': return edition ? '本次采编未完成' : '未能完成回答'
-    case 'cancelled': return '已停止'
-    case 'completed': return edition ? '已发布' : '已回答'
+    case 'starting': return edition ? t('reader.preparing') : t('reader.sending')
+    case 'running': return edition ? t('reader.compiling') : t('reader.answering')
+    case 'searching': return t('reader.verifying')
+    case 'waiting': return t('reader.waiting')
+    case 'approval': return t('reader.approval')
+    case 'failed': return edition ? t('reader.editionFailed') : t('reader.answerFailed')
+    case 'cancelled': return t('reader.stopped')
+    case 'completed': return edition ? t('reader.published') : t('reader.answered')
   }
 }
 
@@ -43,19 +44,21 @@ export type QuestionActions = {
 }
 
 export function Question({ item, actions }: { item: Exchange; actions: QuestionActions }) {
+  const {t,locale,message}=useLocale()
   const { entries, onOpen, retry, transfer, busy } = actions
   const { sessionId, status, question, answer, storyIds } = item
   const retryable = status === 'failed' || status === 'cancelled'
   const names = storyIds.map(id => {
     const entry = lookup(id, entries)
-    if (!entry) return '原报道不可用'
+    if (!entry) return t('reader.unavailable')
     const { story, issue, index } = entry
-    const edition = item.issueId === issue.id ? '' : [issue.date, issue.edition, releaseTime(issue)].filter(Boolean).join(' ') + ' · '
-    return `${edition}第 ${index + 1} 条 · ${story.label}`
+    const labels=issueLabels(issue,t,locale)
+    const edition = item.issueId === issue.id ? '' : [labels.date, labels.edition, labels.time].filter(Boolean).join(' ') + ' · '
+    return edition+t('reader.story',{n:index+1})+' · '+story.label
   })
-  return <section className="br-turn br-question" aria-label="简报追问">
-    <UserMessageBubble className="br-reply" aria-label="我的问题">
-      <small>{names.length ? names.join('　/　') : '本期简报'}</small>
+  return <section className="br-turn br-question" aria-label={t('reader.followUp')}>
+    <UserMessageBubble className="br-reply" aria-label={t('reader.myQuestion')}>
+      <small>{names.length ? names.join('　/　') : t('reader.thisIssue')}</small>
       <span>{question}</span>
     </UserMessageBubble>
     <div className="br-incoming" aria-busy={active(item) && status !== 'approval'}>
@@ -63,14 +66,14 @@ export function Question({ item, actions }: { item: Exchange; actions: QuestionA
         <div className="br-bubble" key={i}><Formatted text={text}/></div>)}
       {status !== 'completed' && <div role="status" className="br-status">
         {active(item) && status !== 'approval' && <LoaderCircle size={14} className="br-spinner"/>}
-        {statusLabel(item)}{item.error && <span>{item.error}</span>}
+        {statusLabel(t,item)}{item.error && <span>{message(item.error)}</span>}
       </div>}
       <div className="br-story-tools">
-        {retryable && <button disabled={busy} onClick={() => retry(item)}><RotateCcw size={14}/>重试</button>}
+        {retryable && <button disabled={busy} onClick={() => retry(item)}><RotateCcw size={14}/>{t('reader.retry')}</button>}
         {sessionId && <button onClick={() => onOpen(sessionId)}>
-          {status === 'approval' ? '前往 DSH 确认' : '在 DSH 中继续'}<ArrowUpRight size={14}/>
+          {status === 'approval' ? t('reader.approve') : t('reader.continueDSH')}<ArrowUpRight size={14}/>
         </button>}
-        {answer && !active(item) && <button onClick={() => transfer(item)}>转为工作草稿</button>}
+        {answer && !active(item) && <button onClick={() => transfer(item)}>{t('reader.transferQA')}</button>}
       </div>
     </div>
   </section>

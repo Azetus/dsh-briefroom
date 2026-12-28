@@ -1,0 +1,14 @@
+{
+  "persona.concise.name": "簡潔・客観的",
+  "persona.concise.description": "具体的な事実から書き始め、何が起きたかとその影響を短い文で伝えます。あいさつや番組風のつなぎ、主観的なコメントは省きます。",
+  "persona.analysis.name": "詳しい分析",
+  "persona.analysis.description": "変化の要点を示し、背景と因果関係を説明します。誰が影響を受けるのか、何がまだ不明なのかを示し、事実と分析を区別します。",
+  "persona.casual.name": "読みやすく",
+  "persona.casual.description": "身近な言葉で段落を短くまとめます。専門用語は読者との関わりから説明し、大げさな表現や無理な冗談は避けます。",
+  "persona.dialogue.name": "会話調",
+  "persona.dialogue.description": "親しい読者に語りかけるように、時折短い問いを挟んで背景を紹介します。話題ごとに要点を一つに絞り、詳しい説明は質問に応じて行います。",
+  "persona.custom.name": "カスタム",
+  "plugin.summary": "配信時刻、取り上げる話題、文体",
+  "plugin.editor": "編集",
+  "plugin.question": "質問"
+}

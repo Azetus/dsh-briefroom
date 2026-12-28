@@ -1,3 +1,4 @@
+import { useLocale } from './i18n.tsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -29,43 +30,44 @@ function TranscriptItem({ props, turn, previous, visible, skip }: {
   props: Props; turn: Turn; previous?: Turn; visible: number; skip: () => void
 }) {
   const { issue, thread, index, done, more, source, selected, select, bookmark, jump } = props
+  const {t}=useLocale()
   const story = issue.stories[turn.index]
-  const lines = readingLines(issue, turn)
+  const lines = readingLines(issue, turn,t)
   const typing = visible < lines.length
   const overview = turn.kind === 'next' || turn.kind === 'story'
   const historical = done || index !== turn.index
   const quoted = turn.kind === 'more' && (previous?.index !== turn.index || previous.kind === 'finish')
   const picked = selected.includes(story.id)
   return <section className="br-turn" data-story={overview ? turn.index : undefined}
-    aria-label={turn.kind === 'finish' ? '本期读完了' : story.title}>
-    {turn.kind !== 'story' && <UserMessageBubble className="br-reply" aria-label="我的回复">
-      {quoted && <small>第 {turn.index + 1} 条 · {story.label}</small>}
-      {turn.kind === 'more' ? '展开讲讲' : turn.kind === 'next' ? '下一条' : '读完本期'}
+    aria-label={turn.kind === 'finish' ? t('reader.end') : story.title}>
+    {turn.kind !== 'story' && <UserMessageBubble className="br-reply" aria-label={t('reader.myReply')}>
+      {quoted && <small>{t('reader.story',{n:turn.index+1})} · {story.label}</small>}
+      {turn.kind === 'more' ? t('reader.more') : turn.kind === 'next' ? t('reader.next') : t('reader.finish')}
     </UserMessageBubble>}
     <div className="br-incoming">
       {turn.kind !== 'finish' && <div className="br-byline">
         {String(turn.index+1).padStart(2,'0')} · {turn.kind === 'more' ? story.label : story.topic}
-        {turn.kind !== 'more' && (story.correction ? ' · 已更正' : story.update ? ' · 后续' : '')}
+        {turn.kind !== 'more' && (story.correction ? ' · '+t('reader.corrected') : story.update ? ' · '+t('reader.update') : '')}
       </div>}
       {lines.slice(0,visible).map((line,i) => typeof line === 'string'
         ? <div key={i} className="br-bubble"><Formatted text={line}/></div>
         : <div key={i} className="br-attachment">
-          <span className="br-aside"><strong>{line.kind === 'note' ? '编辑手记' : '更正'}</strong>{line.text}</span>
+          <span className="br-aside"><strong>{line.kind === 'note' ? t('reader.note') : t('reader.correction')}</strong>{line.text}</span>
         </div>)}
-      {typing && <button className="br-typing" onClick={skip} aria-label="立即显示全部回复" title="立即显示全部回复">
+      {typing && <button className="br-typing" onClick={skip} aria-label={t('reader.showAll')} title={t('reader.showAll')}>
         <i/><i/><i/>
       </button>}
       {!typing && overview && <>
         {story.link && <button className="br-connection" onClick={() => jump(story.link!.id)}>
-          <History size={15}/>{story.link.label}<ChevronRight size={15}/></button>}
+          <History size={15}/>{story.link.label.replace(/^回看前情 · /,()=>t('reader.previous')+' · ')}<ChevronRight size={15}/></button>}
         <div className="br-story-tools">
-          <button onClick={() => source(story)}><Link2 size={15}/>{story.sources.length} 个来源</button>
+          <button onClick={() => source(story)}><Link2 size={15}/>{t('reader.sourceCount',{count:story.sources.length})}</button>
           {bookmark(story)}
           <button aria-pressed={picked} onClick={() => select(story)}>
-            {picked ? <Check size={15}/> : <MessageCirclePlus size={15}/>}{picked ? '已选中' : '加入追问'}
+            {picked ? <Check size={15}/> : <MessageCirclePlus size={15}/>}{picked ? t('reader.selected') : t('reader.addQuestion')}
           </button>
           {historical && !hasDetails(thread,turn.index) &&
-            <button className="br-catch-up" onClick={() => more(turn.index)}>展开这条</button>}
+            <button className="br-catch-up" onClick={() => more(turn.index)}>{t('reader.expandOld')}</button>}
         </div>
       </>}
     </div>
@@ -134,8 +136,9 @@ function useTranscript(key: string, target: Target, visible: number, exchanges: 
 
 export function Thread(props: Props) {
   const { issue, thread, index, done, target, more, next, reread, review, children, exchanges, actions } = props
+  const {t}=useLocale()
   const last = thread.length-1
-  const count = readingLines(issue,thread[last]).length
+  const count = readingLines(issue,thread[last],t).length
   const rows = timeline(thread, exchanges)
   const [visible, setVisible] = useState(Infinity)
   const { ref, away, track } = useTranscript(publishedKey + '.scroll.' + issue.id, target, visible, exchanges)
@@ -151,7 +154,7 @@ export function Thread(props: Props) {
   }, [visible, count, target])
   return <>
     <div className="br-history">
-      <div className="br-transcript" ref={ref} role="log" aria-label="简报对话" tabIndex={0}
+      <div className="br-transcript" ref={ref} role="log" aria-label={t('reader.chatLog')} tabIndex={0}
         onScroll={event => track(event.currentTarget)}>
         {rows.map((turn,i) => {
           if ('question' in turn) return <Question key={turn.id} item={turn} actions={actions}/>
@@ -163,19 +166,19 @@ export function Thread(props: Props) {
     </div>
     <footer className="br-dock">
       <div className="br-responses">
-        {away && rows.length > 1 && <button onClick={props.latest} className="br-latest" aria-label="回到最新" title="回到最新">
-          <ArrowDown size={15}/><span>回到最新</span>
+        {away && rows.length > 1 && <button onClick={props.latest} className="br-latest" aria-label={t('reader.latest')} title={t('reader.latest')}>
+          <ArrowDown size={15}/><span>{t('reader.latest')}</span>
         </button>}
         {!away && !done && thread[last].kind === 'more' && thread[last].index !== index &&
-          <small>继续第 {index + 1} 条</small>}
+          <small>{t('reader.resumeAt',{n:index+1})}</small>}
         {done ? <>
-          <Button variant="outline" className="br-native" onClick={reread}><RotateCcw size={15}/>再读一遍</Button>
-          <Button variant="primary" className="br-native" onClick={review}>回顾本期<ArrowRight size={16}/></Button>
+          <Button variant="outline" className="br-native" onClick={reread}><RotateCcw size={15}/>{t('reader.reread')}</Button>
+          <Button variant="primary" className="br-native" onClick={review}>{t('reader.reviewIssue')}<ArrowRight size={16}/></Button>
         </> : <>
-          {props.skip && !hasDetails(thread,index) && <button className="br-icon" aria-label="跳过这条"
-            title="跳过这条，减少类似推荐" onClick={props.skip}><SkipForward size={16}/></button>}
-          {!hasDetails(thread,index) && <Button variant="outline" className="br-native" onClick={() => more(index)}>展开讲讲</Button>}
-          <Button variant="primary" className="br-native" onClick={next}>{atEnd ? '读完本期' : '下一条'}<ArrowRight size={17}/></Button>
+          {props.skip && !hasDetails(thread,index) && <button className="br-icon" aria-label={t('reader.skip')}
+            title={t('reader.skipHint')} onClick={props.skip}><SkipForward size={16}/></button>}
+          {!hasDetails(thread,index) && <Button variant="outline" className="br-native" onClick={() => more(index)}>{t('reader.more')}</Button>}
+          <Button variant="primary" className="br-native" onClick={next}>{atEnd ? t('reader.finish') : t('reader.next')}<ArrowRight size={17}/></Button>
         </>}
       </div>
       {children}

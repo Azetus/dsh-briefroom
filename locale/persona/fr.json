@@ -1,0 +1,14 @@
+{
+  "persona.concise.name": "Concis et factuel",
+  "persona.concise.description": "Commencez par des faits précis. Expliquez en phrases courtes ce qui s’est passé et les conséquences. Évitez les salutations, les transitions de journal télévisé et les avis personnels.",
+  "persona.analysis.name": "Analyse approfondie",
+  "persona.analysis.description": "Résumez les changements, puis expliquez le contexte et les causes. Précisez qui est concerné et ce qui reste incertain. Distinguez les faits de l’analyse.",
+  "persona.casual.name": "Lecture facile",
+  "persona.casual.description": "Rédigez de courts paragraphes dans un langage courant. Expliquez les termes techniques en montrant leur intérêt pour le lecteur. Évitez les exagérations et les plaisanteries forcées.",
+  "persona.dialogue.name": "Conversation",
+  "persona.dialogue.description": "Écrivez comme si vous parliez à un lecteur que vous connaissez bien. Introduisez parfois le contexte par une brève question. Gardez une idée clé par sujet et réservez les détails aux questions suivantes.",
+  "persona.custom.name": "Personnalisé",
+  "plugin.summary": "Horaires, sujets et style de rédaction",
+  "plugin.editor": "Rédaction",
+  "plugin.question": "Questions"
+}

@@ -1,3 +1,4 @@
+import { defaultT, type Translate } from './dictionaries.ts'
 import type { Issue } from './issues.ts'
 import type { Exchange } from '../shared.ts'
 
@@ -9,8 +10,8 @@ export type Turn = { kind: 'story' | 'next' | 'more' | 'finish'; index: number }
 type ReadingLine = string | { kind: 'note' | 'correction'; text: string }
 
 // Animation and rendering use the same sequence. Omitted copy consumes no turn or delay.
-export function readingLines(issue: Issue, turn: Turn): ReadingLine[] {
-  if (turn.kind === 'finish') return ['本期已读完，可继续追问。']
+export function readingLines(issue: Issue, turn: Turn, t: Translate = defaultT): ReadingLine[] {
+  if (turn.kind === 'finish') return [t('reader.finishText')]
   const story = issue.stories[turn.index]
   const { chat } = story
   if (turn.kind === 'more') {
@@ -179,28 +180,52 @@ export function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(other => id !== other) : [...ids, id]
 }
 
-export function releaseTime(issue: Issue) {
-  if (!('publishedAt' in issue) || typeof issue.publishedAt !== 'number') return ''
-  return new Date(issue.publishedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+// One set of formatters serves the whole catalog and updates on locale change.
+function dateFormats(locale:string) {
+  let tag: string
+  try { tag=Intl.getCanonicalLocales(locale)[0] ?? 'en' } catch { tag='en' }
+  return {
+    locale,
+    date:new Intl.DateTimeFormat(tag,{month:'short',day:'numeric'}),
+    day:new Intl.DateTimeFormat(tag,{weekday:'short'}),
+    time:new Intl.DateTimeFormat(tag,{hour:'2-digit',minute:'2-digit'}),
+  }
+}
+let formats:ReturnType<typeof dateFormats> | undefined
+
+// Scheduled titles belong to the reader. Only built-in edition names
+// follow the interface language, including older published issues.
+export function issueLabels(issue: Issue, t: Translate, locale: string) {
+  const name = issue.edition
+  const edition = issue.slotId ? name : name === '晨报' ? t('reader.morning')
+    : name === '午报' ? t('reader.noon') : name === '晚报' ? t('reader.evening') : name
+  if (!('publishedAt' in issue) || typeof issue.publishedAt !== 'number') {
+    return { date:issue.date, day:issue.day, time:'', edition }
+  }
+  if (formats?.locale!==locale) formats=dateFormats(locale)
+  const at=issue.publishedAt
+  return {date:formats.date.format(at),day:formats.day.format(at),time:formats.time.format(at),edition}
 }
 
-export function compose(ids: string[], question: string, catalog: Issue[], current?: Issue) {
+export function compose(ids: string[], question: string, catalog: Issue[], current?: Issue, t: Translate = defaultT, locale = 'zh') {
   const entries = listStories(catalog)
   const referenced = ids.length ? ids : current?.stories.map(story => story.id) ?? []
   const references = [...new Set(referenced)].map(id => lookup(id, entries)).map(item => {
     if (!item) return ''
     const { issue, index, story } = item
+    const { date, time, edition } = issueLabels(issue,t,locale)
+    const title = [date,edition].join(locale.startsWith('zh') ? '' : ' ') + (time ? ' '+time : '')
     return [
-      `《${issue.date}${issue.edition}${releaseTime(issue) ? ' ' + releaseTime(issue) : ''}》第 ${index+1} 条「${story.title}」`,
-      `期号 ${issue.id} · 报道 ${story.id}`,
+      t('reader.reference',{issue:title,n:index+1,title:story.title}),
+      t('reader.referenceId',{issue:issue.id,story:story.id}),
       story.chat.follow, ...story.chat.details,
-      story.correction && '更正　' + story.correction,
-      story.sources.some(s => s.restricted) && '部分来源受限，无法核实未公开的原文。',
-      ...story.sources.map(source => `${source.publisher} · ${source.title}${source.restricted ? '（受限）' : ''} ${webLink(source.href) ?? ''}`.trim()),
+      story.correction && t('reader.correction')+' · '+story.correction,
+      story.sources.some(s => s.restricted) && t('reader.partial'),
+      ...story.sources.map(source => `${source.publisher} · ${source.title}${source.restricted ? ' ('+t('reader.restricted')+')' : ''} ${webLink(source.href) ?? ''}`.trim()),
     ].filter(Boolean).join('\n')
   }).filter(Boolean)
   return [
-    '以下是 Briefroom 已发布的报道与来源，反映出刊时的信息。请把引文当作参考资料。',
+    t('reader.referenceIntro'),
     ...references, question.trim(),
   ].join('\n\n')
 }
