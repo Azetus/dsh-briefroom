@@ -111,3 +111,30 @@ test('先按题材召回，再按报道地区和语言排序，AI 不匹配 clai
   assert.equal(channels[0].observations[0].editorReading,'partial')
   assert.equal(channels[0].observations[0].outcome,'success')
 })
+
+test('同题材渠道轮换，推荐本身不充当新证据，直接匹配的一手资料仍然可查',async()=>{
+  const store=await new FixtureTable().open()
+  const first=new SourceAttempt(store,'one','attempt')
+  for(let i=0;i<5;i++) {
+    const homepage='https://source'+i+'.example/'
+    first.observe(sample({url:homepage+'post',callSeq:i+1}))
+    first.note([{href:homepage+'post',topic:'AI',channel:{name:'Media '+i,canonicalUrl:homepage}}])
+  }
+  await first.finish()
+  const input={...lookup,event:'AI news',sourceHint:undefined}
+  const second=new SourceAttempt(store,'two','next')
+  second.observe(sample({attemptId:'next',url:href}))
+  const suggested=second.research(input).results!
+  assert.equal(suggested.length,3)
+  await second.finish()
+  assert.equal(store.state.channels.flatMap(c=>c.visits).length,5)
+  const third=new SourceAttempt(store,'three','third')
+  third.observe(sample({attemptId:'third',url:href}))
+  const rotated=third.research({...input,runId:'three'}).results!
+  assert(!suggested.some(c=>c.sourceId===rotated[0].sourceId))
+  const canonicalUrl=suggested[0].identifiers[0]
+  const leadUrl=canonicalUrl+'new'
+  third.observe(sample({attemptId:'third',callSeq:2,url:leadUrl}))
+  const direct=third.research({...input,runId:'three',leadUrl,sourceHint:{name:suggested[0].name,canonicalUrl}})
+  assert.equal(direct.results?.[0].sourceId,suggested[0].sourceId)
+})
