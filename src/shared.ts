@@ -45,6 +45,7 @@ export interface Job {
 export interface Exchange extends Job {
   issueId: string
   storyIds: string[]
+  focusId?: string
   question: string
   answer: string
   /** Number of reading turns before this question. */
@@ -68,6 +69,7 @@ export interface Snapshot {
 export interface AskInput {
   issueId: string
   storyIds: string[]
+  focusId?: string
   question: string
   after: number
 }

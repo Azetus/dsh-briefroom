@@ -287,6 +287,18 @@ test('旧编辑部的失败任务重试时隔离，后一次尝试不继承前�
   await room.close()
 })
 
+test('未勾选时把当前报道作为指代线索，保留整期上下文，显式选中优先',()=>{
+  const focusId=issues[0].stories[1].id
+  const here={...input,storyIds:[],focusId,question:'请追踪这条的后续'}
+  const parsed=commandSchema.parse({action:'ask',id:randomUUID(),input:here})
+  assert.equal(parsed.action==='ask' && parsed.input.focusId,focusId)
+  const prompt=questionPrompt(issues,here)
+  assert.ok(prompt.includes('正在阅读的报道 id 为 '+JSON.stringify(focusId)))
+  assert.ok(prompt.includes(issues[0].stories[0].title))
+  assert.doesNotMatch(questionPrompt(issues,{...input,focusId}),/正在阅读的报道/)
+  assert.throws(()=>questionPrompt(issues,{...here,focusId:issues[1].stories[0].id}),/不属于本期/)
+})
+
 test('跨期引用包含期号、受限说明和更正，拒绝失效的引用和客户端伪造会话 ID',()=>{
   const ids = issues.flatMap(i=>i.stories.map(s=>s.id))
   const prompt = questionPrompt(issues,{...input,storyIds:ids})

@@ -362,7 +362,8 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
     void asking.run(async () => {
       if (!chat) go(resume(reader, issue), true, 'bottom')
       else setTarget({ at:'bottom' })
-      await onQuestion({ issueId: issue.id, storyIds, question, after: thread.length })
+      const focusId=repeat ? repeat.focusId : !storyIds.length ? current?.id : undefined
+      await onQuestion({ issueId: issue.id, storyIds, question, ...(focusId && {focusId}), after: thread.length })
       if (!repeat) memory.question(storyIds.length ? storyIds : current ? [current.id] : [])
       // A delayed acknowledgement must not discard a newer draft or selection.
       if (!repeat) setReader(old => old.draft === reader.draft && old.selected === selected

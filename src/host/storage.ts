@@ -41,6 +41,7 @@ export const publicationSchema = z.object({
   edition:str, minutes:z.number(), stories:z.array(story).min(1),
 })
 const exchange = job.extend({
+  focusId: str.optional(),
   issueId: str, storyIds: strings, question: str, answer: str, after: z.number().int().nonnegative(),
 })
 

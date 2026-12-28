@@ -12,6 +12,7 @@ export const commandSchema = z.discriminatedUnion('action', [
   z.strictObject({action:z.literal('ask'), id:z.uuid(), input:z.strictObject({
     issueId:z.string().min(1).max(80), question:z.string().trim().min(1).max(4000),
     storyIds:z.array(z.string().min(1).max(100)).max(12),
+    focusId:z.string().min(1).max(100).optional(),
     after:z.number().int().min(0).max(1000),
   })}),
   z.strictObject({action:z.literal('cancel'), id:z.uuid()}),
