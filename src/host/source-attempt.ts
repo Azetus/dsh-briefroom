@@ -1,6 +1,6 @@
 import type { SourceObservation } from './source-observations.ts'
 import type { Contribution } from './source-notes.ts'
-import { currentSources,learnBatch,type CheckReference } from './source-learning.ts'
+import { cleanSources,currentSources,learnBatch,type CheckReference } from './source-learning.ts'
 import { lookup,type ResearchInput } from './source-query.ts'
 import { SourceReview } from './source-review.ts'
 import { fingerprint,project,webKey,type Captured,type SourceStore } from './source-store.ts'
@@ -90,8 +90,8 @@ export class SourceAttempt {
     this.closed=true
     if(!learn || this.generation===undefined) return
     await this.store.learn(this.generation,fingerprint(this.runId,this.attemptId),draft=>{
-      learnBatch(draft,[...this.entries.values()],this.contributions,this.suggested)
-      this.review.apply(draft)
+      cleanSources(draft,this.exists,this.store.now())
+      learnBatch(draft,[...this.entries.values()],this.contributions,this.suggested,this.review)
       for(const channel of draft.channels) if(this.suggested.has(channel.id)) channel.lastSuggested=this.store.now()
     })
   }

@@ -87,6 +87,7 @@ export class SourceReview {
   // Run after attribution in the same store update. A channel needs an
   // independent identity match on the report or citation, even on shared hosts.
   apply(state:SourceState) {
+    const handled=new Map<Insight[],Set<string>>()
     for(const data of this.pending) {
       const {action,sourceId,observations,technique,id,revision}=data
       const items=collection(state,sourceId)
@@ -96,6 +97,9 @@ export class SourceReview {
         if(!observations.every(key=>own.some(v=>v.id===key))) continue
       }
       const text=technique ? techniqueText(technique) : data.insight
+      const reserved=handled.get(items) ?? new Set<string>()
+      handled.set(items,reserved)
+      if(text) reserved.add(text)
       if(action==='create') {
         const found=items.find(i=>i.text===text)
         if(found) addEvidence(found,[observations])
@@ -105,6 +109,7 @@ export class SourceReview {
       }
       const target=items.find(i=>i.id===id)
       if(!target || (target.revision ?? 1)!==revision) continue
+      reserved.add(target.text)
       if(action==='revise') {
         if(items.some(i=>i!==target && i.text===text)) continue
         if(!data.retainEvidence) {
@@ -119,5 +124,6 @@ export class SourceReview {
       target.revision=revision!+1
       addEvidence(target,[observations])
     }
+    return handled
   }
 }

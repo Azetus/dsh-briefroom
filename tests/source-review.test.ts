@@ -157,3 +157,47 @@ test('不能绕过查重、披露原始链接或注入工具命令，清空后�
   assert.deepEqual(store.state.methods,[])
   assert.deepEqual(store.state.unassigned,[])
 })
+
+test('同批交稿中的旧式标注不能把修订拆成两条，也不能让一次成功代替整组对照',async()=>{
+  const table=new FixtureTable(),store=await table.open()
+  const first=editor(store,'first')
+  first.fetch()
+  first.attempt.note([{href,channel,insight:'先查发布日'}])
+  await first.attempt.finish()
+  const {id:sourceId,insights:[old]}=store.state.channels[0]
+  const next=editor(store,'next')
+  next.attempt.observe(sample({attemptId:'next',callSeq:2,outcome:'http_error',statusCode:403}))
+  next.fetch()
+  next.call('lookup',{leadUrl:href,event:'公告',purpose:'日期'})
+  const observations=next.review({sourceId}).observations!.map(o=>o.ref)
+  const insight='取页受阻时，恢复后核对发布日期与生效日期。'
+  next.report({action:'revise',sourceId,id:old.id,revision:1,insight,reason:'有时只能读到索引',observations})
+  next.attempt.note([{href,channel,insight,storyId:'new'},{href,channel,insight:old.text,eventId:'tracked'}])
+  await next.attempt.finish()
+  const {insights}=store.state.channels[0]
+  assert.equal(insights.length,1)
+  assert.equal(insights[0].id,old.id)
+  assert.equal(insights[0].text,insight)
+  assert.equal(insights[0].revision,2)
+  assert.deepEqual(insights[0].groups?.map(g=>g.length),[2])
+  table.now+=15*86400000
+  assert.equal(sourceView(store,()=>true).channels[0].insights.length,0)
+})
+
+test('过期的同文案经验不参与新建和去重，不恢复旧 ID 或标签',async()=>{
+  const table=new FixtureTable(),store=await table.open()
+  const a=editor(store,'old')
+  a.fetch()
+  a.report({action:'create',observations:[a.review().observations![0].ref],technique})
+  await a.attempt.finish()
+  const expired=store.state.methods[0].id
+  table.now+=91*86400000
+  const b=editor(store,'new')
+  b.fetch()
+  const review=b.review()
+  assert.deepEqual(review.methods,[])
+  b.report({action:'create',observations:[review.observations![0].ref],technique:{...technique,tags:['新标签']}})
+  await b.attempt.finish()
+  assert.notEqual(store.state.methods[0].id,expired)
+  assert.deepEqual(store.state.methods[0].technique?.tags,['新标签'])
+})

@@ -3,6 +3,7 @@ import { ChannelIndex } from './source-identity.ts'
 import { tacticText,type Contribution,type Tactic } from './source-notes.ts'
 import { addEvidence,evidenceGroups,prune,webKey,type Captured,type Insight,type SourceState,type Visit,type SourceStore } from './source-store.ts'
 import { researchText } from './source-experience.ts'
+import type { SourceReview } from './source-review.ts'
 import type { SourceData,SourceEvidence,SourceInsight } from '../sources.ts'
 
 function support(items:Insight[],text:string,visits:string[],method?:Tactic) {
@@ -12,8 +13,10 @@ function support(items:Insight[],text:string,visits:string[],method?:Tactic) {
   } else items.unshift({id:randomUUID(),text,visits,...(method && {method})})
 }
 
-export function learnBatch(state:SourceState,captured:Captured[],contributions:Contribution[],suggested:Map<string,Set<string>>) {
+export function learnBatch(state:SourceState,captured:Captured[],contributions:Contribution[],
+  suggested:Map<string,Set<string>>,review:SourceReview) {
   const index=new ChannelIndex(state.channels)
+  const annotations:Parameters<typeof support>[]=[]
   const byUrl=new Map<string,Visit[]>()
   for(const {visit,lead,failedUrl} of captured) {
     const key=lead ?? failedUrl
@@ -70,21 +73,28 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
     if(note.topic) channel.topics=Array.from(new Set([note.topic,...channel.topics])).slice(0,12)
     const ids=[first.id]
     // Search hits alone can teach where to find a lead, not how a page reads.
-    if(note.insight && pages.length && researchText(260).safeParse(note.insight).success) support(channel.insights,note.insight,ids)
+    if(note.insight && pages.length && researchText(260).safeParse(note.insight).success) {
+      annotations.push([channel.insights,note.insight,ids])
+    }
     if(note.method && note.method.compare!==note.method.against && pages.length &&
       note.reading!=='title' && note.reading!=='blocked') {
-      support(state.methods,tacticText(note.method),ids,note.method)
+      annotations.push([state.methods,tacticText(note.method),ids,note.method])
     }
   }
   for(const {visit} of captured) if(!assigned.has(visit.id)) state.unassigned.push(visit)
+  // A citation can repeat either wording of a revision. It must not fork
+  // the record or turn one leg of a comparison into independent evidence.
+  const handled=review.apply(state)
+  for(const row of annotations) {
+    if(!handled.get(row[0])?.has(row[1])) support(...row)
+  }
 }
 
 export type Reference=Visit['refs'][number]
 export type CheckReference=(ref:Reference)=>boolean
 
-// Do not mutate durable snapshots when an old check disappears or ages out.
-export function currentSources(store:SourceStore,exists:CheckReference) {
-  const state=structuredClone(store.state)
+// Use the same live evidence set for review and for resolving an edit.
+export function cleanSources(state:SourceState,exists:CheckReference,now:number) {
   function filterEvidence(visits:Visit[]) {
     const missing=new Set<string>()
     for(const v of visits) {
@@ -98,7 +108,11 @@ export function currentSources(store:SourceStore,exists:CheckReference) {
   }
   state.unassigned=filterEvidence(state.unassigned)
   for(const channel of state.channels) channel.visits=filterEvidence(channel.visits)
-  return prune(state,store.now())
+  return prune(state,now)
+}
+
+export function currentSources(store:SourceStore,exists:CheckReference) {
+  return cleanSources(structuredClone(store.state),exists,store.now())
 }
 
 export function sourceView(store:SourceStore,exists:CheckReference):SourceData {
