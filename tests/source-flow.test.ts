@@ -151,6 +151,48 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
   return {room,events,store,memory,storage,start,view:()=>sourceView(store,room.hasEvidence)}
 }
 
+test('主编在交稿前复核本地成员的观察，定时与委托入口补证，不查记忆仍可正常交稿',async t=>{
+  const f=await setup(t,'member')
+  const first=await f.start()
+  const review={action:'review'}
+  await assert.rejects(first.research(review))
+  first.memberFetch()
+  await assert.rejects(first.research(review,'other'))
+  await assert.rejects(first.research(review,first.session,'subagent'))
+  const read=async(edition:typeof first)=>await edition.research(review) as {
+    observations:{ref:string}[];methods:{id:string;revision:number}[]
+  }
+  const [v]=(await read(first)).observations
+  const lesson={action:'create',technique:{when:'ゲームの発売日',approach:'地域別に発表日と配信日を区別する'},observations:[v.ref]}
+  const report={action:'report',lessons:[lesson]}
+  assert.equal((await first.research(report) as {status:string}).status,'queued')
+  const plain={sources:[{href,publisher:'Studio',title:'Release notes'}]}
+  await first.publish(plain)
+  await assert.rejects(first.research(report))
+  await first.finish()
+  const method=f.view().methods[0]
+  assert.equal(method.technique?.when,lesson.technique.when)
+  for(const mode of ['scheduled','delegated'] as const) {
+    const edition=await f.start(mode)
+    assert.ok(edition.prompt.includes(lesson.technique.approach))
+    edition.web()
+    const {methods:[current],observations:[obs]}=await read(edition)
+    assert.equal(current.id,method.id)
+    await assert.rejects(edition.research(report))
+    await edition.research({action:'report',lessons:[{
+      action:'confirm',id:current.id,revision:current.revision,observations:[obs.ref],
+    }]})
+    await edition.publish(plain)
+    await edition.finish()
+  }
+  assert.equal(f.view().methods[0].evidence.length,3)
+  const direct=await f.start()
+  direct.web()
+  await direct.publish(plain)
+  await direct.finish()
+  assert.equal(f.view().methods[0].evidence.length,3)
+})
+
 test('手动交稿积累有据经验，普通会话委托和定时入箱按本期线索查询，初始提示仅带通用方法',async t=>{
   const f=await setup(t)
   const first=await f.start()

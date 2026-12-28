@@ -19,3 +19,17 @@ export type Technique=z.infer<typeof technique>
 export function techniqueText(value:Technique) {
   return [value.when,value.approach,value.limitation].filter(Boolean).join(' — ')
 }
+
+export const lesson=z.strictObject({
+  action:z.enum(['create','confirm','revise']),
+  observations:z.array(z.string().min(1).max(48)).min(1).max(8)
+    .describe('Refs from review in this attempt. Include every observation needed for this comparison.'),
+  sourceId:z.string().min(1).max(128).optional().describe('For a reviewed channel insight only.'),
+  id:z.string().min(1).max(128).optional().describe('Existing lesson ID for confirm or revise.'),
+  revision:z.number().int().positive().optional().describe('Current lesson revision from review.'),
+  technique:technique.optional().describe('General technique for create or revise.'),
+  insight:researchText(260).optional().describe('Channel-specific observation for create or revise.'),
+  reason:researchText(240).optional().describe('Required for revise. State what changed.'),
+  retainEvidence:z.boolean().optional().describe('For revise only, if earlier observations still support the revised wording.'),
+})
+export type Lesson=z.infer<typeof lesson>
