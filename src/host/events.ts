@@ -168,7 +168,7 @@ export class EventService {
     })
   }
 
-  validate(stories:Story[],slots?:Slots) {
+  validate(stories:Story[],slots?:Slots,runId?:string) {
     const seen=new Set<string>()
     for (const story of stories) {
       const previous=story.link && this.eventFor(story.link.id)
@@ -192,6 +192,10 @@ export class EventService {
         const change=pending?.find(c=>c.id===story.changeId)
         if (!change) throw new Error('找不到该待刊变化。请核对 changeId、时段及追踪是否已暂停或到期。')
         if (change.kind==='correction' && !story.correction) throw new Error('更正需要填写 correction 并回链原报道。')
+      } else if (runId && event?.checks.some(c=>c.runId===runId)) {
+        // A negative check cannot be repackaged as a new headline. An older
+        // pending change can still be reported by explicitly citing it above.
+        throw new Error('本期核查没有可刊登的实质变化，请移除这条报道。')
       }
     }
   }
@@ -199,7 +203,7 @@ export class EventService {
   reconcile(issues:Published[]) {
     return this.serial(async()=>{
       const draft=this.snapshot()
-      if (append(draft,issues)) await this.commit(draft)
+      if (append(draft,issues)) await this.commit(draft,true)
       else if (this.dirty) {
         await this.domain.global.set(draft)
         this.dirty=false
@@ -209,7 +213,7 @@ export class EventService {
 
   transactPublication(issue:Published,save:()=>Promise<void>) {
     return this.serial(async()=>{
-      this.validate(issue.stories,issue.coverage?.map(c=>c.slotId) ?? issue.slotId)
+      this.validate(issue.stories,issue.coverage?.map(c=>c.slotId) ?? issue.slotId,issue.runId)
       const draft=this.snapshot()
       const changed=append(draft,[issue])
       await save()

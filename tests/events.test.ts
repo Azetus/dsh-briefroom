@@ -291,6 +291,60 @@ test('版面与核查量独立，逾期轮换不把未查计为无变化，严�
   assert(!(await s.check('three',{eventId:first.checks[1].eventId,kind:'failed',summary:'外部'})).ok)
 })
 
+test('本期只查到基线、转载、无变化或无法核实时，不允许把同一事件包装成新报道',async()=>{
+  for (const kind of ['baseline','repost','unchanged','failed']) {
+    const s=host().create()
+    await s.reconcile([issue(story('original'))])
+    await s.action({action:'add',storyId:'original'})
+    const article=story('reprint',{eventId:'original',link:{id:'original',label:'原话'}})
+    const draft=issue(article)
+    s.plan(draft.runId,undefined,defaults)
+    const result=await s.check(draft.runId,{eventId:'original',kind,summary:'没有新变化',sources})
+    assert(result.ok)
+    let writes=0
+    await assert.rejects(s.transactPublication(draft,async()=>{writes++}),/本期核查/)
+    assert.equal(writes,0)
+    assert.equal(s.eventFor('reprint'),undefined)
+    // The negative check concerns this run and event, not unrelated discoveries.
+    await s.transactPublication({...draft,stories:[story('other')]},async()=>{writes++})
+    assert.equal(writes,1)
+  }
+})
+
+test('本期无新变化时可明确补刊上期积压的有效进展，不能漏填或伪造 changeId',async()=>{
+  const db=host()
+  const s=db.create()
+  const {id:eventId}=await add(s,'待刊事件')
+  s.plan('previous',undefined,defaults)
+  const {changeId}=await s.check('previous',{eventId,kind:'met',summary:'发售日确定',sources})
+  assert(changeId)
+  db.advance(1)
+  const draft=issue(story('first',{eventId}),db.now)
+  s.plan(draft.runId,undefined,defaults)
+  assert((await s.check(draft.runId,{eventId,kind:'unchanged',summary:'上次公告仍有效',sources})).ok)
+  await assert.rejects(s.transactPublication(draft,async()=>{}),/changeId/)
+  draft.stories[0].changeId='not-a-receipt'
+  await assert.rejects(s.transactPublication(draft,async()=>{}),/changeId/)
+  draft.stories[0].changeId=changeId
+  await s.transactPublication(draft,async()=>{})
+  assert.equal(s.plan('next',undefined,defaults).pending.length,0)
+  assert.equal(s.snapshot().events[0].checks[1].reportedStoryId,'first')
+})
+
+test('重启回填旧刊时索引暂不可写，仍可按刊物读取，恢复后重存索引',async()=>{
+  const db=host()
+  const s=db.create()
+  const pub=issue(story('old'))
+  db.offline(true)
+  await s.reconcile([pub])
+  assert.equal(s.eventFor('old'),'old')
+  assert.equal(db.writes,0)
+  db.offline(false)
+  await s.reconcile([pub])
+  assert.equal(db.writes,1)
+  assert.equal(db.create().eventFor('old'),'old')
+})
+
 test('发布后事件索引写入中断，重启按已刊事实幂等修复，未保存的原稿不会消费进展',async()=>{
   const db=host()
   const s=db.create()
