@@ -8,11 +8,12 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   ArrowRight, ArrowUpRight, Bookmark, BookmarkCheck, LoaderCircle, LockKeyhole, MessageCircle, MoonStar,
-  Newspaper, RotateCcw, Settings as SettingsIcon, Square, Sun, Sunrise,
+  Newspaper, Radar, RotateCcw, Settings as SettingsIcon, Square, Sun, Sunrise,
 } from 'lucide-react'
 import { active } from '../shared.ts'
 import type { BriefroomProps, Exchange } from '../shared.ts'
 import { statusLabel } from './Question.tsx'
+import { Tracker } from './Tracker.tsx'
 import type { Issue, Story } from './issues.ts'
 import {
   compose, expand, hasStory, latestPlace, listStories, lookup, move, publishedKey, questionLimit,
@@ -24,7 +25,7 @@ import { Thread } from './Thread.tsx'
 import { Settings } from './Settings.tsx'
 import type { Target } from './Thread.tsx'
 
-type Overlay = 'issues' | 'choose' | null
+type Overlay = 'issues' | 'choose' | {tracker:true;storyId?:string} | null
 const number = (i: number) => String(i+1).padStart(2, '0')
 
 function Wordmark() {
@@ -173,6 +174,7 @@ function stored(key: string) {
 interface RoomMode { hidden:boolean; configure:(button:HTMLButtonElement)=>void }
 
 function FirstIssue({onGenerate,onCancel,onOpen,snapshot,error,hidden,configure}:BriefroomProps & RoomMode) {
+  const [tracking,setTracking]=useState(false)
   const {edition}=snapshot
   const editing=useAction()
   const running=active(edition)
@@ -180,7 +182,10 @@ function FirstIssue({onGenerate,onCancel,onOpen,snapshot,error,hidden,configure}
   return <div className="br-room" lang="zh-CN" inert={hidden}>
     <header className="br-mast">
       <Wordmark/>
-      <nav><button className="br-icon" aria-label="简报室设置" title="简报室设置" onClick={e=>configure(e.currentTarget)}><SettingsIcon size={17}/></button></nav>
+      <nav>
+        <button aria-label="追踪" title="追踪" onClick={()=>setTracking(true)}><Radar size={17}/>追踪</button>
+        <button className="br-icon" aria-label="简报室设置" title="简报室设置" onClick={e=>configure(e.currentTarget)}><SettingsIcon size={17}/></button>
+      </nav>
     </header>
     <main className="br-welcome">
       <div className="br-welcome-icon">{running?<LoaderCircle className="br-spinner" size={29}/>:<Newspaper size={29}/>}</div>
@@ -197,6 +202,7 @@ function FirstIssue({onGenerate,onCancel,onOpen,snapshot,error,hidden,configure}
         {!edition && <button onClick={e=>configure(e.currentTarget)}>设置偏好</button>}
       </div>
     </main>
+    {tracking && <Sheet title="事件追踪" close={()=>setTracking(false)}><Tracker/></Sheet>}
   </div>
 }
 
@@ -269,6 +275,10 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
     change({selected: toggle(selected, id)})
   }
   const onSave = (id: string) => change({saved: toggle(saved, id)})
+  const controls=(item:Story)=><>
+    {saveButton(item,saved,onSave)}
+    <button className="br-icon" aria-label="追踪这条" title="追踪这条" onClick={()=>setOverlay({tracker:true,storyId:item.id})}><Radar size={17}/></button>
+  </>
   const thread = reader.threads[issue.id]
   const go = (next: Place, remember = false, at: Target['at'] = 'restore') => {
     setBack(remember ? { place, y: scroll.current?.scrollTop ?? 0 } : null)
@@ -363,6 +373,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
           {generating ? <LoaderCircle size={16} className="br-spinner"/> : <Newspaper size={16}/>}{generating ? '采编中' : '生成一期'}
         </button>
         <button aria-label="切换简报" onClick={() => setOverlay('issues')}><History size={16}/>切换简报<ChevronDown size={14}/></button>
+        <button aria-label="追踪" title="追踪" onClick={()=>setOverlay({tracker:true})}><Radar size={17}/>追踪</button>
         <button aria-label="我的收藏" aria-pressed={library} onClick={() => library ? returnTo() : go({...place, view:'saved'},true)}>
           <Bookmark size={16} fill={library ? 'currentColor' : 'none'}/>我的收藏
         </button>
@@ -430,7 +441,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
       {chat && <Thread key={issue.id} issue={issue} thread={thread} index={index} done={done}
         exchanges={exchanges} actions={{ entries: allStories, onOpen, retry: submit, transfer, busy: !!pending || asking.waiting }}
         target={target} jump={jump} source={setSource} more={more} next={() => navigate(1)} latest={latest}
-        bookmark={item => saveButton(item, saved, onSave)}
+        bookmark={controls}
         select={item => toggleId(item.id)} selected={selected}
         review={() => go({...place, view:'overview'})}
         reread={() => go({...place, index:0, view:'story'}, false, 0)}>
@@ -448,11 +459,14 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
               <strong>{entry.title}</strong><span>{entry.intro}</span>
             </span>
           </button>
-          {saveButton(entry, saved, onSave)}
+          {controls(entry)}
         </div>)}
       </section>}
       {(over || (library && items.length > 0)) && draft}
     </main>
+    {overlay && typeof overlay==='object' && <Sheet title="事件追踪" close={close}>
+      <Tracker storyId={overlay.storyId} jump={jump}/>
+    </Sheet>}
     {overlay === 'issues' && <Sheet title="切换简报" close={close}>
       {snapshot.issues.map(it => {
         const sessionId = 'sessionId' in it && it.sessionId

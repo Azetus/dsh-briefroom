@@ -1,0 +1,32 @@
+.br-tracker { overflow-wrap:anywhere; font-size:14px; line-height:1.55; }
+.br-tracker p,.br-tracker small { color:var(--br-copy); font-size:13px; }
+.br-tracker p { margin:6px 0; }
+.br-tracker h3 { margin:8px 0 14px; font-size:18px; }
+.br-tracker article { border-top:1px solid var(--br-edge); padding:14px 0; }
+.br-tracker article strong,.br-tracker .br-line strong { display:block; font-weight:550; margin:4px 0; }
+.br-tracker article small,.br-tracker .br-line small { color:var(--br-accent); }
+.br-room .br-tracker button:not(.br-main,.br-line) { padding:6px 8px; color:var(--br-copy); }
+.br-room .br-tracker .br-line > span { flex:1; }
+.br-room .br-tracker .br-t-title { width:100%; display:flex; text-align:left; justify-content:space-between; padding:5px 0; font-size:14px; color:var(--br-ink); }
+.br-tracker fieldset { border:0; padding:0; margin:0; min-width:0; }
+.br-tracker a { color:var(--br-accent); margin-right:12px; font-size:13px; }
+.br-tracker input:not([type="checkbox"]),.br-tracker textarea,.br-tracker select {
+  display:block; box-sizing:border-box; border:1px solid var(--br-edge); background:var(--br-bg);
+  color:inherit; font:inherit; padding:8px 10px; border-radius:8px; width:100%; min-width:0; height:auto; margin-top:6px;
+}
+.br-tracker label { display:block; margin:14px 0; font-weight:500; font-size:13px; }
+.br-tracker label.br-t-priority { display:flex; align-items:center; gap:7px; }
+.br-tracker summary { cursor:pointer; color:var(--br-copy); }
+.br-t-actions,.br-t-dates { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:9px 0; }
+.br-t-dates label { flex:1 1 130px; min-width:0; }
+.br-t-actions > input:not([type="checkbox"]) { flex:1 1 125px; margin:0; }
+.br-tracker [role=alert] { color:var(--br-accent); }
+.br-tracker [role=status] { padding:9px 12px; border-radius:8px; background:var(--br-tint); }
+@container briefroom (max-width:435px) {
+  .br-mast .br-wordmark svg { display:none; }
+  .br-mast nav .br-generate { font-size:0; width:34px; gap:0; }
+}
+@container briefroom (max-width:355px) {
+  .br-mast .br-wordmark span { font-size:0; }
+  .br-mast .br-wordmark svg { display:block; }
+}
