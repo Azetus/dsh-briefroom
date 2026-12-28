@@ -44,6 +44,8 @@ const exposure=z.strictObject({
 const current=z.strictObject({
   signals:z.array(evidence).max(300),items:z.array(inference).max(60),
   exposures:z.array(exposure).max(300).optional(),
+  // In the same write as the changes. A stopped message need not have a final reply.
+  receipt:z.strictObject({requestId:id,at:z.number()}).optional(),
 })
 export const memoryRecord=z.union([current,z.array(legacy)])
 export type MemoryRecord=z.infer<typeof memoryRecord>
@@ -107,6 +109,7 @@ export function readLearning(raw:MemoryRecord|undefined,stories:Catalog,now:numb
   const data:Learning={signals:[],items:[]}
   if(!raw) return data
   if(!Array.isArray(raw)) {
+    if(raw.receipt) data.receipt={...raw.receipt}
     data.items=structuredClone(raw.items)
     if(raw.exposures) data.exposures=structuredClone(raw.exposures.filter(e=>e.at>now-lifetime))
     data.signals=structuredClone(raw.signals.filter(s=>stories.get(s.storyId)?.issueId===s.issueId))

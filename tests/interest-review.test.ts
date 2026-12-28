@@ -465,3 +465,53 @@ test('只回顾了兴趣本身时，仍可用未处理的关联观察跨期归�
   assert.equal(interests[0].reasons.length,2)
   assert.deepEqual(f.library.notice(f.attempt(),defaults),{observations:0,interests:0})
 })
+
+test('刊后跨范围回顾无需搜索，提交与回执同存，重复请求不再次计入支持',async()=>{
+  const f=fixture()
+  const {library}=f
+  for(const [n,subject] of ['游戏','航天','影视'].entries()){
+    f.days[n].stories[0].topic=subject
+    await f.ask(n)
+  }
+  const scopes=['游戏','航天'].map(topic=>({...defaults,scope:'only' as const,topics:[topic],regions:[]}))
+  const run=library.beginReview('after',true)!
+  assert.equal(library.notice(run,scopes).observations,2)
+  const [a,b]=library.review(run,0,scopes,[]).evidence
+  const report={changes:[{action:'create' as const,topic,evidence:[a.id,b.id]}]}
+  await assert.rejects(library.saveReview(run,scopes,report,()=>{throw Error('stopped')}),/stopped/)
+  assert.equal(library.lastReview(),undefined)
+  const result=await library.saveReview(run,scopes,report,()=>{})
+  assert.equal(result.status,'saved')
+  assert.equal(result.changes[0].topic,topic)
+  assert.equal(result.changes[0].state,'short')
+  assert.equal(library.lastReview()?.requestId,'after')
+  await f.ask(3)
+  assert.equal((await library.saveReview(run,scopes,report,()=>{})).status,'already_saved')
+  assert.equal(library.snapshot().interests.find(i=>i.topic===topic)?.reasons.length,2)
+  assert.equal(library.notice(f.attempt(),defaults).observations,2)
+  await library.memory({action:'clear',version:0})
+  assert.equal(library.lastReview(),undefined)
+})
+
+test('用户纠正后重取未处理项，不能带入运行中的新问答或覆盖用户意见',async()=>{
+  const {library,ask}=fixture()
+  await library.answered(0,'s0',{exchangeId:'one',origin:'manual',observation:'费用分担',shortInterest:'航运保险'})
+  await ask(1)
+  const review=library.beginReview('refresh',true)!
+  const page=library.review(review,0,defaults,[])
+  const [i]=page.interests
+  const old={changes:[{action:'remove' as const,id:i.id,version:i.version}]}
+  await library.memory({action:'correct',version:0,topic:i.topic,replacement:'成本由谁承担'})
+  await ask(2)
+  await assert.rejects(library.saveReview(review,defaults,old,()=>{}),/已更新/)
+  review.refresh(library.ticket()!)
+  const next=library.review(review,0,defaults,[])
+  assert.deepEqual(next.interests,[])
+  assert.deepEqual(next.evidence.map(e=>e.id),[page.evidence[0].id])
+  await assert.rejects(library.saveReview(review,defaults,old,()=>{}))
+  const result=await library.saveReview(review,defaults,{changes:[],reviewed:[page.evidence[0].id]},()=>{})
+  assert.equal(result.status,'saved')
+  assert.deepEqual(result.changes,[])
+  assert.equal(library.snapshot().interests.find(i=>i.corrected)?.topic,'成本由谁承担')
+  assert.equal(library.notice(library.beginReview('future',true)!,defaults).observations,1)
+})

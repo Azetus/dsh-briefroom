@@ -10,7 +10,10 @@ export { changeSchema,type Change } from './interest-changes.ts'
 
 const key=(id:string,version:number)=>JSON.stringify([id,version])
 
-export function fits(fields:SettingsFields,blocked:string[],label:string,title='') {
+export type ReviewScope=SettingsFields|SettingsFields[]
+
+export function fits(fields:ReviewScope,blocked:string[],label:string,title=''):boolean {
+  if(Array.isArray(fields)) return fields.some(scope=>fits(scope,blocked,label,title))
   const text=canonical(label+' '+title)
   return !excluded(blocked,text) && (fields.scope!=='only' ||
     ((!fields.topics.length || fields.topics.some(t=>sameTopic(canonical(label),canonical(t)))) &&
@@ -33,11 +36,14 @@ export class InterestReview {
   private readonly leads=new Set<string>()
   private suggested=false
   private initial?:{signals:Set<string>;items:Set<string>;saved:Set<string>;presented:Set<string>}
-  readonly version:number
+  private revision:number
+  get version(){return this.revision}
+  readonly independent:boolean
   readonly attemptId:string
-  constructor(attemptId:string,version:number) {
+  constructor(attemptId:string,version:number,independent=false) {
+    this.independent=independent
     this.attemptId=attemptId
-    this.version=version
+    this.revision=version
   }
   // Use identities rather than timestamps. An answer can finish in the same
   // millisecond as the edition starts. Never keep an old copy of private text.
@@ -58,7 +64,14 @@ export class InterestReview {
   observe(o:SourceObservation) {
     if(o.attemptId===this.attemptId && o.tool==='web_search' && o.outcome==='success' && o.hits?.length) this.discovered=true
   }
-  get ready() {return this.discovered}
+  // The independent reviewer has no discovery role. Refreshing after an
+  // explicit correction never moves the original evidence cutoff forward.
+  refresh(version:number) {
+    if(!this.independent) throw new Error('Only the memory session may refresh a review.')
+    this.resetOffers()
+    this.revision=version
+  }
+  get ready() {return this.independent || this.discovered}
   get pending() {return !!this.batch || this.suggested}
   offered(leads:{eventId:string}[]) {
     this.suggested=true
@@ -70,7 +83,7 @@ export class InterestReview {
     data.exposures=[...(data.exposures ?? []).filter(e=>e.issueId!==issue.id),
       {issueId:issue.id,at:issue.publishedAt,savedStories}].slice(-300)
   }
-  private candidates({data,stories,blocked,now}:ReviewContext,fields:SettingsFields) {
+  private candidates({data,stories,blocked,now}:ReviewContext,fields:ReviewScope) {
     data=this.visible(data)
     const used=assignedTo(data)
     const visible=(s:Evidence)=>{
@@ -93,10 +106,10 @@ export class InterestReview {
     const pending={observations:rows.filter(s=>s.reviewedAt===undefined).length,interests:due.length}
     return {interests,rows,used,pending,due}
   }
-  notice(context:ReviewContext,fields:SettingsFields){
+  notice(context:ReviewContext,fields:ReviewScope){
     return this.candidates(context,fields).pending
   }
-  read(context:ReviewContext,offset:number,fields:SettingsFields,tracked:string[]) {
+  read(context:ReviewContext,offset:number,fields:ReviewScope,tracked:string[]) {
     const {stories,now,blocked}=context
     const {interests,rows,used,pending,due}=this.candidates(context,fields)
     const page=rows.slice(offset,offset+32)
@@ -148,6 +161,10 @@ export class InterestReview {
           lastSupportedAt:at,lastReviewedAt:i.reviewedAt,due:due.includes(i),
           ...(i.archive && {earlierAngle:i.archive.angle})}
       }),...(rows.length>offset+page.length && {nextOffset:offset+page.length})}
+  }
+  applyOnce(context:ReviewContext,report:Report) {
+    if(!this.independent) throw new Error('Only the memory session may save an independent review.')
+    applyChanges(context,this.offeredIds,reportSchema.parse(report))
   }
   queue(context:ReviewContext,changes:Change[],reviewed?:string[]) {
     const batch=reportSchema.parse({changes,reviewed})

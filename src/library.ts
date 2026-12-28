@@ -23,7 +23,15 @@ export interface Interest {
   }[]
   corrected:boolean
 }
+export interface ReviewerState {
+  sessionId?:string
+  status:'idle'|'waiting'|'running'|'stopped'|'failed'
+  lastReviewedAt?:number
+  replaceNext?:boolean
+}
+
 export interface MemoryData {
+  reviewer?:ReviewerState
   version:number
   enabled:boolean
   followSaved:boolean
@@ -37,7 +45,7 @@ export interface LibraryData extends MemoryData {
   later:string[]
 }
 export type MemoryCommand = {
-  action:'get'|'update'|'exclude'|'restore'|'correct'|'forget'|'clear'
+  action:'get'|'update'|'exclude'|'restore'|'correct'|'forget'|'clear'|'replaceSession'
   version?:number
   enabled?:boolean
   followSaved?:boolean

@@ -398,3 +398,28 @@ test('纠正后的兴趣压缩旧依据也保留用户对原题材和标题的�
     assert.match(host.hints(defaults),/运载价格/)
   }
 })
+
+test('记忆会话绑定跨重启保留，更换不清空兴趣，清空才解绑',async()=>{
+  const f=fixture(2,false)
+  const host=await f.open()
+  const view=()=>host.snapshot().reviewer
+  assert.equal(view(),undefined)
+  await assert.rejects(host.memory({action:'replaceSession',version:0}),/尚未创建/)
+  await host.answered(0,'0-0',{origin:'manual',exchangeId:'one',observation:'成本由谁承担',shortInterest:'费用分担'})
+  await host.updateReviewer(()=>({sessionId:'session',status:'running',provider:'internal',requestId:'private-request'}))
+  assert.doesNotMatch(JSON.stringify(view()),/private-request|internal/)
+  const request=await host.memory({action:'replaceSession',version:0})
+  assert.equal(request.reviewer?.replaceNext,true)
+  assert.equal(request.interests[0].topic,'费用分担')
+  await assert.rejects(host.memory({action:'replaceSession',version:0}),/已更新/)
+  const restored=f.create()
+  assert.equal(restored.reviewer()?.requestId,'private-request')
+  await restored.updateReviewer(state=>({...state,status:'idle',lastReviewedAt:f.clock.at}))
+  assert.equal(view()?.replaceNext,true)
+  await restored.memory({action:'update',version:1,enabled:false})
+  assert.equal(view()?.sessionId,'session')
+  await restored.memory({action:'clear',version:2})
+  assert.equal(view(),undefined)
+  await host.memory({action:'update',version:3,enabled:true})
+  assert.deepEqual(host.snapshot().interests,[])
+})

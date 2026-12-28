@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import type { Published } from '../shared.ts'
 import type { SettingsFields } from '../settings.ts'
-import { fits,type Change,InterestReview } from './interest-review.ts'
+import type { Report } from './interest-changes.ts'
+import { fits,type Change,type ReviewScope,InterestReview } from './interest-review.ts'
 import type { LibraryData, MemoryData, ReadingProgress, SignalKind } from '../library.ts'
 import { appendEvidence,assignedTo,canonical,day,describeInterests,focus,indexStories,memoryRecord,prune,readLearning,topic,
   type Learning,type MemoryRecord,type QuestionNote } from './interests.ts'
@@ -16,7 +17,14 @@ const progress=z.strictObject({
   thread:z.array(z.strictObject({kind:z.enum(['story','next','more','finish']),index:position})).max(2001),
   context:z.strictObject({finished:z.boolean(),replyTo:position.optional()}).optional(),
 }) satisfies z.ZodType<ReadingProgress>
+const reviewerState=z.strictObject({
+  sessionId:id.optional(),status:z.enum(['idle','waiting','running','stopped','failed']),
+  lastReviewedAt:z.number().optional(),replaceNext:z.boolean().optional(),
+  requestId:id.optional(),issueId:id.optional(),provider:id.optional(),
+})
+export type ReviewerRecord=z.infer<typeof reviewerState>
 const preferences=z.strictObject({
+  reviewer:reviewerState.optional(),
   version:revision,enabled:z.boolean(),followSaved:z.boolean(),excluded:z.array(topic),
   clearedAt:z.number(),imported:z.array(id),current:id.optional(),
   saved:z.array(z.strictObject({storyId:id,at:z.number(),passive:z.boolean().optional()})),later:z.array(id),
@@ -49,7 +57,7 @@ export class LibraryError extends Error {
 function invalid(message:string):never { throw new LibraryError(400,message) }
 
 export const memoryActionSchema=z.strictObject({
-  action:z.enum(['get','update','exclude','restore','correct','forget','clear']),
+  action:z.enum(['get','update','exclude','restore','correct','forget','clear','replaceSession']),
   version:revision.optional().describe('Use the version returned by get before writing.'),
   enabled:z.boolean().optional().describe('Use update to enable or disable personalization.'),
   followSaved:z.boolean().optional().describe('Use update to consider recent bookmarks as leads. Only applies when personalization is enabled.'),
@@ -115,8 +123,8 @@ export class LibraryService {
   private readonly issues:()=>Published[]
   private readonly clock:()=>number
   private pending=Promise.resolve()
-  private readonly observers=new Set<()=>void>()
-  onMemoryChange(listener:()=>void) {
+  private readonly observers=new Set<(action:string,enabled:boolean)=>void>()
+  onMemoryChange(listener:(action:string,enabled:boolean)=>void) {
     this.observers.add(listener)
     return ()=>{this.observers.delete(listener)}
   }
@@ -178,19 +186,40 @@ export class LibraryService {
     if(!review.ready || this.ticket()!==review.version) throw new LibraryError(409,'个性化设置已更新，请核对最新内容后重试。')
     return this.learning()
   }
-  beginReview(attemptId:string) {
+  reviewer():ReviewerRecord|undefined {
+    const data=this.domain.global.get().reviewer
+    return data && {...data}
+  }
+  // Serialize binding changes with settings, bookmarks and reader writes.
+  // Background status changes do not invalidate a reader's in-flight question.
+  updateReviewer(edit:(record:ReviewerRecord|undefined)=>ReviewerRecord|undefined) {
+    return this.serial(async()=>{
+      const prefs=this.domain.global.get()
+      const reviewer=edit(this.reviewer())
+      if(!isDeepStrictEqual(reviewer,prefs.reviewer)) {
+        await this.domain.global.set({...prefs,reviewer:reviewer && reviewerState.parse(reviewer)})
+      }
+      return reviewer
+    })
+  }
+  lastReview() {
+    if(this.ticket()===undefined) return
+    const data=this.domain.table('interests').get('recent')
+    return !Array.isArray(data) && data?.receipt ? {...data.receipt} : undefined
+  }
+  beginReview(attemptId:string,independent=false) {
     const version=this.ticket()
     if(version===undefined) return
     try {
-      const review=new InterestReview(attemptId,version)
+      const review=new InterestReview(attemptId,version,independent)
       review.capture(this.learning().data,this.domain.global.get().saved.map(s=>s.storyId))
       return review
     } catch {return}
   }
-  review(review:InterestReview,offset:number,fields:SettingsFields,tracked:string[]) {
+  review(review:InterestReview,offset:number,fields:ReviewScope,tracked:string[]) {
     return review.read(this.reviewed(review),offset,fields,tracked)
   }
-  notice(review:InterestReview,fields:SettingsFields) {
+  notice(review:InterestReview,fields:ReviewScope) {
     return review.notice(this.reviewed(review),fields)
   }
   report(review:InterestReview,changes:Change[],reviewed?:string[]) {
@@ -205,13 +234,40 @@ export class LibraryService {
       await this.store(context.data)
     })
   }
+  saveReview(review:InterestReview,scope:ReviewScope,report:Report,verify:()=>void) {
+    return this.serial(async()=>{
+      verify()
+      const context=this.reviewed(review)
+      const {data,now}=context
+      const requestId=review.attemptId
+      if(data.receipt?.requestId===requestId) return {status:'already_saved' as const,at:data.receipt.at}
+      const before=new Map(data.items.map(i=>[i.id,i.topic]))
+      review.applyOnce(context,report)
+      data.receipt={requestId,at:now}
+      const results=report.changes.map(c=>{
+        const item=data.items.find(i=>c.id ? i.id===c.id : i.topic===c.topic)
+        return {action:c.action,item,original:c.id && before.get(c.id),merged:c.mergeId && before.get(c.mergeId)}
+      })
+      await this.store(data)
+      const changes=results.map(({action,item,original,merged})=>({
+        action,original,merged,topic:item?.topic ?? original,
+        state:item && data.items.includes(item) ? item.stage : 'removed',
+      }))
+      return {status:'saved' as const,at:now,changes,reviewed:report.reviewed?.length ?? 0,
+        remaining:review.notice(context,scope)}
+    })
+  }
   private interests() {
     const {data,stories}=this.learning()
     return describeInterests(data,stories,this.domain.global.get().excluded)
   }
   private preferences():MemoryData {
     const {version,enabled,followSaved,excluded}=this.domain.global.get()
-    return {version,enabled,followSaved,excluded:[...excluded],interests:enabled?this.interests():[]}
+    const worker=this.reviewer()
+    const reviewer=worker && {sessionId:worker.sessionId,status:worker.status,
+      lastReviewedAt:worker.lastReviewedAt,replaceNext:worker.replaceNext}
+    return {version,enabled,followSaved,excluded:[...excluded],interests:enabled?this.interests():[],
+      ...(reviewer && {reviewer})}
   }
   snapshot():LibraryData {
     const {saved,later,current}=this.domain.global.get()
@@ -237,7 +293,11 @@ export class LibraryService {
       if(action==='update'){
         prefs.enabled=enabled ?? prefs.enabled
         prefs.followSaved=followSaved ?? prefs.followSaved
+      }else if(action==='replaceSession'){
+        if(!prefs.reviewer?.sessionId) invalid('尚未创建记忆管理会话。')
+        prefs.reviewer.replaceNext=true
       }else if(action==='clear'){
+        delete prefs.reviewer
         prefs.clearedAt=this.clock()
         learning={signals:[],items:[]}
       }else if(action==='exclude'){
@@ -270,10 +330,10 @@ export class LibraryService {
         }
       }
       if(learning || !isDeepStrictEqual(current,prefs)) {
-        for(const listener of this.observers) listener()
         prefs.version++
         if(learning) await this.store(learning)
         await this.domain.global.set(prefs)
+        for(const listener of this.observers) listener(action,prefs.enabled)
       }
       return this.preferences()
     })
