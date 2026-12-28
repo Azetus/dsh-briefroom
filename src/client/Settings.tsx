@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ArrowLeft, CalendarClock, Check, Eye, Feather, Info, RefreshCw, SlidersHorizontal, Tags } from 'lucide-react'
+import { ArrowLeft, CalendarClock, Check, Eye, Feather, Info, RefreshCw, SlidersHorizontal, Tags, UserRound } from 'lucide-react'
+import { LibrarySettings } from './LibrarySettings.tsx'
 import type { SettingsFields } from '../settings.ts'
 import type { BriefroomProps } from '../shared.ts'
 import { General, Preferences, Preview, Select, Style } from './SettingsFields.tsx'
@@ -13,6 +14,7 @@ const sections = {
   slots:{label:'简报时段',icon:CalendarClock},
   topics:{label:'内容偏好',icon:Tags},
   style:{label:'写作风格',icon:Feather},
+  memory:{label:'个性化',icon:UserRound},
   preview:{label:'配置预览',icon:Eye},
 }
 type Section = keyof typeof sections
@@ -91,8 +93,8 @@ export function Settings({onBack,onGenerate,generating}: {
         <div className="brs-line">
           {saved && !dirty && <span className="brs-saved" role="status"><Check size={14}/>{saved}</span>}
           {dirty && <Button size="sm" disabled={saving} onClick={()=>setConfirm('discard')}>撤销更改</Button>}
-          <Button variant="primary" disabled={!dirty || saving || !!issue || !!conflict || !doc || !catalog}
-            onClick={()=>{setConfirm(undefined);void save()}}>{saving ? dirty ? '保存中…' : '处理中…' : '保存'}</Button>
+          {(section!=='memory' || dirty) && <Button variant="primary" disabled={!dirty || saving || !!issue || !!conflict || !doc || !catalog}
+            onClick={()=>{setConfirm(undefined);void save()}}>{saving ? dirty ? '保存中…' : '处理中…' : '保存'}</Button>}
         </div>
       </div>
       {(offline || error || issue) && <div role="alert" className="brs-banner">
@@ -129,7 +131,7 @@ export function Settings({onBack,onGenerate,generating}: {
             <h2>{sections[section].label}</h2>
             {schedule && <Button icon={<RefreshCw size={14}/>} size="sm" disabled={saving || refreshing}
               onClick={()=>void refreshSlots()}>{refreshing?'刷新中…':'刷新'}</Button>}
-            {!schedule && form.doc.slots.length>0 && <Select label="设置范围" value={slot?.id ?? ''} onChange={setId}>
+            {!schedule && section!=='memory' && form.doc.slots.length>0 && <Select label="设置范围" value={slot?.id ?? ''} onChange={setId}>
               <option value="">全局默认</option>
               {form.doc.slots.map(s=><option key={s.id} value={s.id}>{s.name || '未命名时段'} · {s.time}</option>)}
             </Select>}
@@ -146,11 +148,13 @@ export function Settings({onBack,onGenerate,generating}: {
               </div>
               {failure && <p role="alert">{failure}</p>}
             </> : section==='preview' ? <p>按当前编辑内容合并各项设置，右侧标明每项的来源。</p>
+            : section==='memory' ? null
             : slot ? <p>仅调整「{slot.name}」。未修改的选项会跟随全局设置。</p>
             : section==='topics' ? <p>可多选或添加自定义范围。留空时由 DSH 自主选题。</p>
             : section==='style' ? <p>选择一个预设作为起点，也可以完全自己写。</p> : null}
           <fieldset disabled={saving} key={schedule ? 'slots' : slot?.id ?? 'global'}>
             {section==='general' && <General {...form}/>}
+            {section==='memory' && <LibrarySettings/>}
             {section==='topics' && <Preferences {...form}/>}
             {section==='style' && <Style {...form}/>}
             {section==='preview' && <Preview {...form}/>}
@@ -159,7 +163,7 @@ export function Settings({onBack,onGenerate,generating}: {
               locked={dirty || !!offline || refreshing}
               open={next=>{setId(next);go('topics')}}/>}
           </fieldset>
-          {!schedule && <p className="brs-note"><Info size={14}/>{slot ? '时段设置仅在按该时段生成时使用。' : '保存后，新一期简报会使用这些设置。正在采编的一期不受影响。'}</p>}
+          {!schedule && section!=='memory' && <p className="brs-note"><Info size={14}/>{slot ? '时段设置仅在按该时段生成时使用。' : '保存后，新一期简报会使用这些设置。正在采编的一期不受影响。'}</p>}
         </section>
       </div>}
   </div>

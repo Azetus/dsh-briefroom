@@ -123,7 +123,8 @@
 .br-progress span { font:600 13px/20px "Segoe UI",sans-serif; font-variant-numeric:tabular-nums; }
 .br-progress em { font-style:normal; color:var(--br-dim); font-weight:400; }
 .br-paper,.br-dialog { background:var(--br-top); border:1px solid var(--br-edge); border-radius:19px; box-shadow:var(--br-shadow); overflow:hidden; }
-.br-bookmark[aria-pressed=true] { color:var(--br-mark); }
+.br-story-options { display:inline-flex; align-items:center; color:var(--br-dim); }
+.br-story-options button[aria-pressed=true] { color:var(--br-mark); }
 .br-room h2 { font-size:25px; font-weight:680; letter-spacing:-.6px; line-height:1.45; margin:5px 0 10px; text-wrap:pretty; }
 .br-room .br-connection { color:var(--br-accent); margin-top:16px; padding:6px 10px; background:var(--br-tint); }
 .br-room :is(.br-more,.br-main) { font-size:14px; font-weight:600; gap:10px; min-height:40px; padding:9px 19px; border-radius:22px; }
@@ -207,6 +208,7 @@
   .br-mast { height:54px; }
 }
 @container briefroom (max-width: 660px) {
+  .br-preview .br-story-options { display:grid; grid-template-columns:repeat(2,auto); }
   .br-body { width:calc(100% - 34px); margin:24px auto; }
   .br-mast { padding:0 14px; height:54px; }
   .br-wordmark { gap:6px; }

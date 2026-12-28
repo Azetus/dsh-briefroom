@@ -147,6 +147,7 @@
   .brs .brs-personas { grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); }
 }
 @container brs (max-width: 565px) {
+  .brs .brs-nav { display:grid; grid-template-columns:repeat(3,1fr); }
   .brs .brs-layout { width:calc(100% - 32px); }
   .brs-inline .brs-layout { width:100%; }
   .brs .brs-toolbar { gap:2px; min-height:54px; padding:9px 12px; }

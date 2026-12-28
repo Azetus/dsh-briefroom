@@ -8,8 +8,9 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   ArrowRight, ArrowUpRight, Bookmark, BookmarkCheck, LoaderCircle, LockKeyhole, MessageCircle, MoonStar,
-  Newspaper, Radar, RotateCcw, Settings as SettingsIcon, Square, Sun, Sunrise,
+  Clock, ThumbsDown, Newspaper, Radar, RotateCcw, Settings as SettingsIcon, Square, Sun, Sunrise,
 } from 'lucide-react'
+import { useLibrary } from './use-library.ts'
 import { active } from '../shared.ts'
 import type { BriefroomProps, Exchange } from '../shared.ts'
 import { statusLabel } from './Question.tsx'
@@ -231,6 +232,8 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
   BriefroomProps & RoomMode & {catalog: Issue[]}) {
   const key = publishedKey
   const [reader, setReader] = useState(() => restore(stored(key),catalog))
+  const memory=useLibrary(reader,setReader,catalog)
+  const [laterView,setLaterView]=useState(false)
   const editing = useAction()
   const asking = useAction()
   const [overlay, setOverlay] = useState<Overlay>(null)
@@ -263,7 +266,8 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
   const generating = active(edition) || editing.waiting
   const newest = snapshot.issues[0]
   const finishing = active(edition) && !!newest && newest.id===edition?.id
-  const items = view === 'saved' ? allStories.filter(it => saved.includes(it.story.id))
+  const pinned=laterView ? memory.later : saved
+  const items = view === 'saved' ? allStories.filter(it => pinned.includes(it.story.id))
     : allStories.filter(it => it.issue.id === issue.id)
   const instant = (y = 0) => requestAnimationFrame(() => { if (scroll.current) scroll.current.scrollTop = y })
   const change = (patch: Partial<Reader>) => setReader(old => ({ ...old, ...patch }))
@@ -275,10 +279,20 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
     change({selected: toggle(selected, id)})
   }
   const onSave = (id: string) => change({saved: toggle(saved, id)})
-  const controls=(item:Story)=><>
-    {saveButton(item,saved,onSave)}
-    <button className="br-icon" aria-label="追踪这条" title="追踪这条" onClick={()=>setOverlay({tracker:true,storyId:item.id})}><Radar size={17}/></button>
-  </>
+  const controls=(item:Story)=>{
+    const later=memory.later.includes(item.id)
+    const label=later?'移出稍后读':'稍后读'
+    const excluded=memory.excluded.includes(item.topic)
+    const less=excluded?'已减少推荐，可在个性化设置中撤销':'减少推荐「'+item.topic+'」'
+    return <span className="br-story-options">
+      {saveButton(item,saved,onSave)}
+      <button className="br-icon" aria-label={label} title={label} aria-pressed={later}
+        onClick={()=>memory.toggleLater(item.id)}><Clock size={17}/></button>
+      <button className="br-icon" aria-label="追踪这条" title="追踪这条" onClick={()=>setOverlay({tracker:true,storyId:item.id})}><Radar size={17}/></button>
+      {memory.enabled && <button className="br-icon" title={less} aria-label={less} aria-pressed={excluded}
+        disabled={excluded} onClick={()=>memory.less(item.id)}><ThumbsDown size={16}/></button>}
+    </span>
+  }
   const thread = reader.threads[issue.id]
   const go = (next: Place, remember = false, at: Target['at'] = 'restore') => {
     setBack(remember ? { place, y: scroll.current?.scrollTop ?? 0 } : null)
@@ -349,6 +363,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
       if (!chat) go(resume(reader, issue), true, 'bottom')
       else setTarget({ at:'bottom' })
       await onQuestion({ issueId: issue.id, storyIds, question, after: thread.length })
+      if (!repeat) memory.question(storyIds.length ? storyIds : current ? [current.id] : [])
       // A delayed acknowledgement must not discard a newer draft or selection.
       if (!repeat) setReader(old => old.draft === reader.draft && old.selected === selected
         ? { ...old, draft:'', selected:[] } : old)
@@ -411,14 +426,15 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
       {(back || library) && <button className="br-back" onClick={returnTo}>
         <ChevronLeft size={16}/>{back?.place.view === 'saved' ? '返回收藏' : back?.place.view === 'overview' ? '返回速览' : '返回阅读'}
       </button>}
+      {memory.error && <div className="br-notice" role="status">{memory.error}</div>}
       {storageError && <div role="status">当前浏览器无法保存阅读进度。</div>}
       <section className="br-row br-heading">
         <div>
-          <h1>{library ? <><BookmarkCheck/>我的收藏</> : <>
+          <h1>{library ? laterView ? <><Clock/>稍后读</> : <><BookmarkCheck/>我的收藏</> : <>
             <EditionIcon issue={issue}/>
             {issue.date} · {issue.edition}
           </>}</h1>
-          <div className="br-meta">{library ? `已收藏 ${saved.length} 条报道` :
+          <div className="br-meta">{library ? `共 ${items.length} 条报道` :
             <>{issue.day} {releaseTime(issue)}<b/> {issue.stories.length} 条新闻 <b/> 约 {issue.minutes} 分钟</>}
           </div>
           {!library && publication?.coverage?.map((c,i,windows)=>{
@@ -427,7 +443,10 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
             return <div className="br-meta" key={c.taskId+c.scheduledAt}>覆盖 {date.formatRange(new Date(c.from),new Date(c.through))} · {c.timeZone}</div>
           })}
         </div>
-        {!library && <div className="br-mode" role="group" aria-label="阅读方式">
+        {library ? <div className="br-mode" role="group" aria-label="收藏分类">
+          <button aria-pressed={!laterView} onClick={()=>setLaterView(false)}>收藏</button>
+          <button aria-pressed={laterView} onClick={()=>setLaterView(true)}>稍后读</button>
+        </div> : <div className="br-mode" role="group" aria-label="阅读方式">
           <button aria-pressed={!over} onClick={() => { if (over) go(resume(reader, issue)) }}><Layers size={15}/>逐条</button>
           <button aria-pressed={over} onClick={() => { if (!over) go({...place, view:'overview'}) }}><List size={16}/>速览</button>
         </div>}
@@ -442,6 +461,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
         exchanges={exchanges} actions={{ entries: allStories, onOpen, retry: submit, transfer, busy: !!pending || asking.waiting }}
         target={target} jump={jump} source={setSource} more={more} next={() => navigate(1)} latest={latest}
         bookmark={controls}
+        skip={memory.enabled ? ()=>{memory.skip(issue.stories[index].id);navigate(1)} : undefined}
         select={item => toggleId(item.id)} selected={selected}
         review={() => go({...place, view:'overview'})}
         reread={() => go({...place, index:0, view:'story'}, false, 0)}>
@@ -449,8 +469,9 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
       </Thread>}
       {over && issue.greeting?.trim() && <p className="br-overview-intro">{issue.greeting}</p>}
       {(over || library) && <section className="br-paper br-stack">
-        {!items.length && <div className="br-empty"><Bookmark size={36}/><h2>还没有收藏</h2>
-          <p>点一下新闻标题旁的书签，就能在这里找到它。</p>
+        {!items.length && <div className="br-empty">{laterView ? <Clock size={36}/> : <Bookmark size={36}/>}
+          <h2>{laterView?'还没有待阅读的报道':'还没有收藏'}</h2>
+          <p>点一下报道旁的{laterView?'时钟':'书签'}，就能在这里找到它。</p>
           <button className="br-main" onClick={returnTo}>继续阅读 <ArrowRight size={16}/></button></div>}
         {items.map(({story:entry, index:i, issue:edition}) => <div key={entry.id} className="br-preview">
           <button className="br-preview-link" onClick={() => jump(entry.id)}>

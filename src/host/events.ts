@@ -114,6 +114,8 @@ export class EventService {
   snapshot():EventSnapshot { return structuredClone(this.state) }
   get version() { return this.state.version }
   eventFor(storyId:string) { return this.catalog.stories.get(storyId)?.id }
+  // Saved stories must not bypass explicit pauses, stops, scope or backoff.
+  followedIds() { return this.state.events.filter(e=>e.follows.length).map(e=>e.id) }
   has(eventId:string) { return this.catalog.events.has(eventId) }
 
   private serial<T>(fn:()=>Promise<T>) {

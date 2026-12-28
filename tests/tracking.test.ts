@@ -31,6 +31,10 @@ test('跨会话零期刊追踪、首报、同一主编取页证明及事件与�
     },
   },editorPrompt)
   room.attachEvents(events)
+  const paused=await events.action({action:'add',name:'乙计划',condition:'上线时报道'})
+  const pausedEvent=paused.event!
+  await events.action({action:'pause',eventId:pausedEvent.id,followId:pausedEvent.follows[0].id})
+  room.attachLibrary({hints:(_fields,ignored)=>'忽略收藏 '+JSON.stringify(ignored)})
   assert.equal(room.snapshot().edition,undefined)
   const tools=new Map<string,{execute(args:unknown,call:object):Promise<unknown>}>()
   const ctx={get:()=>({register(tool:{name:string;execute(args:unknown,call:object):Promise<unknown>}){tools.set(tool.name,tool)}})}
@@ -40,6 +44,8 @@ test('跨会话零期刊追踪、首报、同一主编取页证明及事件与�
   const prompt=await started
   assert.match(prompt,/甲计划/)
   assert.match(prompt,/briefroom_check/)
+  assert.match(prompt,new RegExp('忽略收藏 .*'+pausedEvent.id))
+  assert.doesNotMatch(prompt,/乙计划/)
   const progress={eventId,kind:'met',summary:'开源了',sources:[source.href]}
   await assert.rejects(room.checkEvent('other',run,progress,signal),/主编/)
   await assert.rejects(room.checkEvent('editor',run,{...progress,sources:['https://example.org/unread']},signal),/web_fetch/)
@@ -48,7 +54,7 @@ test('跨会话零期刊追踪、首报、同一主编取页证明及事件与�
   await assert.rejects(call('publish',{runId:run,stories:[{...story,eventId,changeId:'invented'}]}),/待刊/)
   await call('publish',{runId:run,stories:[{...story,eventId,changeId:change.changeId}]})
   await assert.rejects(room.checkEvent('editor',run,progress,signal),/主编/)
-  assert.equal(events.snapshot().events[0].checks[0].reportedStoryId,run+'-1')
+  assert.equal(events.snapshot().events.find(e=>e.id===eventId)!.checks[0].reportedStoryId,run+'-1')
   const result=await call('search',{eventId,issueId:run,from:'2020-01-01',offset:0}) as {results:{eventId:string}[]}
   assert.equal(result.results[0].eventId,eventId)
   assert.deepEqual(await call('search',{eventId,offset:1}),{results:[]})

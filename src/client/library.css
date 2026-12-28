@@ -1,0 +1,8 @@
+.brs .brs-memory .brs-between { align-items:baseline; }
+.brs .brs-memory .brs-line { margin-top:10px; flex-wrap:wrap; }
+.brs .brs-memory .brs-line .brs-input { flex:1 1 120px; width:auto; max-width:240px; }
+.brs .brs-memory small { color:var(--muted); font-size:12px; }
+.brs .brs-memory .brs-tags:not(:empty), .brs .brs-memory .brs-banner { margin:12px 0; }
+.brs .brs-memory .brs-slot { margin:12px 0; }
+.brs .brs-memory .brs-slot p { margin-top:6px; }
+.brs .brs-memory .brs-field .brs-caption { max-width:85%; }

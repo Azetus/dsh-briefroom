@@ -4,7 +4,7 @@ import {
   Button, UserMessageBubble, IconLinkOutlineRegular as Link2, IconCheckOutlineMedium as Check,
   IconChevronRightOutlineRegular as ChevronRight, IconClockOutlineRegular as History,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ArrowDown, ArrowRight, MessageCirclePlus, RotateCcw } from 'lucide-react'
+import { ArrowDown, ArrowRight, MessageCirclePlus, RotateCcw, SkipForward } from 'lucide-react'
 import type { Story, Issue } from './issues.ts'
 import type { Exchange } from '../shared.ts'
 import { Formatted, Question } from './Question.tsx'
@@ -18,6 +18,7 @@ export type Target = { at: number | 'reply' | 'restore' | 'bottom' }
 type Props = {
   issue: Issue; thread: Turn[]; index: number; done: boolean; target: Target
   exchanges: Exchange[]; actions: QuestionActions
+  skip?: () => void
   jump: (id: string) => void; source: (story: Story) => void
   bookmark: (story: Story) => ReactNode; select: (story: Story) => void; selected: string[]
   more: (index: number) => void; next: () => void; review: () => void; reread: () => void; latest: () => void
@@ -171,6 +172,8 @@ export function Thread(props: Props) {
           <Button variant="outline" className="br-native" onClick={reread}><RotateCcw size={15}/>再读一遍</Button>
           <Button variant="primary" className="br-native" onClick={review}>回顾本期<ArrowRight size={16}/></Button>
         </> : <>
+          {props.skip && !hasDetails(thread,index) && <button className="br-icon" aria-label="跳过这条"
+            title="跳过这条，减少类似推荐" onClick={props.skip}><SkipForward size={16}/></button>}
           {!hasDetails(thread,index) && <Button variant="outline" className="br-native" onClick={() => more(index)}>展开讲讲</Button>}
           <Button variant="primary" className="br-native" onClick={next}>{atEnd ? '读完本期' : '下一条'}<ArrowRight size={17}/></Button>
         </>}
