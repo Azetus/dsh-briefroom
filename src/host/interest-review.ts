@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { SettingsFields } from '../settings.ts'
 import type { Published } from '../shared.ts'
 import { containsScope,sameTopic } from '../topics.ts'
-import { assignedTo,canonical,excluded,plain,type Catalog,type Evidence,type Learning } from './interests.ts'
+import { assignedTo,canonical,excluded,plain,supportsInterest,type Catalog,type Evidence,type Learning } from './interests.ts'
 import type { SourceObservation } from './source-observations.ts'
 
 const id=z.string().min(1).max(200)
@@ -66,7 +66,8 @@ export class InterestReview {
         fits(fields,blocked,entry.story.topic,entry.story.title)
     }
     const allowed=new Set(data.signals.filter(visible).map(s=>s.id))
-    const interests=data.items.filter(i=>!excluded(blocked,i.topic) &&
+    const interests=data.items.filter(i=>!i.corrected && !excluded(blocked,i.topic) &&
+      !i.archive?.topics.some(t=>excluded(blocked,t)) && !excluded(blocked,i.archive?.angle ?? '') &&
       [...i.refs,...i.against].every(ref=>allowed.has(ref)))
     const index=new Set(interests.map(i=>i.id))
     const rows=data.signals.filter(s=>allowed.has(s.id) && (!used.has(s.id) || index.has(used.get(s.id)!)))
@@ -99,13 +100,13 @@ export class InterestReview {
   }
   // Repeat the checks against fresh state after successful publication.
   // All mutations are confined to the projected copy until the whole batch passes.
-  apply({data,blocked}:ReviewContext,changes=this.batch) {
+  apply({data,blocked,stories}:ReviewContext,changes=this.batch) {
     if(!changes?.length) return
     const evidence=new Map(data.signals.map(s=>[s.id,s]))
     const touched=new Set<string>()
     const matches=(id:string|undefined,version:number|undefined)=>{
       const item=data.items.find(i=>i.id===id)
-      if(!item || !version || version!==item.version || !this.known.has(key(item.id,version)) ||
+      if(!item || item.corrected || !version || version!==item.version || !this.known.has(key(item.id,version)) ||
         touched.has(item.id) || [...item.refs,...item.against].some(ref=>evidence.get(ref)?.corrected)) {
         throw new Error('Review the current interest first. Corrected or stale entries cannot be edited.')
       }
@@ -134,7 +135,8 @@ export class InterestReview {
       if(c.action!=='weaken' && fresh.some(s=>s.kind==='skip')) throw new Error('Skips cannot support an interest.')
       if(!item) {
         if(data.items.length>=60) throw new Error('Interest capacity reached.')
-        data.items.push({id:randomUUID(),topic:c.topic!,version:1,refs,against:[]})
+        data.items.push({id:randomUUID(),topic:c.topic!,version:1,refs,against:[],
+          stage:supportsInterest(fresh,stories)?'short':'observation'})
       } else {
         if(merge) {
           item.refs.push(...merge.refs)

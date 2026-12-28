@@ -72,7 +72,7 @@ test('跨期独立观察待成功交稿才可推荐，换媒体不换角度，�
   }
 })
 
-test('同一事件十问、同稿、未知事件、同一期与原样建议均不能形成推荐',async()=>{
+test('同一事件或同稿下的明确追问可形成短期兴趣，原样建议与来源不明的提问仍为观察',async()=>{
   for(const mode of ['event','duplicate','same article','unknown','edition','suggested','weak']) {
     const f=fixture(10)
     for(let i=0;i<10;i++) {
@@ -84,8 +84,9 @@ test('同一事件十问、同稿、未知事件、同一期与原样建议均�
       await f.ask(mode==='edition'?0:i,'q'+i,mode==='suggested'?'suggestion':mode==='weak'?'unknown':'manual')
     }
     await f.create()
-    assert.equal(f.library.hints(defaults),'',mode)
-    assert.equal(f.library.snapshot().interests[0].eligible,false)
+    const active=!['suggested','weak'].includes(mode)
+    assert.equal(!!f.library.hints(defaults),active,mode)
+    assert.equal(f.library.snapshot().interests[0].stage,active?'short':'observation')
   }
 })
 
@@ -168,7 +169,7 @@ test('不复用已分配的证据，跨语言合并先核对 ID 和版本，反�
   await f.ask(0)
   await f.ask(1)
   await f.submit(({evidence})=>evidence.map(({id},n)=>({action:'create',topic:n?topic:'Local inference requirements',evidence:[id]})))
-  assert.equal(f.library.hints(defaults),'')
+  assert.match(f.library.hints(defaults),/硬件门槛/)
   const earlier=f.stored()
   const review=f.attempt()
   const {interests,evidence,history,guidance}=f.read(review)
@@ -185,7 +186,7 @@ test('不复用已分配的证据，跨语言合并先核对 ID 和版本，反�
   await f.ask(3)
   await f.submit(({interests:[a],evidence:[s]})=>[{action:'confirm',id:a.id,version:a.version,evidence:[s.id]}])
   const strong=f.library.snapshot().interests[0]
-  assert.equal(strong.confidence,'较高')
+  assert.equal(strong.stage,'short')
   f.clock.at+=day
   await f.library.action({action:'signal',kind:'skip',storyIds:['s4'],version:0})
   await f.submit(({interests:[a],evidence:[s]})=>[{action:'weaken',id:a.id,version:a.version,evidence:[s.id]}])

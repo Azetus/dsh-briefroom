@@ -9,7 +9,7 @@ import './library.css'
 
 export function LibrarySettings() {
   const {locale,t,message}=useLocale()
-  const date=useMemo(()=>new Intl.DateTimeFormat(locale,{month:'long',day:'numeric'}),[locale])
+  const date=useMemo(()=>new Intl.DateTimeFormat(locale,{dateStyle:'medium'}),[locale])
   const time=useMemo(()=>new Intl.DateTimeFormat(locale,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),[locale])
   const [data,setData]=useState<MemoryData>()
   const [excluded,setExcluded]=useState('')
@@ -98,6 +98,7 @@ export function LibrarySettings() {
         <details>
           <summary>{t('settings.memoryPrivacy')}</summary>
           <p>{t('settings.memoryPrivacyHint')}</p>
+          <p>{t('settings.memorySessions')}</p>
         </details>
       </div>
       <Switch label={t('settings.personal')} checked={data.enabled} onChange={enabled=>void write({action:'update',enabled})}/>
@@ -131,16 +132,21 @@ export function LibrarySettings() {
       <Button size="sm" onClick={()=>setConfirm(undefined)}>{t('settings.cancel')}</Button>
       <Button size="sm" variant="outline" onClick={()=>void write({action:'clear',version:confirm})}>{t('settings.confirmClear')}</Button>
     </div>}
-    {!data.enabled ? <p>{t('settings.memoryOff')}</p> :
-      <p>{t('settings.memoryOn')}</p>}
+    <p>{t(data.enabled?'settings.memoryOn':'settings.memoryOff')}</p>
     {data.enabled && !data.interests.length && <p>{t('settings.noInterests')}</p>}
-    {data.interests.map(item=><div key={item.topic} className="brs-slot">
-      <div className="brs-between">
-        <strong>{item.topic}</strong>
-        <small>{t('settings.expires',{date:date.format(item.expiresAt)})}</small>
-      </div>
+    {data.enabled && data.interests.map(item=><div key={item.topic} className="brs-slot">
+      <strong>{item.topic}</strong>
       <p className="brs-interest-status" data-eligible={item.eligible}>{interestStatus(item,t)}</p>
+      <div className="brs-interest-dates">
+        {item.lastSupportedAt!==undefined && <small>{t('settings.lastSupported',{date:date.format(item.lastSupportedAt)})}</small>}
+        {item.lastReviewedAt!==undefined && <small>{t('settings.lastReviewed',{date:date.format(item.lastReviewedAt)})}</small>}
+      </div>
       <ul className="brs-interest-reasons" aria-label={t('settings.reasons')}>
+        {item.summary && <li>
+          <small>{t('settings.archivedReasons')}</small>
+          <p>{item.summary}</p>
+        </li>}
+        {!item.summary && !item.reasons.length && <li><small>{t('settings.noReasons')}</small></li>}
         {item.reasons.map(r=><li key={r.exchangeId ?? r.storyId+r.kind}>
           <small>{time.format(r.at)} · {activityLabel(r,t)}</small>
           <p>{r.title}</p>

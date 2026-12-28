@@ -244,7 +244,7 @@ test('单篇只观察，重复操作和过时回执不累加，支持查看依�
   await host.answered(1,'0-0',note)
   await host.answered(1,'0-0',note)
   const weak=host.snapshot().interests[0]
-  assert.equal(weak.confidence,'观察中')
+  assert.equal(weak.stage,'observation')
   assert.deepEqual(weak.reasons.map(r=>r.kind),['question','more'])
   assert.equal(host.hints(defaults),'')
   await host.answered(1,'0-1',{...note,exchangeId:'two'})
@@ -335,4 +335,48 @@ test('大批历史与收藏仅注入两件线索和四项推断，不携带用�
   assert.equal((hint.match(/eventId/g) ?? []).length,2)
   assert(!hint.includes(days[0].stories[0].intro))
   assert(hint.length<600)
+})
+test('长期兴趣跨过原始窗口只保留精简说明，用户仍可排除、修正和忘记',async()=>{
+  const {open,clock,signals}=fixture(2,false)
+  const host=await open()
+  const at=clock.at
+  signals.set('recent',memoryRecord.parse({
+    signals:[{id:'a',at,storyId:'0-0',issueId:'0',topic:'航天',kind:'question',observation:'载荷成本',
+      corrected:false,origin:'manual',exchangeId:'private'}],
+    items:[{id:'a1',version:1,stage:'long',topic:'发射成本',refs:['a'],against:[]}],
+  }))
+  clock.at+=31*86400000
+  const i=host.snapshot().interests[0]
+  assert.deepEqual([i.stage,i.lastSupportedAt,i.summary,i.reasons],['long',at,'载荷成本',[]])
+  assert(!JSON.stringify(i).includes('private'))
+  await host.memory({action:'exclude',version:0,topic:'航天'})
+  assert.equal(host.hints(defaults),'')
+  await host.memory({action:'restore',version:1,topic:'航天'})
+  assert.match(host.hints(defaults),/发射成本/)
+  clock.at+=180*86400000
+  assert.deepEqual(host.snapshot().interests,[])
+  clock.at=at+32*86400000
+  const fixed=await host.memory({action:'correct',version:2,topic:'发射成本',replacement:'运载成本'})
+  assert(fixed.interests[0].corrected)
+  assert.equal(fixed.interests[0].stage,'long')
+  await host.memory({action:'forget',version:3,topic:'运载成本'})
+  assert.deepEqual(host.snapshot().interests,[])
+  assert.deepEqual(signals.get('recent'),{items:[],signals:[]})
+})
+
+test('P2 迁移不把旧记录变成长期兴趣或激活弱推断，不回放问答',async()=>{
+  const {open,clock,signals}=fixture(2,false)
+  const host=await open()
+  const at=clock.at-10*86400000
+  const prior={signals:['0','1'].map(i=>({id:i,at,issueId:i,storyId:i+'-0',topic:'科技',kind:'question',
+    observation:'本地推理',origin:'manual',corrected:i==='1'})),
+    items:['0','1'].map(id=>({id,version:1,topic:id==='0'?'推理':'用户修正',refs:[id],against:[]}))}
+  signals.set('recent',memoryRecord.parse(prior))
+  const items=host.snapshot().interests
+  assert.deepEqual(items.map(i=>[i.stage,i.eligible]),[['observation',false],['short',true]])
+  assert.deepEqual(signals.get('recent'),prior)
+  await host.answered(0,'1-1',{exchangeId:'new',origin:'unknown'})
+  assert.deepEqual(host.snapshot().interests.filter(i=>i.topic!=='航天'),items)
+  clock.at+=21*86400000
+  assert(!host.hints(defaults))
 })

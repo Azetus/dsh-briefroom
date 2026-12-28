@@ -138,7 +138,7 @@ export class LibraryService {
     return {stories,data,blocked:this.domain.global.get().excluded}
   }
   private store(data:Learning) {
-    return this.domain.table('interests').put('recent',prune(data))
+    return this.domain.table('interests').put('recent',prune(data,this.clock()))
   }
   private async learn(prefs:Preferences,version:number|undefined,kind:SignalKind,ids:string[],note?:QuestionNote) {
     if(!prefs.enabled || prefs.version!==version || !ids.length) return
@@ -220,7 +220,7 @@ export class LibraryService {
         const item=learning.items.find(i=>matches(i.topic))
         const owners=assignedTo(learning)
         const affected=learning.signals.filter(s=>owners.has(s.id) ? owners.get(s.id)===item?.id : matches(s.topic))
-        if(!affected.length) invalid('该兴趣已过期或不存在，请刷新后再试。')
+        if(!item && !affected.length) invalid('该兴趣已过期或不存在，请刷新后再试。')
         if(action==='forget') {
           learning.signals=learning.signals.filter(s=>!affected.includes(s))
           learning.items=learning.items.filter(i=>i!==item)
@@ -228,6 +228,7 @@ export class LibraryService {
           if(learning.items.some(i=>i!==item && canonical(i.topic)===canonical(replacement!))) invalid('请核对题材。')
           if(item) {
             item.topic=replacement!
+            item.corrected=true
             item.version++
           }
           learning.signals=learning.signals.map(s=>affected.includes(s)?{...s,topic:replacement!,corrected:true}:s)
@@ -320,7 +321,7 @@ export class LibraryService {
         const {story}=stories.get(r.storyId)!
         return fits(fields,prefs.excluded,story.topic,story.title)
       })))
-      .sort((a,b)=>Number(b.confidence==='较高')-Number(a.confidence==='较高')).slice(0,4).map(i=>i.topic)
+      .slice(0,4).map(i=>i.topic)
     const leads:{eventId:string;storyId:string;title:string}[]=[]
     if(prefs.followSaved){
       const seen=new Set(ignoreEventIds)

@@ -4,18 +4,24 @@ import { dictionaries, type Translate } from '../src/client/dictionaries.ts'
 import { activityLabel, interestStatus } from '../src/client/interest-text.ts'
 import type { Interest } from '../src/library.ts'
 
-test('八种语言分别显示是否可推荐和推断程度，修正不会覆盖排除状态',()=>{
-  const item:Interest={topic:'AI',confidence:'较高',corrected:false,eligible:true,reasons:[],expiresAt:1}
+test('八种语言区分观察、短期和长期兴趣，用户修正不覆盖推荐状态',()=>{
+  const item:Interest={topic:'AI',stage:'long',corrected:false,eligible:true,reasons:[],expiresAt:1}
   for(const dict of Object.values(dictionaries)){
     const t:Translate=key=>dict[key as keyof typeof dict]
-    assert.equal(interestStatus(item,t),dict['settings.eligible']+' · '+dict['settings.strong'])
-    const paused={...item,eligible:false,corrected:true}
-    assert.equal(interestStatus(paused,t),dict['settings.ineligible']+' · '+dict['settings.corrected'])
-    assert.equal(interestStatus({...item,confidence:'较弱'},t),dict['settings.eligible']+' · '+dict['settings.weak'])
-    assert.equal(interestStatus({...paused,corrected:false,confidence:'观察中'},t),
-      dict['settings.ineligible']+' · '+dict['settings.observing'])
+    const stages=['observation','short','long'] as const
+    const labels=stages.map(stage=>dict[`settings.stage.${stage}`])
+    assert.equal(new Set(labels).size,3)
+    for(const stage of stages) {
+      const label=dict[`settings.stage.${stage}`]
+      const paused={...item,stage,eligible:false,corrected:true}
+      assert.equal(interestStatus(paused,t),[label,dict['settings.ineligible'],dict['settings.corrected']].join(' · '))
+      const active=stage!=='observation'
+      assert.equal(interestStatus({...item,stage,eligible:active},t),
+        [label,dict[active?'settings.eligible':'settings.ineligible']].join(' · '))
+    }
     assert.notEqual(dict['settings.eligible'],dict['settings.ineligible'])
-    for(const key of ['memoryPrivacy','memoryPrivacyHint','observation','reasons']) assert.ok(t('settings.'+key).trim())
+    for(const key of ['memoryPrivacy','memoryPrivacyHint','memorySessions','observation','reasons',
+      'archivedReasons','noReasons','lastSupported','lastReviewed','counterexample']) assert.ok(t('settings.'+key).trim())
   }
 })
 
@@ -30,5 +36,7 @@ test('追问依据区分输入、改写、原样建议，旧记录保持未知',
     assert.equal(activityLabel(reason,t),dict['settings.question'])
     assert.equal(activityLabel({...reason,kind:'more'},t),dict['settings.more'])
     assert.equal(activityLabel({...reason,kind:'skip'},t),dict['settings.skip'])
+    assert.equal(activityLabel({...reason,origin:'manual',against:true},t),
+      dict['settings.question.manual']+' · '+dict['settings.counterexample'])
   }
 })

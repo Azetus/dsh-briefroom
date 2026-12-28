@@ -12,11 +12,14 @@ export type QuestionOrigin = 'manual'|'edited'|'suggestion'|'unknown'
 export interface Interest {
   topic:string
   eligible:boolean
-  confidence:'观察中'|'较弱'|'较高'
+  stage:'observation'|'short'|'long'
+  lastSupportedAt?:number
+  lastReviewedAt?:number
+  summary?:string
   expiresAt:number
   reasons:{
     storyId:string;title:string;kind:SignalKind;at:number;issueId?:string
-    exchangeId?:string;observation?:string;origin?:QuestionOrigin
+    exchangeId?:string;observation?:string;origin?:QuestionOrigin;against?:true
   }[]
   corrected:boolean
 }
