@@ -1,19 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { X } from 'lucide-react'
 import type { MemoryCommand, MemoryData } from '../library.ts'
 import { useLocale } from './i18n.tsx'
+import { activityLabel, interestStatus } from './interest-text.ts'
 import { memoryChange, requestLibrary } from './use-library.ts'
 import './library.css'
 
 export function LibrarySettings() {
   const {locale,t,message}=useLocale()
-  const date=(at:number)=>new Date(at).toLocaleDateString(locale,{month:'long',day:'numeric'})
+  const date=useMemo(()=>new Intl.DateTimeFormat(locale,{month:'long',day:'numeric'}),[locale])
+  const time=useMemo(()=>new Intl.DateTimeFormat(locale,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),[locale])
   const [data,setData]=useState<MemoryData>()
   const [excluded,setExcluded]=useState('')
-  const [edit,setEdit]=useState('')
+  const [edit,setEdit]=useState<{topic:string;version:number}>()
   const [value,setValue]=useState('')
-  const [confirm,setConfirm]=useState(false)
+  const [confirm,setConfirm]=useState<number>()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [saved,setSaved]=useState(false)
@@ -52,6 +54,14 @@ export function LibrarySettings() {
   },[saved])
   async function write(command:MemoryCommand) {
     if(!data || lock.current) return
+    // A refresh while a correction or confirmation is open must not
+    // silently authorize a write against a newer set of interests.
+    if(command.version!==undefined && command.version!==data.version) {
+      setEdit(undefined)
+      setConfirm(undefined)
+      setError('settings.reviewLibrary')
+      return
+    }
     lock.current=true
     sequence.current++
     setBusy(true)
@@ -62,8 +72,8 @@ export function LibrarySettings() {
       setData(result)
       setSaved(true)
       if(command.action==='exclude') setExcluded('')
-      setEdit('')
-      setConfirm(false)
+      setEdit(undefined)
+      setConfirm(undefined)
     }catch(error){
       setError(error instanceof TypeError || error instanceof DOMException ?
         'settings.memoryPending':(error as Error).message)
@@ -85,6 +95,10 @@ export function LibrarySettings() {
     <div className="brs-field">
       <div className="brs-caption"><strong>{t('settings.personal')}</strong>
         <p>{t('settings.personalHint')}</p>
+        <details>
+          <summary>{t('settings.memoryPrivacy')}</summary>
+          <p>{t('settings.memoryPrivacyHint')}</p>
+        </details>
       </div>
       <Switch label={t('settings.personal')} checked={data.enabled} onChange={enabled=>void write({action:'update',enabled})}/>
     </div>
@@ -110,12 +124,12 @@ export function LibrarySettings() {
     </div>
     <div className="brs-between">
       <h3>{t('settings.interests')}</h3>
-      <Button size="sm" disabled={confirm} onClick={()=>setConfirm(true)}>{t('settings.clear')}</Button>
+      <Button size="sm" disabled={confirm!==undefined} onClick={()=>setConfirm(data.version)}>{t('settings.clear')}</Button>
     </div>
-    {confirm && <div className="brs-banner" role="alert">
+    {confirm!==undefined && <div className="brs-banner" role="alert">
       <span>{t('settings.clearHint')}</span>
-      <Button size="sm" onClick={()=>setConfirm(false)}>{t('settings.cancel')}</Button>
-      <Button size="sm" variant="outline" onClick={()=>void write({action:'clear'})}>{t('settings.confirmClear')}</Button>
+      <Button size="sm" onClick={()=>setConfirm(undefined)}>{t('settings.cancel')}</Button>
+      <Button size="sm" variant="outline" onClick={()=>void write({action:'clear',version:confirm})}>{t('settings.confirmClear')}</Button>
     </div>}
     {!data.enabled ? <p>{t('settings.memoryOff')}</p> :
       <p>{t('settings.memoryOn')}</p>}
@@ -123,16 +137,23 @@ export function LibrarySettings() {
     {data.interests.map(item=><div key={item.topic} className="brs-slot">
       <div className="brs-between">
         <strong>{item.topic}</strong>
-        <small>{item.corrected?t('settings.corrected'):t(item.confidence==='较高'?'settings.strong':item.confidence==='较弱'?'settings.weak':'settings.observing')} · {t('settings.expires',{date:date(item.expiresAt)})}</small>
+        <small>{t('settings.expires',{date:date.format(item.expiresAt)})}</small>
       </div>
-      {item.reasons.map(r=><p key={r.storyId+r.kind}>{date(r.at)} {t('settings.'+r.kind)} · {r.title}</p>)}
-      {edit===item.topic ? <div className="brs-line">
+      <p className="brs-interest-status" data-eligible={item.eligible}>{interestStatus(item,t)}</p>
+      <ul className="brs-interest-reasons" aria-label={t('settings.reasons')}>
+        {item.reasons.map(r=><li key={r.exchangeId ?? r.storyId+r.kind}>
+          <small>{time.format(r.at)} · {activityLabel(r,t)}</small>
+          <p>{r.title}</p>
+          {r.observation && <p><span>{t('settings.observation')}</span> · {r.observation}</p>}
+        </li>)}
+      </ul>
+      {edit?.topic===item.topic ? <div className="brs-line">
         <input className="brs-input" aria-label={t('settings.correctedTopic')} value={value} maxLength={64} onChange={e=>setValue(e.target.value)}/>
-        <Button size="sm" onClick={()=>setEdit('')}>{t('settings.cancel')}</Button>
+        <Button size="sm" onClick={()=>setEdit(undefined)}>{t('settings.cancel')}</Button>
         <Button size="sm" variant="outline" disabled={!value.trim() || value.trim()===item.topic}
-          onClick={()=>void write({action:'correct',topic:item.topic,replacement:value.trim()})}>{t('settings.confirmCorrect')}</Button>
+          onClick={()=>void write({action:'correct',topic:item.topic,replacement:value.trim(),version:edit.version})}>{t('settings.confirmCorrect')}</Button>
       </div> : <div className="brs-line">
-        <Button size="sm" onClick={()=>{setEdit(item.topic);setValue(item.topic)}}>{t('settings.correct')}</Button>
+        <Button size="sm" onClick={()=>{setEdit({topic:item.topic,version:data.version});setValue(item.topic)}}>{t('settings.correct')}</Button>
         <Button size="sm" onClick={()=>void write({action:'forget',topic:item.topic})}>{t('settings.forget')}</Button>
         {!data.excluded.includes(item.topic) && <Button size="sm"
           onClick={()=>void write({action:'exclude',topic:item.topic})}>{t('settings.less')}</Button>}
