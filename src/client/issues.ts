@@ -2,6 +2,7 @@ export type Cover = 'moon' | 'chip' | 'marsh' | 'city' | 'books' | 'peaks'
 export interface Story {
   id: string
   eventId?: string
+  changeId?: string
   topic: string
   title: string
   label: string

@@ -1,0 +1,60 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import type { Context } from '@deepseek-ai/cordis'
+import { EventService } from '../src/host/events.ts'
+import { Newsroom } from '../src/host/newsroom.ts'
+import { editorPrompt,registerEditor } from '../src/host/editor.ts'
+import type { Table } from '../src/host/storage.ts'
+import type { EventSnapshot } from '../src/events.ts'
+
+function table<T>():Table<T>{
+  const map=new Map<string,T>()
+  return {entries:()=>map.entries(),get:id=>map.get(id),async put(id,row){map.set(id,structuredClone(row))}}
+}
+const source={publisher:'研究团队',title:'原文',href:'https://example.org/report'}
+const story={topic:'科技',title:'计划开放',label:'计划',intro:'今天发布。',questions:['进度如何？','何时落地？'],details:['详情。'],sources:[source]}
+const signal=new AbortController().signal
+test('跨会话零期刊追踪、首报、同一主编取页证明及事件与时间检索',async()=>{
+  let state:EventSnapshot={version:0,events:[]}
+  const events=new EventService({global:{get:()=>state,async set(next){state=next}},async close(){}})
+  const added=await events.action({action:'add',name:'甲计划',condition:'开源时报道'})
+  const eventId=added.event!.id
+  let resolve!:(value:string)=>void
+  const started=new Promise<string>(done=>{resolve=done})
+  let finish!:(value:string)=>void
+  const room=new Newsroom({jobs:table(),exchanges:table(),issues:table()},{
+    ensure:async()=>'editor',cancel:()=>false,recover:async()=>undefined,
+    run:async(_sid,_id,_prompt,progress,edition)=>{
+      progress({fetched:source.href})
+      resolve(edition!.render({provider:'test',model:'mock',delegate:false,board:false}))
+      return new Promise<string>(done=>{finish=done})
+    },
+  },editorPrompt)
+  room.attachEvents(events)
+  assert.equal(room.snapshot().edition,undefined)
+  const tools=new Map<string,{execute(args:unknown,call:object):Promise<unknown>}>()
+  const ctx={get:()=>({register(tool:{name:string;execute(args:unknown,call:object):Promise<unknown>}){tools.set(tool.name,tool)}})}
+  registerEditor(ctx as unknown as Context,room)
+  const call=(name:string,input:unknown)=>tools.get('briefroom_'+name)!.execute(input,{agent:{session:{id:'editor',header:{}}},signal})
+  const run=await room.generate()
+  const prompt=await started
+  assert.match(prompt,/甲计划/)
+  assert.match(prompt,/briefroom_check/)
+  const progress={eventId,kind:'met',summary:'开源了',sources:[source.href]}
+  await assert.rejects(room.checkEvent('other',run,progress,signal),/主编/)
+  await assert.rejects(room.checkEvent('editor',run,{...progress,sources:['https://example.org/unread']},signal),/web_fetch/)
+  const change=await room.checkEvent('editor',run,progress,signal)
+  assert(change.changeId)
+  await assert.rejects(call('publish',{runId:run,stories:[{...story,eventId,changeId:'invented'}]}),/待刊/)
+  await call('publish',{runId:run,stories:[{...story,eventId,changeId:change.changeId}]})
+  await assert.rejects(room.checkEvent('editor',run,progress,signal),/主编/)
+  assert.equal(events.snapshot().events[0].checks[0].reportedStoryId,run+'-1')
+  const result=await call('search',{eventId,issueId:run,from:'2020-01-01',offset:0}) as {results:{eventId:string}[]}
+  assert.equal(result.results[0].eventId,eventId)
+  assert.deepEqual(await call('search',{eventId,offset:1}),{results:[]})
+  assert.deepEqual(await call('search',{eventId,until:'2020-01-01'}),{results:[]})
+  await assert.rejects(call('search',{from:'bad'}),/日期/)
+  finish('')
+  await room.close()
+  await events.close()
+})

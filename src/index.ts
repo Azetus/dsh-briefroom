@@ -13,6 +13,8 @@ import { registerSettingsTool } from './host/settings-tool.ts'
 import { ScheduleBridge } from './host/schedule-bridge.ts'
 import { Deliveries,openReceipts } from './host/deliveries.ts'
 import { registerScheduleGate } from './host/schedule-gate.ts'
+import { openEvents } from './host/events.ts'
+import { registerTracking } from './host/tracking.ts'
 
 export const name = 'briefroom'
 export const inject = ['skills']
@@ -26,7 +28,7 @@ const skill: SkillSummary = {
   provider: 'dsh-briefroom',
   source: 'bundled',
   invocation: { modelInvocable: true, userInvocable: true },
-  description: 'Briefroom 简报室。查询或修改默认设置、晨晚报时段、选题、编辑要求、写作风格、模型和团队协作。也可生成单期、查询旧刊、追问或执行采编。',
+  description: 'Briefroom 简报室。追踪事件与后续、查询追踪清单、管理简报时段、选题、编辑要求、写作风格、模型和团队协作。也可生成单期、查询旧刊、追问或执行采编。',
   resourceBase: { kind: 'directory', path: fileURLToPath(directory) },
 }
 
@@ -46,6 +48,7 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
     return ()=>{ready(undefined);off()}
   })
   const storage = await openStorage(ctx)
+  const events=await openEvents(ctx).catch(()=>undefined)
   const sessions=new BriefroomSessions(ctx)
   const room = new Newsroom(storage, sessions, editorPrompt, () => {
     if (!settings) throw new Error('无法读取简报设置，请检查存储后再生成。')
@@ -55,9 +58,15 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
   ctx.effect(() => async () => {
     await room.close()
     await stopSchedule?.()
+    await events?.close()
     await storage.close()
   })
   await room.load()
+  if (events) {
+    await events.reconcile(room.getIssues())
+    room.attachEvents(events)
+    registerTracking(ctx,events,room,settings)
+  }
   registerEditor(ctx,room)
   if (settings) {
     registerSettingsTool(ctx,settings,room)

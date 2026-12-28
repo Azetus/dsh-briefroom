@@ -61,6 +61,22 @@ function registerRoute(ctx: Context, path: string, handle:
   ctx.effect(() => server.register(route))
 }
 
+export function registerDataHttp(ctx:Context,path:string,read:()=>unknown,
+  write:(input:unknown)=>Promise<unknown>,version?:()=>number) {
+  registerRoute(ctx,'/briefroom/'+path,async(req,_res,reply)=>{
+    if (req.method==='GET' && version && since(req)===String(version())) return reply(204)
+    try {
+      if (req.method==='GET') return reply(200,read())
+      const data=await parseJson(req,512000)
+      if (!data || typeof data!=='object') return reply(400,{error:'请检查请求内容。'})
+      reply(200,await write(data))
+    } catch (e) {
+      if (e instanceof Error && 'status' in e && (e.status===400 || e.status===409)) return reply(e.status,{error:e.message})
+      reply(503,{error:'暂时无法保存，请重新连接后核对。'})
+    }
+  })
+}
+
 function since(req: IncomingMessage) {
   return new URL(req.url ?? '/', 'http://localhost').searchParams.get('since')
 }
