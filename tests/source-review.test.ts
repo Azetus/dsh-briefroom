@@ -201,3 +201,18 @@ test('过期的同文案经验不参与新建和去重，不恢复旧 ID 或标�
   assert.notEqual(store.state.methods[0].id,expired)
   assert.deepEqual(store.state.methods[0].technique?.tags,['新标签'])
 })
+
+test('同域并发取页按本次精确地址筛选观察，签名不回显，失败也不解锁渠道',async()=>{
+  const store=await new FixtureTable().open()
+  const a=editor(store,'attempt')
+  const urls=['one','two','failed'].map(x=>href+'?signature='+x)
+  urls.forEach((url,i)=>a.attempt.observe(sample({url,callSeq:i,outcome:i===2?'http_error':'success'})))
+  const all=a.review()
+  for(const [i,leadUrl] of urls.entries()) {
+    const subset=a.review({leadUrl})
+    assert.deepEqual(subset.observations,[all.observations![i]])
+    assert.doesNotMatch(JSON.stringify(subset),/signature/)
+  }
+  assert.throws(()=>a.review({leadUrl:href}))
+  assert.throws(()=>a.call('lookup',{leadUrl:urls[2],event:'announcement',purpose:'date'}))
+})

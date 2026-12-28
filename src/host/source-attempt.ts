@@ -61,7 +61,7 @@ export class SourceAttempt {
     if(input.runId!==this.runId) throw new Error('Wrong edition.')
     if(input.action==='review') {
       if(input.sourceId && !this.suggested.has(input.sourceId)) throw new Error('Look up the channel using a current lead first.')
-      return this.review.read(currentSources(this.store,this.exists),this.entries,input.sourceId,input.id,input.offset)
+      return this.review.read(currentSources(this.store,this.exists),this.entries,input)
     }
     if(input.action==='report' && input.lessons) {
       if(input.note) throw new Error('Report an unused lead and lessons separately.')

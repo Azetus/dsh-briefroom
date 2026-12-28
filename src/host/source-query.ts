@@ -10,7 +10,8 @@ import { matchesTopic } from '../topics.ts'
 const text=z.string().trim().min(1).max(300)
 export const researchSchema=z.strictObject({
   action:z.enum(['lookup','review','report','pending']),
-  runId:text,leadUrl:publicUrl.optional(),event:text.optional(),eventId:text.optional(),changeId:text.optional(),
+  runId:text,leadUrl:publicUrl.optional().describe('For lookup: observed lead. For review: optionally filter current observations by exact URL.'),
+  event:text.optional(),eventId:text.optional(),changeId:text.optional(),
   purpose:text.optional(),sourceHint:channelHint.optional(),note:annotated.optional(),
   region:text.optional(),language:text.optional(),
   id:text.optional().describe('For review: expand a lesson by ID.'),

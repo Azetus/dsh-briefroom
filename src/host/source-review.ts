@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lesson,techniqueText,type Lesson } from './source-experience.ts'
-import { addEvidence,type Captured,type Insight,type SourceState } from './source-store.ts'
+import { addEvidence,webKey,type Captured,type Insight,type SourceState } from './source-store.ts'
+import type { ResearchInput } from './source-query.ts'
 
 function summary(item:Insight) {
   const {id,revision=1,technique,text}=item
@@ -20,8 +21,14 @@ export class SourceReview {
   private readonly pending:Lesson[]=[]
   private version?:number
 
-  read(state:SourceState,entries:Map<string,Captured>,sourceId?:string,id?:string,offset=0) {
+  read(state:SourceState,entries:Map<string,Captured>,{sourceId,id,offset=0,leadUrl}:ResearchInput) {
     if(!entries.size) throw new Error('Investigate first. No web observations in this attempt.')
+    // Several requests to one host may finish at the same time. Match only
+    // an exact URL supplied by the editor, without echoing it in the results.
+    const key=leadUrl && webKey(leadUrl)
+    const matching=Array.from(entries.values()).filter(entry=>!leadUrl ||
+      (key && (entry.lead===key || entry.failedUrl===key)))
+    if(!matching.length) throw new Error('No matching observations in this attempt.')
     const channel=sourceId ? state.channels.find(c=>c.id===sourceId && !c.inactive) : undefined
     if(sourceId && !channel) throw new Error('Unavailable channel.')
     const items=[...state.methods,...(channel?.insights ?? [])]
@@ -30,7 +37,7 @@ export class SourceReview {
     if(channel) this.channels.add(channel.id)
     for(const i of items) this.reviewed.set(i.id,i.revision ?? 1)
     this.version=state.version
-    const observations=Array.from(entries.values()).slice(offset,offset+48).map(({visit:v})=>{
+    const observations=matching.slice(offset,offset+48).map(({visit:v})=>{
       const ref='v-'+v.id.slice(0,12)
       this.refs.set(ref,v.id)
       return {ref,tool:v.tool,outcome:v.outcome,host:v.host,at:v.at,
@@ -40,7 +47,7 @@ export class SourceReview {
     })
     const nextOffset=offset+observations.length
     return {status:'ok',methods:state.methods.map(summary),observations,
-      ...(nextOffset<entries.size && {nextOffset}),
+      ...(nextOffset<matching.length && {nextOffset}),
       ...(channel && {sourceId:channel.id,insights:channel.insights.map(summary)}),
       ...(item && {detail:{...summary(item),...(item.technique && {technique:item.technique}),...(item.reason && {reason:item.reason}),
         text:item.text,observationCount:item.visits.length}})}
