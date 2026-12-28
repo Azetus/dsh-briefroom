@@ -51,6 +51,14 @@ function fixture(count=2,existing=true) {
 }
 const enable=(service:LibraryService)=>service.memory({action:'update',enabled:true,version:0})
 
+test('个性化存储暂时不可读时，问答和采编按未启用处理',()=>{
+  const library=new LibraryService({
+    global:{get(){throw new Error('unavailable')},async set(){}},
+    table:()=>({get:()=>undefined,async put(){}}),async close(){},
+  },()=>[])
+  assert.equal(library.ticket(),undefined)
+})
+
 test('旧依据保留修正与未知来源，首写升级，过期或失去报道的依据不再出现',async()=>{
   const {open,signals,days,clock,create}=fixture(2,false)
   const library=await open()

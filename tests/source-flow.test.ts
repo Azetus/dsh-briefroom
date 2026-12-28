@@ -355,14 +355,18 @@ test('本地成员和团队查得的线索对主编有效，同一报道多次�
 
 test('单人重试沿用会话，但重新发现线索和取页后才能查询与交稿',async t=>{
   const f=await setup(t)
+  f.room.attachLibrary(readerLibrary().library)
   const a=await f.start()
   a.web()
+  a.web(true)
+  assert.deepEqual(f.room.personalize(a.session,{action:'review',runId:a.runId}),{status:'ok',hints:''})
   await a.research()
   await a.finish('failed')
   const b=await f.start('retry')
   assert.equal(b.session,a.session)
   assert.equal(b.runId,a.runId)
   assert.notEqual(b.attempt,a.attempt)
+  assert.deepEqual(f.room.personalize(b.session,{action:'review',runId:b.runId}),{status:'discover_first'})
   await assert.rejects(b.research())
   await assert.rejects(b.publish(),/web_fetch/)
   b.web()

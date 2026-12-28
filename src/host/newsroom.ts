@@ -90,6 +90,7 @@ export class Newsroom {
   private events?:EventService
   private library?:Pick<LibraryService,'hints'|'ticket'|'answered'|'review'|'report'|'commitReview'>
   private interestReview?:InterestReview
+  private unexposedAttempt?:string
   private readonly questions=new Map<string,{task:Exchange;version:number;note?:{storyId:string;observation:string}}>()
   private sources?:SourceStore
   private sourceAttempt?:SourceAttempt
@@ -130,8 +131,14 @@ export class Newsroom {
     if(action==='report' && changes) return this.library.report(review,changes)
     if(action!=='review') throw new Error('Use review or report.')
     const tracked=this.events?.followedIds() ?? []
-    if(purpose==='learn') return this.library.review(review,offset ?? 0,fields,tracked)
-    return {status:'ok',hints:this.library.hints(fields,tracked,review)}
+    if(purpose==='learn') {
+      const page=this.library.review(review,offset ?? 0,fields,tracked)
+      if(page.interests.length || page.evidence.length || page.history.length) this.unexposedAttempt=undefined
+      return page
+    }
+    const hints=this.library.hints(fields,tracked,review)
+    if(hints) this.unexposedAttempt=undefined
+    return {status:'ok',hints}
   }
 
   isLearningQuestion(sessionId:string,requestId:string) {
@@ -353,7 +360,8 @@ export class Newsroom {
     // environment record. Only the pre-collaboration format is safe by default.
     // Even a disabled library may have supplied private context to a prior
     // attempt. An old or crashed host cannot prove that it did not.
-    const reusable=!this.library && !prior.configuration?.coverage && prior.attemptId && !prior.tools.includes('subagent') &&
+    const clean=this.unexposedAttempt===attemptId || (!this.library && !prior.tools.includes('briefroom_personalization'))
+    const reusable=clean && !prior.configuration?.coverage && prior.attemptId && !prior.tools.includes('subagent') &&
       (!prior.configuration || (prior.environment?.delegate===false && prior.status==='failed'))
     return this.startEdition(prior.id, randomUUID(), prior.configuration ?? this.configuration(),
       reusable ? prior.sessionId : undefined, prior.instructions)
@@ -388,6 +396,7 @@ export class Newsroom {
       ...(instructions ? {instructions} : {})}
     this.edition = job
     this.plan=undefined
+    this.unexposedAttempt=attemptId
     const version=this.library?.ticket()
     this.interestReview=version===undefined ? undefined : new InterestReview(attemptId,version)
     this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId,this.hasEvidence,id=>this.eventFor(id))

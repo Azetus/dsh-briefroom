@@ -126,8 +126,11 @@ export class LibraryService {
     return operation
   }
   ticket() {
-    const prefs=this.domain.global.get()
-    return prefs.enabled ? prefs.version : undefined
+    // A temporarily unavailable library must not break Q&A or publication.
+    try {
+      const prefs=this.domain.global.get()
+      return prefs.enabled ? prefs.version : undefined
+    } catch {return}
   }
   private learning() {
     const stories=indexStories(this.issues())
