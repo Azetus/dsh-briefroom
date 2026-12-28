@@ -20,6 +20,8 @@ import { registerMemory } from './host/memory.ts'
 import { hostLocale } from './host/locale.ts'
 import { openSourceStore } from './host/source-store.ts'
 import { registerResearch } from './host/source-query.ts'
+import { registerSourceManagement } from './host/source-management.ts'
+import { sourceView } from './host/source-learning.ts'
 
 export const name = 'briefroom'
 export const inject = ['skills']
@@ -73,7 +75,10 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
     await storage.close()
   })
   await room.load()
-  if(sources) room.attachSources(sources.store)
+  if(sources) {
+    room.attachSources(sources.store)
+    registerSourceManagement(ctx,sources.store,room,()=>sourceView(sources.store,room.hasEvidence))
+  }
   if (events) {
     await events.reconcile(room.getIssues())
     room.attachEvents(events)
