@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { SettingsFields } from '../settings.ts'
+import type { Published } from '../shared.ts'
 import { containsScope,sameTopic } from '../topics.ts'
 import { assignedTo,canonical,excluded,plain,type Catalog,type Evidence,type Learning } from './interests.ts'
 import type { SourceObservation } from './source-observations.ts'
@@ -34,6 +35,8 @@ export class InterestReview {
   private readonly seen=new Set<string>()
   private readonly known=new Set<string>()
   private batch?:Change[]
+  private readonly leads=new Set<string>()
+  private suggested=false
   readonly version:number
   readonly attemptId:string
   constructor(attemptId:string,version:number) {
@@ -44,7 +47,17 @@ export class InterestReview {
     if(o.attemptId===this.attemptId && o.tool==='web_search' && o.outcome==='success' && o.hits?.length) this.discovered=true
   }
   get ready() {return this.discovered}
-  get pending() {return !!this.batch}
+  get pending() {return !!this.batch || this.suggested}
+  offered(leads:{eventId:string}[]) {
+    this.suggested=true
+    for(const lead of leads) this.leads.add(lead.eventId)
+  }
+  recordExposure(data:Learning,issue:Published) {
+    if(!this.suggested) return
+    const savedStories=issue.stories.filter(s=>s.eventId && this.leads.has(s.eventId)).map(s=>s.id)
+    data.exposures=[...(data.exposures ?? []).filter(e=>e.issueId!==issue.id),
+      {issueId:issue.id,at:issue.publishedAt,savedStories}].slice(-300)
+  }
   read({data,stories,blocked}:ReviewContext,offset:number,fields:SettingsFields,tracked:string[]) {
     const used=assignedTo(data)
     const visible=(s:Evidence)=>{
@@ -66,7 +79,7 @@ export class InterestReview {
       return {id:s.id,issue:s.issueId,kind:s.kind,topic:s.topic,at:s.at,
         ...(eventId && {event:eventId}),...(linked && {interest:linked}),
         ...(s.origin && {origin:s.origin}),...(s.observation && {angle:s.observation}),
-        context:changeId || changeIds?.length || (eventId && tracked.includes(eventId))?'tracked':'unknown'}
+        context:changeId || changeIds?.length || (eventId && tracked.includes(eventId))?'tracked':s.context ?? 'unknown'}
     })
     const evidence=rowsOnPage.filter(s=>!s.interest)
     const history=rowsOnPage.filter(s=>s.interest)

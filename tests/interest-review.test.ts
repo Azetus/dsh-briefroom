@@ -73,12 +73,13 @@ test('跨期独立观察待成功交稿才可推荐，换媒体不换角度，�
 })
 
 test('同一事件十问、同稿、未知事件、同一期与原样建议均不能形成推荐',async()=>{
-  for(const mode of ['event','duplicate','unknown','edition','suggested','weak']) {
+  for(const mode of ['event','duplicate','same article','unknown','edition','suggested','weak']) {
     const f=fixture(10)
     for(let i=0;i<10;i++) {
       const story=f.days[i].stories[0]
       if(mode==='event') story.eventId='single'
       if(mode==='duplicate') story.title='同稿'
+      if(mode==='same article') story.sources=f.days[0].stories[0].sources
       if(mode==='unknown') delete story.eventId
       await f.ask(mode==='edition'?0:i,'q'+i,mode==='suggested'?'suggestion':mode==='weak'?'unknown':'manual')
     }
@@ -86,6 +87,46 @@ test('同一事件十问、同稿、未知事件、同一期与原样建议均�
     assert.equal(f.library.hints(defaults),'',mode)
     assert.equal(f.library.snapshot().interests[0].eligible,false)
   }
+})
+
+test('原始候选相同，只有不同事件的自主展开能归纳，已提供建议的曝光和追踪进展不会自证',async()=>{
+  for(const mode of ['independent','tracked','suggestions_seen','saved_lead']) {
+    const f=fixture(3)
+    for(const issue of f.days) {
+      const story=issue.stories[0]
+      if(mode==='tracked') story.changeId='change'
+      if(mode==='suggestions_seen' || mode==='saved_lead') {
+        const review=f.attempt()
+        review.offered(mode==='saved_lead'?[{eventId:story.eventId!}]:[])
+        await f.library.commitReview(review,issue)
+      }
+      await f.library.action({action:'progress',version:0,progress:{
+        place:{issueId:issue.id,index:0,view:'story'},thread:[{kind:'story',index:0},{kind:'more',index:0}],
+      }})
+    }
+    const rows=f.read(f.attempt()).evidence
+    assert.equal(rows.length,3)
+    assert(rows.every(r=>r.context===(mode==='independent'?'unknown':mode)))
+    await f.create()
+    assert.equal(!!f.library.hints(defaults),mode==='independent')
+    await f.library.memory({action:'clear',version:0})
+    assert.deepEqual(f.stored(),{items:[],signals:[]})
+  }
+})
+
+test('较新的反例不能延长支持，最后一条正面依据失效时反例不会重新变成可用支持',async()=>{
+  const f=fixture(3)
+  await f.ask(0)
+  await f.ask(1)
+  await f.create()
+  const expires=f.library.snapshot().interests[0].expiresAt
+  f.clock.at+=day
+  await f.ask(2)
+  await f.submit(({interests:[a],evidence:[s]})=>[{action:'weaken',id:a.id,version:a.version,evidence:[s.id]}])
+  assert.equal(f.library.snapshot().interests[0].expiresAt,expires)
+  f.clock.at=expires
+  assert.deepEqual(f.read(f.attempt()).evidence,[])
+  assert.deepEqual(f.library.snapshot().interests,[])
 })
 
 test('用户排除覆盖归纳和原题材，纠正锁定，不用旧依据重新推断',async()=>{

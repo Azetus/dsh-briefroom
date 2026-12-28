@@ -18,13 +18,20 @@ const legacy=z.strictObject({
 const evidence=legacy.extend({
   id,issueId:id,exchangeId:id.optional(),observation:plain(120).optional(),
   origin:z.enum(['manual','edited','suggestion','unknown']).optional(),
+  context:z.enum(['tracked','saved_lead','suggestions_seen']).optional(),
 })
 const inference=z.strictObject({
   id,version:z.number().int().positive(),topic,refs:z.array(id),against:z.array(id),
 })
 // A single record keeps references and evidence consistent across crashes.
 // V1 arrays are projected on read, then upgraded on the first actual write.
-const current=z.strictObject({signals:z.array(evidence).max(300),items:z.array(inference).max(60)})
+// A suggestion was shown to the editor. This does not imply why a story
+// was selected. No interest text, URL or search term belongs in this log.
+const exposure=z.strictObject({issueId:id,at:z.number(),savedStories:z.array(id)})
+const current=z.strictObject({
+  signals:z.array(evidence).max(300),items:z.array(inference).max(60),
+  exposures:z.array(exposure).max(300).optional(),
+})
 export const memoryRecord=z.union([current,z.array(legacy)])
 export type MemoryRecord=z.infer<typeof memoryRecord>
 export type Evidence=z.infer<typeof evidence>
@@ -60,6 +67,7 @@ export function readLearning(raw:MemoryRecord|undefined,stories:Catalog,now:numb
   if(!raw) return data
   if(!Array.isArray(raw)) {
     data.items=structuredClone(raw.items)
+    if(raw.exposures) data.exposures=raw.exposures.filter(e=>e.at>now-lifetime)
     data.signals=raw.signals.filter(s=>s.at>now-lifetime && stories.get(s.storyId)?.issueId===s.issueId)
   } else for(const signal of raw) {
     const entry=stories.get(signal.storyId)
@@ -76,7 +84,11 @@ export function appendEvidence(data:Learning,entry:NonNullable<ReturnType<Catalo
   const label=topic.safeParse(story.topic).data
   if(!label || excluded(blocked,label+' '+(note?.observation ?? ''))) return false
   if(data.signals.some(s=>note ? s.exchangeId===note.exchangeId : s.storyId===story.id && s.kind===kind)) return false
-  data.signals.push({id:randomUUID(),issueId,storyId:story.id,kind,topic:label,at,corrected:false,...note})
+  const exposure=data.exposures?.find(e=>e.issueId===issueId)
+  const context=story.changeId || story.changeIds?.length ? 'tracked' :
+    exposure?.savedStories.includes(story.id) ? 'saved_lead' : exposure ? 'suggestions_seen' : undefined
+  data.signals.push({id:randomUUID(),issueId,storyId:story.id,kind,topic:label,at,corrected:false,
+    ...(context && {context}),...note})
   return true
 }
 
@@ -86,13 +98,17 @@ export function appendEvidence(data:Learning,entry:NonNullable<ReturnType<Catalo
 function strength(signals:Evidence[],stories:Catalog) {
   const candidates=signals.flatMap(s=>{
     const story=stories.get(s.storyId)?.story
-    if(!story?.eventId || s.kind==='skip' || (s.kind==='question' &&
+    if(!story?.eventId || s.kind==='skip' || (s.kind==='more' && (s.context || s.id.startsWith('legacy-'))) || (s.kind==='question' &&
       (!s.observation || (s.origin!=='manual' && s.origin!=='edited')))) return []
-    return [{issue:s.issueId,event:story.eventId,title:canonical(story.title),asked:s.kind==='question'}]
+    // The same fetched article can be reused under a new headline. Use it
+    // for deduplication in memory only. Never persist outlet identifiers.
+    const links=story.sources.flatMap(s=>!s.restricted && s.href ? [s.href.split('#')[0]] : [])
+    return [{issue:s.issueId,event:story.eventId,title:canonical(story.title),asked:s.kind==='question',
+      coverage:links.length ? JSON.stringify([...new Set(links)].sort()) : story.id}]
   })
   const anchor=candidates.find(s=>s.asked && candidates.some(t=>
-    t.issue!==s.issue && t.event!==s.event && t.title!==s.title))
-  const count=Math.min(...(['issue','event','title'] as const).map(key=>new Set(candidates.map(s=>s[key])).size))
+    t.issue!==s.issue && t.event!==s.event && t.title!==s.title && s.coverage!==t.coverage))
+  const count=Math.min(...(['issue','event','title','coverage'] as const).map(key=>new Set(candidates.map(s=>s[key])).size))
   // Without a reader-written question, require an additional independent
   // expansion. Merely publishing or suggesting stories never contributes.
   return anchor || count>=3 ? count : 0
@@ -121,8 +137,9 @@ export function describeInterests(data:Learning,stories:Catalog,blocked:string[]
     const last=support.at(-1) ?? group.at(-1)!
     items.push({topic:label,eligible,corrected,expiresAt:last.at+lifetime,
       confidence:!eligible?'观察中':count>=4?'较高':'较弱',
-      reasons:group.slice(-4).reverse().map(({id:_,topic:__,corrected:___,...s})=>({
-        ...s,title:stories.get(s.storyId)!.story.title.slice(0,100),
+      reasons:group.slice(-4).reverse().map(({issueId,storyId,kind,at,exchangeId,origin,observation})=>({
+        issueId,storyId,kind,at,title:stories.get(storyId)!.story.title.slice(0,100),
+        ...(exchangeId && {exchangeId}),...(origin && {origin}),...(observation && {observation}),
       }))})
   }
   for(const item of data.items) {

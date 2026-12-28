@@ -131,7 +131,7 @@ export class Newsroom {
     if(action!=='review') throw new Error('Use review or report.')
     const tracked=this.events?.followedIds() ?? []
     if(purpose==='learn') return this.library.review(review,offset ?? 0,fields,tracked)
-    return {status:'ok',hints:this.library.hints(fields,tracked)}
+    return {status:'ok',hints:this.library.hints(fields,tracked,review)}
   }
 
   isLearningQuestion(sessionId:string,requestId:string) {
@@ -293,9 +293,16 @@ export class Newsroom {
       throw new Error('事件索引暂不可用，无法确认关联。')
     }
     const attempt=this.sourceAttempt
+    const review=this.interestReview
     const write = (this.events ? this.events.transactPublication(record,save) : save()).then(() => {
       this.issues.unshift(record)
       attempt?.note(notes)
+      // Queue after durable publication and before readers can expand the
+      // new stories. Learning failures cannot turn this into a failed issue.
+      if(review?.pending && this.library) {
+        const learning=this.library.commitReview(review,record).catch(()=>{}).finally(()=>this.pending.delete(learning))
+        this.pending.add(learning)
+      }
       this.notify()
       return record.id
     }).finally(() => this.publishing.delete(runId))
@@ -496,19 +503,13 @@ export class Newsroom {
       // next editor can replace this terminal job during the asynchronous flush.
       const saved=this.save(task)
       let learning:Promise<void>|undefined
-      let interests:Promise<void>|undefined
-      if(review && this.interestReview===review) {
-        this.interestReview=undefined
-        if(review.pending && task.status==='completed' && this.issues.some(i=>i.runId===task.id)) {
-          interests=this.library?.commitReview(review).catch(()=>{})
-        }
-      }
+      if(review && this.interestReview===review) this.interestReview=undefined
       if(attempt && this.sourceAttempt===attempt) {
         this.sourceAttempt=undefined
         if(task.status!=='cancelled') learning=attempt.finish().catch(()=>{})
       }
       this.notify()
-      try { await Promise.all([saved,learning,interests]) }
+      try { await Promise.all([saved,learning]) }
       catch(error) { if(isQuestion(task)) this.questions.delete(task.id); throw error }
       if(isQuestion(task)) await this.finishQuestion(task).catch(()=>{})
     }
