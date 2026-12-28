@@ -275,7 +275,7 @@ test('个性化提示与来源学习独立开关，四种组合都能核实、�
   await first.publish()
   await first.finish()
   for(const personalized of [true,false]) for(const enabled of [true,false]) {
-    f.room.attachLibrary({hints:()=>personalized?'READER_INTEREST':''})
+    f.room.attachLibrary({ticket:()=>personalized?0:undefined,answered:async()=>{},hints:()=>personalized?'READER_INTEREST':''})
     await f.store.update(s=>manageSources(s,{action:'update',enabled,version:s.version}))
     const before=f.store.state.version
     const next=await f.start()

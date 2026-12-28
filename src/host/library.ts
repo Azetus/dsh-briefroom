@@ -4,10 +4,11 @@ import { z } from 'zod'
 import type { Published } from '../shared.ts'
 import type { SettingsFields } from '../settings.ts'
 import { containsScope, sameTopic } from '../topics.ts'
-import type { Interest, LibraryData, MemoryData, ReadingProgress, SignalKind } from '../library.ts'
+import type { LibraryData, MemoryData, ReadingProgress, SignalKind } from '../library.ts'
+import { appendEvidence,canonical,day,describeInterests,indexStories,memoryRecord,prune,readLearning,topic,
+  type Learning,type MemoryRecord,type QuestionNote } from './interests.ts'
 
 const id=z.string().min(1).max(160)
-const topic=z.string().trim().min(1).max(64)
 const revision=z.number().int().nonnegative()
 const position=z.number().int().min(0).max(999)
 const progress=z.strictObject({
@@ -18,10 +19,7 @@ const progress=z.strictObject({
 const preferences=z.strictObject({
   version:revision,enabled:z.boolean(),followSaved:z.boolean(),excluded:z.array(topic),
   clearedAt:z.number(),imported:z.array(id),current:id.optional(),
-  saved:z.array(z.strictObject({storyId:id,at:z.number()})),later:z.array(id),
-})
-const observation=z.strictObject({
-  kind:z.enum(['more','question','skip']),storyId:id,topic,at:z.number(),corrected:z.boolean(),
+  saved:z.array(z.strictObject({storyId:id,at:z.number(),passive:z.boolean().optional()})),later:z.array(id),
 })
 const spec={
   name:'briefroom_library',version:1,layout:'per-record',
@@ -30,10 +28,9 @@ const spec={
   }},
   // Inferences are separate from reading history. No reads or writes of
   // this record while disabled, except an explicit request to erase it.
-  tables:{progress:{valueSchema:progress},interests:{valueSchema:z.array(observation)}},
+  tables:{progress:{valueSchema:progress},interests:{valueSchema:memoryRecord}},
 }
 type Preferences=z.infer<typeof preferences>
-type Signal=z.infer<typeof observation>
 interface Table<T> {
   get(key:string):T|undefined
   put(key:string,value:T):Promise<void>
@@ -41,13 +38,10 @@ interface Table<T> {
 interface Domain {
   global:{get():Preferences;set(data:Preferences):Promise<void>}
   table(name:'progress'):Table<ReadingProgress>
-  table(name:'interests'):Table<Signal[]>
+  table(name:'interests'):Table<MemoryRecord>
   close():Promise<void>
 }
 
-const day=24*60*60*1000
-const validFor=30*day
-const canonical=(value:string)=>value.normalize('NFKC').toLowerCase().trim()
 export class LibraryError extends Error {
   readonly status:400|409
   constructor(status:400|409,message:string){ super(message);this.status=status }
@@ -74,7 +68,7 @@ const record=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('import'),device:id,current:id,
     progress:z.array(progress).max(10000),saved:z.array(id).max(30000)}),
   z.strictObject({action:z.literal('progress'),progress,version:revision.optional()}),
-  z.strictObject({action:z.enum(['save','later']),storyId:id,value:z.boolean()}),
+  z.strictObject({action:z.enum(['save','later']),storyId:id,value:z.boolean(),version:revision.optional()}),
   z.strictObject({action:z.literal('signal'),kind:z.enum(['question','skip']),storyIds:z.array(id).max(12),version:revision}),
 ])
 
@@ -131,50 +125,34 @@ export class LibraryService {
     this.pending=operation.then(()=>{},()=>{})
     return operation
   }
-  private observations() {
-    const since=this.clock()-validFor
-    return (this.domain.table('interests').get('recent') ?? []).filter(item=>item.at>since)
+  ticket() {
+    const prefs=this.domain.global.get()
+    return prefs.enabled ? prefs.version : undefined
   }
-  private async learn(prefs:Preferences,version:number|undefined,kind:SignalKind,ids:string[]) {
+  private learning() {
+    const stories=indexStories(this.issues())
+    const data=readLearning(this.domain.table('interests').get('recent'),stories,this.clock())
+    return {stories,data}
+  }
+  private store(data:Learning) {
+    return this.domain.table('interests').put('recent',prune(data))
+  }
+  private async learn(prefs:Preferences,version:number|undefined,kind:SignalKind,ids:string[],note?:QuestionNote) {
     if(!prefs.enabled || prefs.version!==version || !ids.length) return
-    const stories=catalog(this.issues())
-    const signals=this.observations()
+    const {data,stories}=this.learning()
     let changed=false
-    for(const storyId of ids){
-      const label=topic.safeParse(stories.get(storyId)?.topic).data
-      if(!label || prefs.excluded.some(t=>canonical(t)===canonical(label))) continue
-      if(signals.some(s=>s.storyId===storyId && s.kind===kind)) continue
-      signals.push({storyId,kind,topic:label,at:this.clock(),corrected:false})
-      changed=true
+    for(const id of ids) {
+      const story=stories.get(id)
+      if(story && appendEvidence(data,story,kind,this.clock(),prefs.excluded,note)) changed=true
     }
-    if(changed) await this.domain.table('interests').put('recent',signals.slice(-300))
+    if(changed) await this.store(data)
   }
-  private interests():Interest[] {
-    const groups=new Map<string,Signal[]>()
-    const stories=catalog(this.issues())
-    for(const item of this.observations()) {
-      if (!stories.has(item.storyId)) continue
-      const name=canonical(item.topic)
-      const group=groups.get(name) ?? []
-      group.push(item)
-      groups.set(name,group)
-    }
-    const items:Interest[]=[]
-    for(const group of groups.values()) {
-      // Multiple actions on a single story count as just one weak example.
-      const total=new Set(group.filter(s=>s.kind!=='skip').map(s=>s.storyId)).size
-      const skipped=new Set(group.filter(s=>s.kind==='skip').map(s=>s.storyId)).size
-      const weight=total-skipped
-      const corrected=group.some(s=>s.corrected)
-      const latest=group.at(-1)!
-      items.push({topic:latest.topic,corrected,expiresAt:latest.at+validFor,
-        confidence:weight>=4?'较高':corrected || weight>=2?'较弱':'观察中',
-        reasons:group.slice(-3).reverse().map(({storyId,kind,at})=>({
-          storyId,kind,at,title:stories.get(storyId)!.title.slice(0,100),
-        })),
-      })
-    }
-    return items.sort((a,b)=>b.expiresAt-a.expiresAt)
+  answered(version:number,storyId:string,note:QuestionNote) {
+    return this.serial(()=>this.learn(this.domain.global.get(),version,'question',[storyId],note))
+  }
+  private interests() {
+    const {data,stories}=this.learning()
+    return describeInterests(data,stories,this.domain.global.get().excluded)
   }
   private preferences():MemoryData {
     const {version,enabled,followSaved,excluded}=this.domain.global.get()
@@ -200,13 +178,13 @@ export class LibraryService {
       if(version!==current.version) throw new LibraryError(409,'个性化设置已更新，请核对最新内容后重试。')
       const prefs=structuredClone(current)
       const matches=(label:string)=>canonical(label)===canonical(topic!)
-      let signals:Signal[]|undefined
+      let learning:Learning|undefined
       if(action==='update'){
         prefs.enabled=enabled ?? prefs.enabled
         prefs.followSaved=followSaved ?? prefs.followSaved
       }else if(action==='clear'){
         prefs.clearedAt=this.clock()
-        signals=[]
+        learning={signals:[],items:[]}
       }else if(action==='exclude'){
         if(!prefs.excluded.some(matches)) {
           if(prefs.excluded.length>=50) invalid('最多可排除 50 个题材。')
@@ -216,14 +194,26 @@ export class LibraryService {
         prefs.excluded=prefs.excluded.filter(t=>!matches(t))
       }else {
         if(!prefs.enabled) invalid('请先开启个性化记忆，或直接清空推断记录。')
-        const old=this.observations()
-        if(!old.some(s=>matches(s.topic))) invalid('该兴趣已过期或不存在，请刷新后再试。')
-        signals=action==='forget' ? old.filter(s=>!matches(s.topic)) :
-          old.map(s=>matches(s.topic)?{...s,topic:replacement!,corrected:true}:s)
+        learning=this.learning().data
+        const item=learning.items.find(i=>matches(i.topic))
+        const refs=new Set(item && [...item.refs,...item.against])
+        const affected=learning.signals.filter(s=>refs.has(s.id) || (!item && matches(s.topic)))
+        if(!affected.length) invalid('该兴趣已过期或不存在，请刷新后再试。')
+        if(action==='forget') {
+          learning.signals=learning.signals.filter(s=>!affected.includes(s))
+          learning.items=learning.items.filter(i=>i!==item)
+        } else {
+          if(learning.items.some(i=>i!==item && canonical(i.topic)===canonical(replacement!))) invalid('请核对题材。')
+          if(item) {
+            item.topic=replacement!
+            item.version++
+          }
+          learning.signals=learning.signals.map(s=>affected.includes(s)?{...s,topic:replacement!,corrected:true}:s)
+        }
       }
-      if(signals || !isDeepStrictEqual(current,prefs)) {
+      if(learning || !isDeepStrictEqual(current,prefs)) {
         prefs.version++
-        if(signals) await this.domain.table('interests').put('recent',signals)
+        if(learning) await this.store(learning)
         await this.domain.global.set(prefs)
       }
       return this.preferences()
@@ -252,7 +242,7 @@ export class LibraryService {
           const saved=new Set(prefs.saved.map(i=>i.storyId))
           for(const storyId of event.saved) if(known.has(storyId) && !saved.has(storyId)){
             saved.add(storyId)
-            prefs.saved.push({storyId,at:Math.min(known.get(storyId)!,this.clock())})
+            prefs.saved.push({storyId,at:Math.min(known.get(storyId)!,this.clock()),passive:true})
           }
           prefs.saved.sort((a,b)=>b.at-a.at)
           for(const entry of event.progress){
@@ -278,7 +268,9 @@ export class LibraryService {
         }
         prefs.current=issue.id
       }else if(event.action==='signal'){
-        await this.learn(prefs,event.version,event.kind,event.storyIds)
+        // Old clients sent a question before its answer arrived. Only the
+        // host can confirm completion, attribution and the learning version.
+        if(event.kind==='skip') await this.learn(prefs,event.version,event.kind,event.storyIds)
       }else {
         const {storyId,value}=event
         if(!catalog(issues).has(storyId)) invalid('找不到这条正式报道。')
@@ -286,7 +278,9 @@ export class LibraryService {
           if(value && !prefs.later.includes(storyId)) prefs.later.unshift(storyId)
           if(!value) prefs.later=prefs.later.filter(id=>id!==storyId)
         }else {
-          if(value && !prefs.saved.some(s=>s.storyId===storyId)) prefs.saved.unshift({storyId,at:this.clock()})
+          if(value && !prefs.saved.some(s=>s.storyId===storyId)) prefs.saved.unshift({
+            storyId,at:this.clock(),passive:!prefs.enabled || (event.version!==undefined && prefs.version!==event.version),
+          })
           if(!value) prefs.saved=prefs.saved.filter(s=>s.storyId!==storyId)
         }
       }
@@ -303,15 +297,15 @@ export class LibraryService {
       if(prefs.excluded.some(t=>containsScope(content,canonical(t),'topics'))) return false
       return fields.scope!=='only' || !fields.topics.length || fields.topics.some(t=>sameTopic(canonical(label),canonical(t)))
     }
-    const topics=this.interests().filter(i=>i.confidence!=='观察中' && allowed(i.topic))
+    const topics=this.interests().filter(i=>i.eligible && allowed(i.topic))
       .sort((a,b)=>Number(b.confidence==='较高')-Number(a.confidence==='较高')).slice(0,4).map(i=>i.topic)
     const leads:{eventId:string;storyId:string;title:string}[]=[]
     if(prefs.followSaved){
       const seen=new Set(ignoreEventIds)
       const cutoff=Math.max(prefs.clearedAt,this.clock()-14*day)
       const stories=catalog(this.issues())
-      for(const {storyId,at} of prefs.saved) {
-        if(at<=cutoff) continue
+      for(const {storyId,at,passive} of prefs.saved) {
+        if(passive || at<=cutoff) continue
         const story=stories.get(storyId)
         if(!story?.eventId || seen.has(story.eventId) || !allowed(story.topic,story.title)) continue
         seen.add(story.eventId)

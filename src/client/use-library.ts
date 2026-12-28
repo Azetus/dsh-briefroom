@@ -124,7 +124,7 @@ export function useLibrary(reader:Reader,setReader:Dispatch<SetStateAction<Reade
     if(old.saved!==reader.saved){
       for(const storyId of new Set([...old.saved,...reader.saved])){
         const value=reader.saved.includes(storyId)
-        if(value!==old.saved.includes(storyId)) send({action:'save',storyId,value})
+        if(value!==old.saved.includes(storyId)) send({action:'save',storyId,value,version:data?.version})
       }
     }
     if(old.place!==reader.place || old.threads!==reader.threads){
@@ -133,15 +133,14 @@ export function useLibrary(reader:Reader,setReader:Dispatch<SetStateAction<Reade
     }
   },[sync,reader,send,data?.version])
 
-  const signal=(kind:'question'|'skip',storyIds:string[])=>{
-    if(data?.enabled && storyIds.length) send({action:'signal',kind,storyIds,version:data.version})
-  }
   const later=data?.later ?? []
   return {
     error:error && (error.startsWith('settings.') ? t(error) : message(error)),enabled:!!data?.enabled,later,excluded:data?.excluded ?? [],
+    memoryVersion:data?.enabled ? data.version : undefined,
     toggleLater(storyId:string){ send({action:'later',storyId,value:!later.includes(storyId)}) },
-    skip(storyId:string){ signal('skip',[storyId]) },
-    question(storyIds:string[]){ signal('question',storyIds) },
+    skip(storyId:string){
+      if(data?.enabled) send({action:'signal',kind:'skip',storyIds:[storyId],version:data.version})
+    },
     less(storyId:string){
       const story=issues.current.flatMap(i=>i.stories).find(s=>s.id===storyId)
       if(data?.enabled && story) send({action:'exclude',topic:story.topic,version:data.version})

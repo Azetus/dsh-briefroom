@@ -1,6 +1,6 @@
 import { defaultT, type Translate } from './dictionaries.ts'
 import type { Issue, Story } from './issues.ts'
-import type { Exchange } from '../shared.ts'
+import type { AskInput, Exchange } from '../shared.ts'
 import type { EvidenceClaim, EvidenceNote } from '../sources.ts'
 
 export type View = 'story' | 'overview' | 'finish' | 'saved'
@@ -46,6 +46,21 @@ export interface Reader {
 export const publishedKey = 'briefroom.published.reader.v1'
 export const selectionLimit = 12
 export const questionLimit = 4000
+
+// Keep only the inserted suggestions for the current draft in memory. A draft
+// restored from browser storage has no reliable provenance.
+export function questionMemory(memoryVersion:number|undefined, question:string,
+  suggestions:readonly string[]|undefined, retry?:Exchange):Pick<AskInput,'origin'|'memoryVersion'> {
+  if(memoryVersion===undefined) return {}
+  if(retry) return retry.memoryVersion===memoryVersion ? {memoryVersion, origin:retry.origin ?? 'unknown'} : {}
+  if(!suggestions) return {memoryVersion,origin:'unknown'}
+  if(!suggestions.length) return {memoryVersion,origin:'manual'}
+  const normalize=(value:string)=>value.trim().replace(/\s+/g,' ')
+  const text=normalize(question)
+  const unchanged=suggestions.some(q=>normalize(q)===text) || normalize(suggestions.join(' '))===text
+  return {memoryVersion,origin:unchanged?'suggestion':'edited'}
+}
+
 export const listStories = (catalog: Issue[]) =>
   catalog.flatMap(issue => issue.stories.map((story,index) => ({story, issue, index})))
 export type Entries = ReturnType<typeof listStories>

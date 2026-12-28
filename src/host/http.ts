@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { localeId } from './locale.ts'
 import { z } from 'zod'
 import type { Newsroom } from './newsroom.ts'
+import { questionMemoryFields } from './storage.ts'
 import { SettingsError, settingsCatalog, type SettingsService } from './settings.ts'
 
 export const commandSchema = z.discriminatedUnion('action', [
@@ -11,6 +12,7 @@ export const commandSchema = z.discriminatedUnion('action', [
   }).optional()}),
   z.strictObject({action:z.literal('retry'), id:z.uuid()}),
   z.strictObject({action:z.literal('ask'), id:z.uuid(), input:z.strictObject({
+    ...questionMemoryFields,
     issueId:z.string().min(1).max(80), question:z.string().trim().min(1).max(4000),
     storyIds:z.array(z.string().min(1).max(100)).max(12),
     focusId:z.string().min(1).max(100).optional(),

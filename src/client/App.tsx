@@ -19,7 +19,7 @@ import { Tracker } from './Tracker.tsx'
 import { Citation } from './Citation.tsx'
 import type { Issue, Story } from './issues.ts'
 import {
-  compose, expand, hasStory, hasUpstream, latestPlace, listStories, lookup, move, publishedKey, questionLimit,
+  compose, expand, hasStory, hasUpstream, latestPlace, listStories, lookup, move, publishedKey, questionLimit, questionMemory,
   issueLabels, restore, resume, selectionLimit, step, toggle, webLink,
 } from './reader.ts'
 import type { Entries, Place, Reader } from './reader.ts'
@@ -90,7 +90,7 @@ function saveButton(t: Translate, story: Story, saved: string[], onSave: (id: st
 }
 
 function Draft({ reader, change, current, toggleId, choose, entries, submit, transfer, pending, waiting, cancel, onOpen }:{
-  reader: Reader; change: (delta: Partial<Reader>) => void; current?: Story
+  reader: Reader; change: (delta: Pick<Reader,'draft'|'selected'>, suggestion?:string) => void; current?: Story
   toggleId: (id: string) => void; choose: () => void
   entries: Entries; submit: () => void; transfer: () => void; pending?: Exchange
   waiting: boolean; cancel: () => void; onOpen: (id: string) => void
@@ -107,7 +107,7 @@ function Draft({ reader, change, current, toggleId, choose, entries, submit, tra
       <span><MessageCircle size={15}/> {t('reader.ask')}</span>
       {suggestions.map((q,i) => <button key={i} onClick={() => {
         change({ draft: draft && !draft.includes(q) ? draft.trimEnd() + ' ' + q : draft || q,
-          selected: ids })
+          selected: ids }, q)
         text.current?.focus()
       }}>{q}</button>)}
     </div>}
@@ -248,6 +248,11 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
   const key = publishedKey
   const [reader, setReader] = useState(() => restore(stored(key),catalog))
   const memory=useLibrary(reader,setReader,catalog)
+  const inserted=useRef<string[]|undefined>(undefined)
+  const hasDraft=!!reader.draft
+  useEffect(()=>{
+    if(!memory.enabled || !hasDraft) inserted.current=undefined
+  },[memory.enabled,hasDraft])
   const [laterView,setLaterView]=useState(false)
   const editing = useAction()
   const asking = useAction()
@@ -288,6 +293,13 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
     : allStories.filter(it => it.issue.id === issue.id)
   const instant = (y = 0) => requestAnimationFrame(() => { if (scroll.current) scroll.current.scrollTop = y })
   const change = (patch: Partial<Reader>) => setReader(old => ({ ...old, ...patch }))
+  const changeDraft = (patch: Pick<Reader,'draft'|'selected'>, suggestion?:string) => {
+    if(memory.enabled && patch.draft.trim()) {
+      if(!reader.draft.trim()) inserted.current=[]
+      if(suggestion && inserted.current && !inserted.current.includes(suggestion)) inserted.current.push(suggestion)
+    }
+    change(patch)
+  }
   const toggleId = (id: string) => {
     if (!selected.includes(id) && selected.length >= selectionLimit) {
       setOverlay('choose')
@@ -380,8 +392,8 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
       if (!chat) go(resume(reader, issue), true, 'bottom')
       else setTarget({ at:'bottom' })
       const focusId=repeat ? repeat.focusId : !storyIds.length ? current?.id : undefined
-      await onQuestion({ issueId: issue.id, storyIds, question, ...(focusId && {focusId}), after: thread.length })
-      if (!repeat) memory.question(storyIds.length ? storyIds : current ? [current.id] : [])
+      await onQuestion({ issueId: issue.id, storyIds, question, ...(focusId && {focusId}), after: thread.length,
+        ...questionMemory(memory.memoryVersion,question,inserted.current,repeat) })
       // A delayed acknowledgement must not discard a newer draft or selection.
       if (!repeat) setReader(old => old.draft === reader.draft && old.selected === selected
         ? { ...old, draft:'', selected:[] } : old)
@@ -392,7 +404,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
     const text = item ? [t('reader.readerQuestion'),item.question,'',t('reader.editorAnswer'),item.answer].join('\n') : reader.draft
     onAsk(compose(ids, text, catalog, issue, t, locale))
   }
-  const draft = <Draft reader={reader} change={change} current={current} entries={allStories} toggleId={toggleId}
+  const draft = <Draft reader={reader} change={changeDraft} current={current} entries={allStories} toggleId={toggleId}
     choose={() => setOverlay('choose')} transfer={() => transfer()} submit={() => submit()} pending={pending}
     waiting={asking.waiting} onOpen={onOpen} cancel={() => pending && asking.run(() => onCancel(pending.id))}/>
   const generate = () => { if (!generating) void editing.run(onGenerate) }

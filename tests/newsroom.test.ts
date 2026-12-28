@@ -6,6 +6,8 @@ import { Newsroom, questionPrompt } from '../src/host/newsroom.ts'
 import { editorPrompt } from '../src/host/editor.ts'
 import { resolveSettings } from '../src/settings.ts'
 import { commandSchema } from '../src/host/http.ts'
+import { personalizationSchema,registerPersonalization } from '../src/host/personalization.ts'
+import type { Context } from '@deepseek-ai/cordis'
 import { active } from '../src/shared.ts'
 import type { Storage, Table } from '../src/host/storage.ts'
 import type { SessionProgress } from '../src/host/sessions.ts'
@@ -61,6 +63,67 @@ function fixture(store = storage()) {
   }
   return {store, sent, ready: ready.promise, finish: stop.resolve, room: new Newsroom(store, runner, id=>id)}
 }
+
+test('当前问答只能为可见报道暂记一条观察，完成后才落盘，原问题和账号不会成为观察',async()=>{
+  const {room,store,sent,ready,finish}=fixture()
+  const saved:unknown[]=[]
+  room.attachLibrary({hints:()=>'',ticket:()=>0,answered:async(...args)=>{saved.push(args)}})
+  await seed(room,store)
+  const storyId=input.storyIds[0]
+  const args={action:'observe',storyId,observation:'轨道与观测成本'}
+  for(const text of ['https://example.com','@owner','隐私\n细节','a'.repeat(121)]) {
+    assert(!personalizationSchema.safeParse({...args,observation:text}).success)
+  }
+  assert(!personalizationSchema.safeParse({...args,sessionId:'x'}).success)
+  const listeners=new Map<string,(event:unknown)=>void>()
+  let tool!:{execute:(args:unknown,context:unknown)=>Promise<unknown>}
+  registerPersonalization({
+    on:(name:string,fn:(event:unknown)=>void)=>listeners.set(name,fn),
+    get:()=>({register(value:typeof tool){tool=value}}),
+  } as unknown as Context,room)
+  await room.ask({...input,memoryVersion:0,origin:'manual'},'turn')
+  await ready
+  const agent={id:sent[0],session:{id:sent[0],header:{}}}
+  const call=(overrides={})=>tool.execute({...args,...overrides},{agent,signal:new AbortController().signal})
+  const claim=(rpcId:string)=>listeners.get('agent/inbox/claimed')!({agent,message:{source:{kind:'user',rpcId}}})
+  claim('foreign')
+  await assert.rejects(call(),/current/)
+  claim('turn')
+  await assert.rejects(call({storyId:'foreign'}),/visible/)
+  await assert.rejects(call({observation:input.question}),/quoting/)
+  assert.deepEqual(await call(),{status:'pending_answer'})
+  await call()
+  await assert.rejects(call({observation:'不同'}),/one observation/)
+  assert.deepEqual(saved,[])
+  finish('回答完毕')
+  await waitForIdle(room)
+  await room.close()
+  assert.deepEqual(saved,[[0,storyId,{exchangeId:'turn',origin:'manual',observation:args.observation}]])
+  await assert.rejects(call(),/eligible/)
+})
+
+test('未成功、取消或多选而指向不明时不学习，建议只留弱行为，存储失败不改变答案',async()=>{
+  for(const mode of ['cancel','empty','multi','suggestion','unknown','disabled','error']) {
+    const {room,store,sent,ready,finish}=fixture()
+    const saved:unknown[]=[]
+    room.attachLibrary({hints:()=>'',ticket:()=>mode==='disabled'?undefined:0,answered:async(...args)=>{
+      if(mode==='error') throw new Error('storage unavailable')
+      saved.push(args)
+    }})
+    await seed(room,store)
+    const origin=mode==='suggestion'||mode==='unknown'?mode:'manual'
+    await room.ask({...input,origin,memoryVersion:0,
+      storyIds:mode==='multi'?issues[0].stories.map(s=>s.id):input.storyIds},'turn')
+    await ready
+    if(['cancel','empty'].includes(mode)) room.observeQuestion(sent[0],'turn',input.storyIds[0],'阅读角度')
+    if(mode==='cancel') await room.cancel('turn')
+    else finish(mode==='empty'?'':'完整回答')
+    await waitForIdle(room)
+    await room.close()
+    assert.deepEqual(saved,origin==='manual'?[]:[[0,input.storyIds[0],{exchangeId:'turn',origin}]])
+    if(mode==='error') assert.equal(room.snapshot().exchanges[0].status,'completed')
+  }
+})
 
 test('页内设置只采信当前问题，排除提示词、报道、已结束的追问和错误请求号', async()=>{
   const {room,sent,ready,finish,store}=fixture()

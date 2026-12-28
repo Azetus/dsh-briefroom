@@ -3,6 +3,7 @@ import test from 'node:test'
 import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import { LibraryService, memoryActionSchema, openLibrary } from '../src/host/library.ts'
+import { memoryRecord } from '../src/host/interests.ts'
 import { legacyReader, progressOf, resumeLibrary } from '../src/library.ts'
 import { expand, move, restore, step } from '../src/client/reader.ts'
 import { defaults } from '../src/settings.ts'
@@ -43,12 +44,52 @@ function fixture(count=2,existing=true) {
     return domain
   }})} as unknown as Context
   const create=()=>new LibraryService(domain as ConstructorParameters<typeof LibraryService>[0],()=>days,()=>clock.at)
-  return {days,clock,stats,create,async open(){
+  return {days,clock,stats,create,signals,async open(){
     await (await openLibrary(ctx,()=>days)).close()
     return create()
   }}
 }
 const enable=(service:LibraryService)=>service.memory({action:'update',enabled:true,version:0})
+
+test('旧依据保留修正与未知来源，首写升级，过期或失去报道的依据不再出现',async()=>{
+  const {open,signals,days,clock,create}=fixture(2,false)
+  const library=await open()
+  const old=[
+    {storyId:'0-0',kind:'question',topic:'遥感',corrected:true,at:clock.at},
+    {storyId:'0-1',kind:'more',topic:'航天',corrected:false,at:clock.at},
+    {storyId:'1-1',kind:'more',topic:'航天',corrected:false,at:clock.at},
+  ]
+  signals.set('recent',memoryRecord.parse(old))
+  assert.equal(library.snapshot().interests[0].reasons[0].origin,'unknown')
+  assert.match(library.hints(defaults),/遥感/)
+  assert.doesNotMatch(library.hints(defaults),/航天/)
+  assert.deepEqual(signals.get('recent'),old)
+  await library.answered(0,'0-2',{origin:'edited',exchangeId:'q',observation:'演员选择'})
+  assert(!Array.isArray(memoryRecord.parse(signals.get('recent'))))
+  days.shift()
+  assert.deepEqual(create().snapshot().interests.map(i=>i.topic),['航天'])
+  clock.at+=30*86400000
+  assert.deepEqual(create().snapshot().interests,[])
+})
+
+test('关闭与清空阻断旧问答、旧版点击和延迟的收藏学习',async()=>{
+  const {open}=fixture(2,false)
+  const library=await open()
+  const note={origin:'manual' as const,exchangeId:'x',observation:'运载成本'}
+  await library.memory({action:'update',enabled:false,version:0})
+  await library.action({action:'save',storyId:'0-2',version:1,value:true})
+  await library.memory({action:'update',enabled:true,version:1})
+  await library.action({action:'signal',kind:'question',storyIds:['0-0'],version:2})
+  await library.action({action:'save',storyId:'1-1',version:1,value:true})
+  await library.answered(0,'0-0',note)
+  assert.deepEqual(library.snapshot().interests,[])
+  assert.equal(library.hints(defaults),'')
+  await library.answered(2,'0-0',note)
+  await library.memory({action:'clear',version:2})
+  await library.answered(2,'0-0',note)
+  assert.deepEqual(library.snapshot().interests,[])
+  assert.equal(library.snapshot().saved.length,2)
+})
 
 test('首次启用记忆和收藏后续，保留旧配置以及明确关闭的选择',async()=>{
   const fresh=fixture(2,false)
@@ -166,7 +207,9 @@ test('关闭时保存进度、收藏和稍后读，绝不查阅、写入或注�
   await host.memory({action:'update',enabled:true,version:1})
   assert.deepEqual(host.snapshot().interests,[])
   await host.action({action:'signal',version:2,kind:'question',storyIds:['1-0','1-1']})
-  assert.match(host.hints(defaults),/航天/)
+  assert.equal(host.hints(defaults),'')
+  await host.answered(2,'1-0',{exchangeId:'x',origin:'manual',observation:'轨道高度'})
+  assert.equal(host.snapshot().interests.length,1)
   const before={...stats}
   const off=await host.memory({action:'update',enabled:false,version:2})
   await host.action({action:'signal',version:2,kind:'question',storyIds:['1-3']})
@@ -189,13 +232,15 @@ test('单篇只观察，重复操作和过时回执不累加，支持查看依�
   const read={action:'progress',version:1,progress:progressOf(expanded)}
   await host.action(read)
   await host.action(read)
-  await host.action({action:'signal',kind:'question',version:1,storyIds:['0-0','0-0']})
+  const note={exchangeId:'one',origin:'manual' as const,observation:'卫星分辨率'}
+  await host.answered(1,'0-0',note)
+  await host.answered(1,'0-0',note)
   const weak=host.snapshot().interests[0]
   assert.equal(weak.confidence,'观察中')
   assert.deepEqual(weak.reasons.map(r=>r.kind),['question','more'])
   assert.equal(host.hints(defaults),'')
-  await host.action({action:'signal',kind:'question',version:1,storyIds:['0-1']})
-  assert.match(host.hints(defaults),/航天/)
+  await host.answered(1,'0-1',{...note,exchangeId:'two'})
+  assert.equal(host.hints(defaults),'')
   await host.memory({action:'correct',version:1,topic:'航天',replacement:'遥感'})
   assert.match(host.hints(defaults),/遥感/)
   assert.doesNotMatch(host.hints(defaults),/航天/)
@@ -206,8 +251,9 @@ test('单篇只观察，重复操作和过时回执不累加，支持查看依�
   await host.memory({action:'forget',version:4,topic:'遥感'})
   await host.action({action:'signal',kind:'question',version:1,storyIds:['0-0','0-1']})
   assert.equal(host.hints(defaults),'')
-  await host.action({action:'signal',kind:'question',version:5,storyIds:['0-0','0-1']})
-  assert.match(host.hints(defaults),/航天/)
+  await host.answered(5,'0-0',{...note,exchangeId:'new'})
+  assert.equal(host.hints(defaults),'')
+  assert.equal(host.snapshot().interests[0].topic,'航天')
   clock.at+=30*86400000
   assert.equal(host.hints(defaults),'')
   assert.deepEqual(host.snapshot().interests,[])
@@ -238,7 +284,7 @@ test('收藏只在两个开关均开启时提供近期次级线索，跳过无�
   assert.deepEqual(cleared.excluded,['航天'])
 })
 
-test('旧收藏迁移不把几个月前的历史报道标记成最近线索',async()=>{
+test('迁移旧收藏仅用于展示，不补学历史阅读',async()=>{
   const {open,days,clock}=fixture()
   const host=await open()
   days[0].publishedAt=clock.at-90*86400000
@@ -246,7 +292,7 @@ test('旧收藏迁移不把几个月前的历史报道标记成最近线索',asy
   await host.memory({action:'update',version:0,enabled:true,followSaved:true})
   const hint=host.hints(defaults)
   assert.doesNotMatch(hint,/0-event-1/)
-  assert.match(hint,/1-event-0/)
+  assert.doesNotMatch(hint,/1-event-0/)
   assert.equal(host.snapshot().saved.length,2)
 })
 
@@ -270,9 +316,12 @@ test('大批历史与收藏仅注入两件线索和四项推断，不携带用�
   const {open,days}=fixture(1000)
   const host=await open()
   for(const item of days) item.stories[0].topic=item.stories[1].topic='专题'+item.id
-  await host.action({action:'import',device:'new',saved:days.flatMap(i=>i.stories.map(s=>s.id)),progress:[],current:'0'})
   await host.memory({action:'update',version:0,enabled:true,followSaved:true})
-  for(let i=0;i<10;i++) await host.action({action:'signal',version:1,kind:'question',storyIds:[i+'-0',i+'-1']})
+  for(let i=0;i<10;i++) {
+    await host.action({action:'save',storyId:i+'-3',value:true,version:i+1})
+    await host.answered(i+1,i+'-0',{origin:'manual',exchangeId:String(i)})
+    await host.memory({action:'correct',topic:'专题'+i,replacement:'专题'+i,version:i+1})
+  }
   const hint=host.hints(defaults)
   assert.equal((hint.match(/专题/g) ?? []).length,4)
   assert.equal((hint.match(/eventId/g) ?? []).length,2)

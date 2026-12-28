@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import type { Exchange } from '../src/shared.ts'
+import { commandSchema } from '../src/host/http.ts'
 import { issues } from './fixtures.ts'
 import { dictionaries, type Translate } from '../src/client/dictionaries.ts'
 import {
-  compose, expand, issueLabels, listStories, lookup, move, publishedKey, readingLines, replyBlocks, restore, resume,
+  compose, expand, issueLabels, listStories, lookup, move, publishedKey, questionMemory, readingLines, replyBlocks, restore, resume,
   selectionLimit, step, timeline, webLink,
 } from '../src/client/reader.ts'
 
@@ -15,6 +17,39 @@ const catalog = issues.map((issue,i) => ({
   })),
 }))
 const [current, previous] = catalog
+
+test('发送时区分手写、原样建议、组合建议、改写及来源不明的恢复草稿',()=>{
+  const [first,second]=current.stories[0].questions
+  assert.deepEqual(questionMemory(0,'显存够用吗？',[]),{memoryVersion:0,origin:'manual'})
+  assert.deepEqual(questionMemory(2,first,[first]),{memoryVersion:2,origin:'suggestion'})
+  assert.equal(questionMemory(2,first+'  \n'+second,[first,second]).origin,'suggestion')
+  assert.equal(questionMemory(2,second,[first,second]).origin,'suggestion')
+  assert.equal(questionMemory(2,first+' 比较一下内存用量。',[first]).origin,'edited')
+  assert.equal(questionMemory(2,'我的设备可以用吗？',undefined).origin,'unknown')
+  assert.deepEqual(questionMemory(undefined,first,[first]),{})
+})
+
+test('重试仅沿用同一记忆版本下的原有来源，不给旧回答或已清空的追问补学',()=>{
+  const retry:Exchange={id:randomUUID(),status:'cancelled',issueId:current.id,storyIds:[],question:'怎样部署？',
+    startedAt:0,after:1,answer:'',tools:[],origin:'edited',memoryVersion:4}
+  assert.deepEqual(questionMemory(4,retry.question,[],retry),{memoryVersion:4,origin:'edited'})
+  assert.deepEqual(questionMemory(5,retry.question,[],retry),{})
+  assert.deepEqual(questionMemory(4,retry.question,[],{...retry,memoryVersion:undefined}),{})
+  assert.deepEqual(questionMemory(undefined,retry.question,[],retry),{})
+})
+
+test('多选报道只发送一组追问来源，旧客户端可省略而错误来源和版本不被接受',()=>{
+  const input={issueId:current.id,after:1,question:'比较两者。',storyIds:[current.stories[0].id,previous.stories[0].id]}
+  const ask={action:'ask',id:randomUUID(),input}
+  assert.deepEqual(commandSchema.parse(ask),ask)
+  for(const origin of ['manual','suggestion','edited','unknown']){
+    const request={...ask,input:{...input,origin,memoryVersion:0}}
+    assert.deepEqual(commandSchema.parse(request),request)
+  }
+  for(const extra of [{origin:'auto'},{memoryVersion:-1},{memoryVersion:0.5},{suggestions:['draft']}]){
+    assert.equal(commandSchema.safeParse({...ask,input:{...input,...extra}}).success,false)
+  }
+})
 
 test('语言切换只改变内置刊名、日期与阅读提示，保留时段自定义标题和原稿',()=>{
   const issue={...current,edition:'晨报',publishedAt:new Date(2026,11,28,9,25).getTime()}

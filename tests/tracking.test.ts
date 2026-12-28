@@ -35,7 +35,7 @@ test('跨会话零期刊追踪、首报、同一主编取页证明及事件与�
   const paused=await events.action({action:'add',name:'乙计划',condition:'上线时报道'})
   const pausedEvent=paused.event!
   await events.action({action:'pause',eventId:pausedEvent.id,followId:pausedEvent.follows[0].id})
-  room.attachLibrary({hints:(_fields,ignored)=>'忽略收藏 '+JSON.stringify(ignored)})
+  room.attachLibrary({ticket:()=>0,answered:async()=>{},hints:(_fields,ignored)=>'忽略收藏 '+JSON.stringify(ignored)})
   assert.equal(room.snapshot().edition,undefined)
   const tools=new Map<string,{execute(args:unknown,call:object):Promise<unknown>}>()
   const ctx={get:()=>({register(tool:{name:string;execute(args:unknown,call:object):Promise<unknown>}){tools.set(tool.name,tool)}})}

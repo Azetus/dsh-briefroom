@@ -43,7 +43,12 @@ export const publicationSchema = z.object({
   id:str, runId:str, sessionId:str, publishedAt:z.number(), date:str, day:str, greeting:str.optional(),
   edition:str, minutes:z.number(), stories:z.array(story).min(1),
 })
+export const questionMemoryFields = {
+  origin: z.enum(['manual','edited','suggestion','unknown']).optional(),
+  memoryVersion: version.optional(),
+}
 const exchange = job.extend({
+  ...questionMemoryFields,
   focusId: str.optional(),
   issueId: str, storyIds: strings, question: str, answer: str, after: z.number().int().nonnegative(),
 })

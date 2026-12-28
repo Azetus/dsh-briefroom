@@ -1,4 +1,5 @@
 import type { Issue } from './client/issues.ts'
+import type { QuestionOrigin } from './library.ts'
 import type { ModelRef, SettingsFields } from './settings.ts'
 
 export type Progress = 'starting' | 'running' | 'searching' | 'waiting' | 'approval' | 'completed' | 'failed' | 'cancelled'
@@ -42,14 +43,8 @@ export interface Job {
   endedAt?: number
   tools: string[]
 }
-export interface Exchange extends Job {
-  issueId: string
-  storyIds: string[]
-  focusId?: string
-  question: string
+export interface Exchange extends Job, AskInput {
   answer: string
-  /** Number of reading turns before this question. */
-  after: number
 }
 export interface Published extends Issue {
   language?:string
@@ -72,7 +67,11 @@ export interface AskInput {
   storyIds: string[]
   focusId?: string
   question: string
+  /** Number of reading turns before this question. */
   after: number
+  /** Older clients and readers without personalization omit these fields. */
+  origin?: QuestionOrigin
+  memoryVersion?: number
 }
 export interface BriefroomProps {
   snapshot: Snapshot

@@ -17,6 +17,7 @@ import { openEvents } from './host/events.ts'
 import { registerTracking } from './host/tracking.ts'
 import { openLibrary } from './host/library.ts'
 import { registerMemory } from './host/memory.ts'
+import { registerPersonalization } from './host/personalization.ts'
 import { hostLocale } from './host/locale.ts'
 import { openSourceStore } from './host/source-store.ts'
 import { registerResearch } from './host/source-query.ts'
@@ -89,6 +90,7 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
   if (library) {
     room.attachLibrary(library)
     registerMemory(ctx,library,room)
+    registerPersonalization(ctx,room)
   }
   if (settings) {
     registerSettingsTool(ctx,settings,room)

@@ -8,11 +8,16 @@ export interface ReadingProgress {
   context?:{finished:boolean; replyTo?:number}
 }
 export type SignalKind = 'more'|'question'|'skip'
+export type QuestionOrigin = 'manual'|'edited'|'suggestion'|'unknown'
 export interface Interest {
   topic:string
+  eligible:boolean
   confidence:'观察中'|'较弱'|'较高'
   expiresAt:number
-  reasons:{storyId:string;title:string;kind:SignalKind;at:number}[]
+  reasons:{
+    storyId:string;title:string;kind:SignalKind;at:number;issueId?:string
+    exchangeId?:string;observation?:string;origin?:QuestionOrigin
+  }[]
   corrected:boolean
 }
 export interface MemoryData {
