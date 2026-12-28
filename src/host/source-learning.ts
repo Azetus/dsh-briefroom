@@ -12,7 +12,7 @@ function support(items:Insight[],text:string,visits:string[],method?:Tactic) {
   } else items.unshift({id:randomUUID(),text,visits,...(method && {method})})
 }
 
-export function learnBatch(state:SourceState,captured:Captured[],contributions:Contribution[],suggested:Set<string>,discovered:Set<string>) {
+export function learnBatch(state:SourceState,captured:Captured[],contributions:Contribution[],suggested:Map<string,Set<string>>) {
   const index=new ChannelIndex(state.channels)
   const byUrl=new Map<string,Visit[]>()
   for(const {visit,lead,failedUrl} of captured) {
@@ -59,7 +59,8 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
     owners.set(url,channel.id)
     for(const v of matches) {
       if(assigned.has(v.id)) continue
-      if(suggested.has(channel.id) && !discovered.has(v.id)) v.revisited=true
+      const previous=suggested.get(channel.id)
+      if(previous && !previous.has(v.id)) v.revisited=true
       channel.visits.push(v)
       assigned.add(v.id)
     }

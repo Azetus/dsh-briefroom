@@ -54,3 +54,27 @@ test('待刊首轮只给变化摘要和标识，显式要求不变；关闭再�
   await store.update(s=>{s.enabled=true})
   assert.equal(b.research(input,'market data').status,'unavailable')
 })
+
+test('按最新报道归属匹配本轮追踪，不因查询参数形式的账号主页而推荐整个平台',async()=>{
+  const {store}=await editions()
+  const current=new SourceAttempt(store,'two','next',()=>true,id=>id==='first'?'changed':undefined)
+  const event={...lookup,leadUrl:undefined,eventId:'changed'}
+  assert.equal(current.research(event,'unrelated').results?.[0].reason,'previous event check')
+  assert.equal(current.research({...event,eventId:'old'},'unrelated').results?.length,0)
+  await store.update(s=>{s.channels[0].identifiers=['https://news.example/?id=alice']})
+  current.observe(sample({attemptId:'next',url:href}))
+  assert.equal(current.research({...lookup,event:'unrelated',sourceHint:undefined}).results?.length,0)
+})
+
+test('推荐前的自然发现与推荐后的回访分别记录，多次查询不能改写先后关系',async()=>{
+  const {store,b}=await editions()
+  b.observe(sample({attemptId:'next',tool:'web_search',hits:[{url:href,position:2}]}))
+  b.research(lookup)
+  b.observe(sample({attemptId:'next',callSeq:2,url:href}))
+  b.research(lookup)
+  b.note([{href,channel,storyId:'second'}])
+  await b.finish()
+  const visits=store.state.channels[0].visits.filter(v=>v.runId==='two')
+  assert.equal(visits.find(v=>v.tool==='web_fetch')?.revisited,true)
+  assert.equal(visits.find(v=>v.tool==='web_search')?.revisited,undefined)
+})

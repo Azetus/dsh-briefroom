@@ -12,11 +12,13 @@ export class SourceAttempt {
   private readonly generation?:number
   private readonly entries=new Map<string,Captured>()
   private readonly contributions:Contribution[]=[]
-  private readonly suggested=new Set<string>()
-  private readonly discovered=new Set<string>()
+  private readonly suggested=new Map<string,Set<string>>()
+  private readonly eventFor:(storyId:string)=>string|undefined
   private readonly exists:CheckReference
   private closed=false
-  constructor(store:SourceStore,runId:string,attemptId:string,exists:CheckReference=()=>true) {
+  constructor(store:SourceStore,runId:string,attemptId:string,exists:CheckReference=()=>true,
+    eventFor:(storyId:string)=>string|undefined=()=>undefined) {
+    this.eventFor=eventFor
     this.exists=exists
     this.store=store
     this.runId=runId
@@ -61,9 +63,9 @@ export class SourceAttempt {
       throw new Error('Supply purpose and a current event with its observed URL, or an assigned eventId.')
     }
     const state=currentSources(this.store,this.exists)
-    const results=lookup(state,input,key?new URL(key).host:undefined,assigned ?? input.event!,this.store.now())
-    for(const item of this.entries.values()) this.discovered.add(item.visit.id)
-    for(const result of results) this.suggested.add(result.sourceId)
+    const results=lookup(state,input,key?new URL(key).host:undefined,assigned ?? input.event!,this.store.now(),this.eventFor)
+    const prior=new Set(this.entries.keys())
+    for(const {sourceId} of results) if(!this.suggested.has(sourceId)) this.suggested.set(sourceId,prior)
     return {status:'ok',results}
   }
   async finish() {
@@ -71,7 +73,7 @@ export class SourceAttempt {
     this.closed=true
     if(!learn || this.generation===undefined) return
     await this.store.learn(this.generation,fingerprint(this.runId,this.attemptId),draft=>{
-      learnBatch(draft,[...this.entries.values()],this.contributions,this.suggested,this.discovered)
+      learnBatch(draft,[...this.entries.values()],this.contributions,this.suggested)
       for(const channel of draft.channels) if(this.suggested.has(channel.id)) channel.lastSuggested=this.store.now()
     })
   }

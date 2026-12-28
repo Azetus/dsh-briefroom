@@ -318,7 +318,7 @@ export class Newsroom {
       ...(instructions ? {instructions} : {})}
     this.edition = job
     this.plan=undefined
-    this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId,this.hasEvidence)
+    this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId,this.hasEvidence,id=>this.eventFor(id))
     try { await this.save(job) }
     catch (error) { this.edition = previous; throw error }
     const now = new Date(job.startedAt)

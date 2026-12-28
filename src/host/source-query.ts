@@ -35,7 +35,8 @@ function overlap(query:string,label:string) {
   return words(label).some(word=>haystack.includes(word))
 }
 
-export function lookup(state:SourceState,input:ResearchInput,host:string|undefined,topic:string,now:number) {
+export function lookup(state:SourceState,input:ResearchInput,host:string|undefined,topic:string,now:number,
+  eventFor:(id:string)=>string|undefined) {
   const index=new ChannelIndex(state.channels)
   const candidates=new Set(input.sourceHint ? index.candidates(input.sourceHint) : [])
   const query=[topic,input.purpose,input.region,input.language].join(' ')
@@ -44,11 +45,16 @@ export function lookup(state:SourceState,input:ResearchInput,host:string|undefin
     const matchingHost=host && c.identifiers.some(url=>new URL(url).host===host)
     const same=matchingHost && candidates.has(c)
     const direct=matchingHost && c.identifiers.some(url=>url===input.sourceHint?.canonicalUrl || url===input.leadUrl)
-    const tracked=!!input.eventId && c.visits.some(v=>v.refs.some(r=>r.eventId===input.eventId))
+    const tracked=!!input.eventId && c.visits.some(v=>v.refs.some(r=>
+      (r.storyId ? eventFor(r.storyId) : r.eventId)===input.eventId))
     const related=c.topics.some(t=>overlap(query,t))
     if(!direct && !same && !tracked && !related && !matchingHost) return []
     // A platform host on its own is not evidence for an arbitrary account.
-    if(!direct && !same && !tracked && !related && !c.identifiers.some(url=>new URL(url).pathname==='/')) return []
+    const broad=(!c.kind || c.kind==='site') && !c.account && c.identifiers.some(value=>{
+      const url=new URL(value)
+      return url.host===host && !url.search && url.pathname==='/'
+    })
+    if(!direct && !same && !tracked && !related && !broad) return []
     const age=(now-c.at)/86_400_000
     const penalty=c.lastSuggested && now-c.lastSuggested<3*86_400_000 ? 2 : 0
     const score=(direct?12:same?8:tracked?6:related?4:2)-Math.min(3,age/30)-penalty
