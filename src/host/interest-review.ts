@@ -1,14 +1,14 @@
-import { isDeepStrictEqual } from 'node:util'
+import { createHash } from 'node:crypto'
 import type { SettingsFields } from '../settings.ts'
 import type { Published } from '../shared.ts'
 import { containsScope,sameTopic } from '../topics.ts'
 import { angle,assignedTo,canonical,day,excluded,focus,lastSupport,suppressedArchive,type Evidence,type Learning } from './interests.ts'
 import type { SourceObservation } from './source-observations.ts'
-import { MemoryDelegation } from './memory-delegation.ts'
-import { applyChanges,reportSchema,type Change,type Offered,type Report,type ReviewContext } from './interest-changes.ts'
+import { applyChanges,reportSchema,type Offered,type Report,type ReviewContext } from './interest-changes.ts'
 export { changeSchema,type Change } from './interest-changes.ts'
 
 const key=(id:string,version:number)=>JSON.stringify([id,version])
+const digest=(topic:string)=>createHash('sha256').update(canonical(topic)).digest('hex')
 
 export type ReviewScope=SettingsFields|SettingsFields[]
 
@@ -20,19 +20,11 @@ export function fits(fields:ReviewScope,blocked:string[],label:string,title=''):
      (!fields.regions.length || fields.regions.some(r=>containsScope(text,canonical(r),'regions')))))
 }
 
-// Lifetime: one attempted edition. Keep only references actually shown to
-// this lead. The editor may skip learning altogether, including on retries.
+// Each edition and each independent review have separate visibility cutoffs.
 export class InterestReview {
-  readonly delegation=new MemoryDelegation()
   private discovered=false
   private readonly offeredIds:Offered={known:new Map(),fresh:new Set(),linked:new Map()}
-  private batch?:Report
-  get submitted(){return !!this.batch}
-  resetOffers(){
-    this.offeredIds.known.clear()
-    this.offeredIds.fresh.clear()
-    this.offeredIds.linked.clear()
-  }
+  private readonly originalTopics=new Map<string,string>()
   private readonly leads=new Set<string>()
   private suggested=false
   private initial?:{signals:Set<string>;items:Set<string>;saved:Set<string>;presented:Set<string>}
@@ -50,6 +42,11 @@ export class InterestReview {
   capture(data:Learning,saved:string[]) {
     this.initial={signals:new Set(data.signals.map(s=>s.id)),items:new Set(data.items.map(i=>key(i.id,i.version))),
       saved:new Set(saved),presented:new Set(data.exposures?.flatMap(e=>e.presented ?? []))}
+    if(this.independent) {
+      const owners=assignedTo(data)
+      for(const item of data.items) this.originalTopics.set(item.id,digest(item.topic))
+      for(const row of data.signals) if(!owners.has(row.id)) this.originalTopics.set(row.id,digest(row.topic))
+    }
   }
   includesBookmark(id:string){return this.initial?.saved.has(id) ?? true}
   visible(data:Learning):Learning {
@@ -68,11 +65,13 @@ export class InterestReview {
   // explicit correction never moves the original evidence cutoff forward.
   refresh(version:number) {
     if(!this.independent) throw new Error('Only the memory session may refresh a review.')
-    this.resetOffers()
+    this.offeredIds.known.clear()
+    this.offeredIds.fresh.clear()
+    this.offeredIds.linked.clear()
     this.revision=version
   }
   get ready() {return this.independent || this.discovered}
-  get pending() {return !!this.batch || this.suggested}
+  get pending() {return this.suggested}
   offered(leads:{eventId:string}[]) {
     this.suggested=true
     for(const lead of leads) this.leads.add(lead.eventId)
@@ -120,7 +119,7 @@ export class InterestReview {
     const labels=new Map<string,string>()
     const group=(keys:Map<string,string>,value:string)=>{
       if(!keys.has(value)) keys.set(value,String(keys.size+1))
-      return keys.get(value)
+      return keys.get(value)!
     }
     const rowsOnPage=page.map(s=>{
       const {eventId,changeId,changeIds,title,sources}=stories.get(s.storyId)!.story
@@ -158,22 +157,27 @@ export class InterestReview {
         this.offeredIds.known.set(i.id,i.version)
         const at=lastSupport(i,all)
         return {id:i.id,topic:i.topic,version:i.version,stage:i.stage,contested:!!i.against.length,
-          lastSupportedAt:at,lastReviewedAt:i.reviewedAt,due:due.includes(i),
+          ...(Number.isFinite(at) && {lastSupportedAt:at}),...(i.reviewedAt!==undefined && {lastReviewedAt:i.reviewedAt}),
+          due:due.includes(i),
           ...(i.archive && {earlierAngle:i.archive.angle})}
       }),...(rows.length>offset+page.length && {nextOffset:offset+page.length})}
   }
-  applyOnce(context:ReviewContext,report:Report) {
+  applyOnce(context:ReviewContext,fields:ReviewScope,report:Report) {
     if(!this.independent) throw new Error('Only the memory session may save an independent review.')
-    applyChanges(context,this.offeredIds,reportSchema.parse(report))
-  }
-  queue(context:ReviewContext,changes:Change[],reviewed?:string[]) {
-    const batch=reportSchema.parse({changes,reviewed})
-    if(this.batch && !isDeepStrictEqual(batch,this.batch)) throw new Error('Submit one batch per edition.')
-    this.apply(context,batch)
-    this.batch=batch
-    return {status:'queued',count:changes.length}
-  }
-  apply(context:ReviewContext,batch=this.batch) {
-    if(batch) applyChanges(context,this.offeredIds,batch)
+    const batch=reportSchema.parse(report)
+    // A refresh must not recreate a corrected or forgotten label using
+    // unrelated evidence. This guard lives only for the current request.
+    const proposed=new Set(batch.changes.flatMap(c=>c.topic ? [digest(c.topic)] : []))
+    if(proposed.size) {
+      const current=new Map([...context.data.items,...context.data.signals].map(row=>[row.id,row]))
+      for(const [id,topic] of this.originalTopics) {
+        const row=current.get(id)
+        if(proposed.has(topic) && (!row || row.corrected)) throw new Error('Respect corrected or forgotten interests.')
+      }
+    }
+    // Keep the candidate references from before the write. Acknowledging an
+    // interest changes its version but need not process its linked evidence.
+    const {rows,due}=this.candidates(context,fields)
+    return {rows,due,...applyChanges(context,this.offeredIds,batch)}
   }
 }

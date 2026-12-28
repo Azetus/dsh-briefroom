@@ -26,13 +26,15 @@ export interface Offered {
   linked:Map<string,string>
 }
 
-// Apply twice to a private copy, first for admission and then against current
-// storage after publication. No mutation is durable until the entire batch passes.
+// The library supplies an isolated copy inside its serialized write. Retain
+// object identities so the receipt can account for pruning in that same write.
 export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Offered,batch:Report) {
   const evidence=new Map(data.signals.map(s=>[s.id,s]))
   const owners=assignedTo(data)
   const touched=new Set<string>()
   const consumed=new Set<string>()
+  const changes:{action:Change['action'];item:Inference;original?:string;merged?:string}[]=[]
+  const reviewed:(Inference|Evidence)[]=[]
   const matches=(id:string|undefined,version:number|undefined)=>{
     const item=data.items.find(i=>i.id===id)
     if(!item || item.corrected || !version || version!==item.version || offered.known.get(item.id)!==version ||
@@ -71,7 +73,8 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
     if((creating && (c.id || c.version)) || !!c.topic!==(creating || renaming) ||
        !!c.mergeId!==!!c.mergeVersion || (c.mergeId && !renaming && c.action!=='merge') ||
        (c.action==='merge' && !c.mergeId)) throw new Error('Check topic, action, ID and version.')
-    const item=creating ? undefined : matches(c.id,c.version)
+    let item=creating ? undefined : matches(c.id,c.version)
+    const original=item?.topic
     const merge=c.mergeId ? matches(c.mergeId,c.mergeVersion) : undefined
     if(c.topic && (excluded(blocked,c.topic) ||
       data.items.some(i=>i!==item && i!==merge && canonical(i.topic)===canonical(c.topic!)) ||
@@ -90,8 +93,9 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
     if(c.action==='weaken' && rows.length!==fresh.length) throw new Error('Counterevidence must be unassigned.')
     if(!item){
       if(data.items.length>=60) throw new Error('Interest capacity reached.')
-      data.items.push({id:randomUUID(),topic:c.topic!,version:1,refs,against:[],reviewedAt:now,
-        stage:supportsInterest(fresh,stories)?'short':'observation'})
+      item={id:randomUUID(),topic:c.topic!,version:1,refs,against:[],reviewedAt:now,
+        stage:supportsInterest(fresh,stories)?'short':'observation'}
+      data.items.push(item)
     } else if(c.action==='remove'){
       remove(item)
     } else {
@@ -130,21 +134,29 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
       mark(row)
       if(!reduction) delete row.related
     }
+    changes.push({action:c.action,item,...(original && {original}),...(merge && {merged:merge.topic})})
   }
   for(const ref of new Set(batch.reviewed)){
     if(touched.has(ref) || consumed.has(ref)) continue
     if(offered.known.has(ref)){
-      acknowledge(matches(ref,offered.known.get(ref)))
+      const item=matches(ref,offered.known.get(ref))
+      acknowledge(item)
+      reviewed.push(item)
     } else {
       const linked=offered.linked.get(ref)
       if(linked && touched.has(linked) && owners.get(ref)===linked) {
         const row=evidence.get(ref)
-        if(row) mark(row)
+        if(!row || row.corrected || row.reviewedAt!==undefined) throw new Error('Stale observation.')
+        mark(row)
+        reviewed.push(row)
         continue
       }
       const owner=linked && data.items.find(i=>i.id===linked)
       if(owner && !touched.has(owner.id) && offered.known.get(owner.id)!==owner.version) throw new Error('Stale observation.')
-      mark(take(ref,owner?[owner]:[]))
+      const row=take(ref,owner?[owner]:[])
+      mark(row)
+      reviewed.push(row)
     }
   }
+  return {changes,reviewed}
 }

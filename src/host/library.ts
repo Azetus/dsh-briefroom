@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { Published } from '../shared.ts'
 import type { SettingsFields } from '../settings.ts'
 import type { Report } from './interest-changes.ts'
-import { fits,type Change,type ReviewScope,InterestReview } from './interest-review.ts'
+import { fits,type ReviewScope,InterestReview } from './interest-review.ts'
 import type { LibraryData, MemoryData, ReadingProgress, SignalKind } from '../library.ts'
 import { appendEvidence,assignedTo,canonical,day,describeInterests,focus,indexStories,memoryRecord,prune,readLearning,topic,
   type Learning,type MemoryRecord,type QuestionNote } from './interests.ts'
@@ -195,9 +195,13 @@ export class LibraryService {
   updateReviewer(edit:(record:ReviewerRecord|undefined)=>ReviewerRecord|undefined) {
     return this.serial(async()=>{
       const prefs=this.domain.global.get()
-      const reviewer=edit(this.reviewer())
+      const edited=edit(this.reviewer())
+      const reviewer=edited && reviewerState.parse(Object.fromEntries(Object.entries(edited).filter(([,value])=>value!==undefined)))
       if(!isDeepStrictEqual(reviewer,prefs.reviewer)) {
-        await this.domain.global.set({...prefs,reviewer:reviewer && reviewerState.parse(reviewer)})
+        const next={...prefs}
+        if(reviewer) next.reviewer=reviewer
+        else delete next.reviewer
+        await this.domain.global.set(next)
       }
       return reviewer
     })
@@ -222,15 +226,11 @@ export class LibraryService {
   notice(review:InterestReview,fields:ReviewScope) {
     return review.notice(this.reviewed(review),fields)
   }
-  report(review:InterestReview,changes:Change[],reviewed?:string[]) {
-    return review.queue(this.reviewed(review),changes,reviewed)
-  }
-  commitReview(review:InterestReview,issue?:Published) {
+  commitReview(review:InterestReview,issue:Published) {
     return this.serial(async()=>{
-      if(!review.pending || this.ticket()!==review.version) return
+      if(review.independent || !review.pending || this.ticket()!==review.version) return
       const context=this.reviewed(review)
-      review.apply(context)
-      if(issue) review.recordExposure(context.data,issue)
+      review.recordExposure(context.data,issue)
       await this.store(context.data)
     })
   }
@@ -241,20 +241,19 @@ export class LibraryService {
       const {data,now}=context
       const requestId=review.attemptId
       if(data.receipt?.requestId===requestId) return {status:'already_saved' as const,at:data.receipt.at}
-      const before=new Map(data.items.map(i=>[i.id,i.topic]))
-      review.applyOnce(context,report)
+      const applied=review.applyOnce(context,scope,report)
       data.receipt={requestId,at:now}
-      const results=report.changes.map(c=>{
-        const item=data.items.find(i=>c.id ? i.id===c.id : i.topic===c.topic)
-        return {action:c.action,item,original:c.id && before.get(c.id),merged:c.mergeId && before.get(c.mergeId)}
-      })
       await this.store(data)
-      const changes=results.map(({action,item,original,merged})=>({
-        action,original,merged,topic:item?.topic ?? original,
-        state:item && data.items.includes(item) ? item.stage : 'removed',
+      const retained=new Set([...data.items,...data.signals])
+      const changes=applied.changes.map(({item,...details})=>({
+        ...details,topic:item.topic,state:retained.has(item) ? item.stage ?? 'observation' : 'removed',
       }))
-      return {status:'saved' as const,at:now,changes,reviewed:report.reviewed?.length ?? 0,
-        remaining:review.notice(context,scope)}
+      const reviewed=applied.reviewed.filter(row=>retained.has(row)).length
+      const remaining={
+        observations:applied.rows.filter(row=>retained.has(row) && row.reviewedAt===undefined).length,
+        interests:applied.due.filter(item=>retained.has(item) && item.reviewedAt!==now).length,
+      }
+      return {status:'saved' as const,at:now,changes,reviewed,remaining}
     })
   }
   private interests() {
@@ -264,8 +263,9 @@ export class LibraryService {
   private preferences():MemoryData {
     const {version,enabled,followSaved,excluded}=this.domain.global.get()
     const worker=this.reviewer()
-    const reviewer=worker && {sessionId:worker.sessionId,status:worker.status,
-      lastReviewedAt:worker.lastReviewedAt,replaceNext:worker.replaceNext}
+    const reviewer=worker && {status:worker.status,...(worker.sessionId && {sessionId:worker.sessionId}),
+      ...(worker.lastReviewedAt!==undefined && {lastReviewedAt:worker.lastReviewedAt}),
+      ...(worker.replaceNext!==undefined && {replaceNext:worker.replaceNext})}
     return {version,enabled,followSaved,excluded:[...excluded],interests:enabled?this.interests():[],
       ...(reviewer && {reviewer})}
   }
@@ -295,7 +295,13 @@ export class LibraryService {
         prefs.followSaved=followSaved ?? prefs.followSaved
       }else if(action==='replaceSession'){
         if(!prefs.reviewer?.sessionId) invalid('尚未创建记忆管理会话。')
-        prefs.reviewer.replaceNext=true
+        // Only the next binding changes. Preserve the active review's
+        // evidence revision and any reader questions already in flight.
+        if(!prefs.reviewer.replaceNext) {
+          prefs.reviewer.replaceNext=true
+          await this.domain.global.set(prefs)
+        }
+        return this.preferences()
       }else if(action==='clear'){
         delete prefs.reviewer
         prefs.clearedAt=this.clock()

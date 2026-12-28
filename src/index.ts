@@ -18,7 +18,8 @@ import { registerTracking } from './host/tracking.ts'
 import { openLibrary } from './host/library.ts'
 import { registerMemory } from './host/memory.ts'
 import { registerPersonalization } from './host/personalization.ts'
-import { MemoryWorker } from './host/memory-worker.ts'
+import { MemoryManager } from './host/memory-manager.ts'
+import { MemorySession } from './host/memory-session.ts'
 import { hostLocale } from './host/locale.ts'
 import { openSourceStore } from './host/source-store.ts'
 import { registerResearch } from './host/source-query.ts'
@@ -90,7 +91,9 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
   registerResearch(ctx,room)
   if (library) {
     room.attachLibrary(library)
-    room.attachWorker(new MemoryWorker(ctx))
+    const manager=new MemoryManager(library,new MemorySession(ctx,sessions),()=>hostLocale(ctx),()=>room.followedIds())
+    await manager.restore().catch(()=>{})
+    room.attachManager(manager)
     registerMemory(ctx,library,room)
     registerPersonalization(ctx,room)
   }

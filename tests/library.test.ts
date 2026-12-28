@@ -407,19 +407,54 @@ test('记忆会话绑定跨重启保留，更换不清空兴趣，清空才解�
   await assert.rejects(host.memory({action:'replaceSession',version:0}),/尚未创建/)
   await host.answered(0,'0-0',{origin:'manual',exchangeId:'one',observation:'成本由谁承担',shortInterest:'费用分担'})
   await host.updateReviewer(()=>({sessionId:'session',status:'running',provider:'internal',requestId:'private-request'}))
+  const active=host.beginReview('private-request',true)!
+  const row=host.review(active,0,defaults,[]).history[0]
+  const changed:string[]=[]
+  host.onMemoryChange(action=>changed.push(action))
   assert.doesNotMatch(JSON.stringify(view()),/private-request|internal/)
   const request=await host.memory({action:'replaceSession',version:0})
   assert.equal(request.reviewer?.replaceNext,true)
   assert.equal(request.interests[0].topic,'费用分担')
-  await assert.rejects(host.memory({action:'replaceSession',version:0}),/已更新/)
+  assert.equal(request.version,0)
+  assert.deepEqual(await host.memory({action:'replaceSession',version:0}),request)
+  assert.deepEqual(changed,[])
+  assert.equal((await host.saveReview(active,defaults,{changes:[],reviewed:[row.id]},()=>{})).status,'saved')
   const restored=f.create()
   assert.equal(restored.reviewer()?.requestId,'private-request')
   await restored.updateReviewer(state=>({...state,status:'idle',lastReviewedAt:f.clock.at}))
   assert.equal(view()?.replaceNext,true)
-  await restored.memory({action:'update',version:1,enabled:false})
+  await restored.memory({action:'update',version:0,enabled:false})
+  await assert.rejects(restored.memory({action:'replaceSession',version:0}),/已更新/)
   assert.equal(view()?.sessionId,'session')
-  await restored.memory({action:'clear',version:2})
+  await restored.memory({action:'clear',version:1})
   assert.equal(view(),undefined)
-  await host.memory({action:'update',version:3,enabled:true})
+  await host.memory({action:'update',version:2,enabled:true})
   assert.deepEqual(host.snapshot().interests,[])
+})
+
+test('归纳写失败保留原记录，同一请求可重试，回执只计算有效去重项并兼容 JSON',async t=>{
+  const f=fixture(2,false)
+  const host=await f.open()
+  for(const story of ['0-0','0-1','1-0']) {
+    await host.answered(0,story,{origin:'manual',exchangeId:story,observation:'谁承担成本'})
+  }
+  const before=structuredClone(f.signals.get('recent'))
+  const run=host.beginReview('attempt',true)!
+  const page=host.review(run,0,defaults,[])
+  assert.deepEqual(page,JSON.parse(JSON.stringify(page)))
+  const [a,b]=page.evidence
+  const report={changes:[{action:'create' as const,topic:'  费用分担  ',evidence:[a.id]}],reviewed:[a.id,b.id,b.id]}
+  const save=()=>host.saveReview(run,defaults,report,()=>{})
+  const fail=t.mock.method(f.signals,'set',()=>{throw new Error('storage unavailable')})
+  await assert.rejects(save(),/storage unavailable/)
+  assert.deepEqual(f.signals.get('recent'),before)
+  assert.equal(host.lastReview(),undefined)
+  assert.deepEqual(host.review(run,0,defaults,[]),page)
+  fail.mock.restore()
+  const receipt=await save()
+  assert.deepEqual(receipt,{status:'saved',at:f.clock.at,
+    changes:[{action:'create',topic:'费用分担',state:'short'}],reviewed:1,remaining:{observations:1,interests:0}})
+  assert.deepEqual(receipt,JSON.parse(JSON.stringify(receipt)))
+  assert.deepEqual(await save(),{status:'already_saved',at:f.clock.at})
+  assert.deepEqual(f.create().lastReview(),{requestId:'attempt',at:f.clock.at})
 })
