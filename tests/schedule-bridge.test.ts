@@ -50,9 +50,25 @@ test('草稿不查任务，启用时创建标准新会话的每日任务，提�
   assert.equal(findByMainDirectory.mock.callCount(),0)
   assert.equal(schedule.view.mock.callCount(),0)
   assert.deepEqual(schedule.create.mock.calls[0].arguments,[{
-    title:'晨报',prompt:'Briefroom · morning\n请按本次投递附带的简报室采编要求执行。若未收到本期采编上下文，请停止，不要自行生成。',
+    title:'晨报',prompt:'Briefroom · morning\nFollow the Briefroom editorial instructions attached to this delivery. If the editing context is missing, stop without generating a briefing.',
     timing:{kind:'daily',daily:{time:'07:30:00',time_zone:'Asia/Shanghai'}},target,
   },undefined,signal])
+})
+
+test('旧中文任务按原绑定读取、编辑和执行，不另建任务或改写提醒内容',async()=>{
+  const {bridge,schedule,entry}=fixture()
+  entry.prompt='Briefroom · morning\n请按本次投递附带的简报室采编要求执行。若未收到本期采编上下文，请停止，不要自行生成。'
+  assert.deepEqual(await bridge.inspect(bound),bound)
+  await bridge.apply(bound,'update',signal)
+  assert.deepEqual(schedule.edit.mock.calls[0].arguments[0],{
+    id,action:'update',expectedUpdatedAt:updatedAt,
+    patch:{title:draft.name,timing:{kind:'daily',daily:{time:entry.time,time_zone:draft.timeZone}}},
+  })
+  await bridge.apply(bound,'run',signal)
+  assert.equal(schedule.run.mock.callCount(),1)
+  assert.equal(schedule.create.mock.callCount(),0)
+  entry.prompt+=' '
+  assert.ok((await bridge.inspect(bound)).schedule?.problem)
 })
 
 test('每周时段使用排好序的 ISO 星期，按任务 ID 回读原生修改、暂停和投递回执', async () => {

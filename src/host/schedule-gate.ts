@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { EditionEnvironment } from '../shared.ts'
-import { matchesSchedule, schedulePrompt, type ScheduleEntry } from './schedule-bridge.ts'
+import { matchesSchedule, schedulePrompts, type ScheduleEntry } from './schedule-bridge.ts'
 import { workDirectory } from './sessions.ts'
 
 export interface Delivery {
@@ -13,6 +13,7 @@ export interface Delivery {
   messageId: string
   manual: boolean
 }
+interface Reminder { delivery: Delivery; taskPrompt: string; text: string }
 interface Instructions { prompt: string; environment: EditionEnvironment }
 export interface ScheduleCallbacks {
   identify(taskId: string): string | undefined
@@ -58,7 +59,7 @@ interface Host {
 
 // DSH 0.4.0-rc.1 renderReminderFraming. Changes, batches and source observations
 // are also schedule messages. Never recognize a reminder embedded in other text.
-function candidate(agent: Agent, message: Message, identify: ScheduleCallbacks['identify']): Delivery | undefined {
+function candidate(agent: Agent, message: Message, identify: ScheduleCallbacks['identify']): Reminder | undefined {
   if (message.source.kind !== 'schedule' || message.role !== 'user' || message.content.length !== 1) return
   const block = message.content[0]
   if (block.type !== 'text' || !block.text) return
@@ -68,10 +69,20 @@ function candidate(agent: Agent, message: Message, identify: ScheduleCallbacks['
   try { taskId = JSON.parse(lines[2].slice('schedule_id_json: '.length)) } catch { return }
   if (typeof taskId !== 'string' || lines[2] !== 'schedule_id_json: ' + JSON.stringify(taskId)) return
   const slotId = identify(taskId)
-  if (!slotId || lines[4] !== 'reminder_prompt_json: ' + JSON.stringify(schedulePrompt(slotId))) return
+  if (!slotId) return
+  const taskPrompt=schedulePrompts(slotId).find(value=>lines[4]==='reminder_prompt_json: '+JSON.stringify(value))
+  if (!taskPrompt) return
   const scheduledAt = lines[3].slice('occurrence_at: '.length)
   if (lines[3] !== 'occurrence_at: ' + scheduledAt || new Date(scheduledAt).toJSON() !== scheduledAt) return
-  return { taskId, slotId, scheduledAt, sessionId: agent.id, messageId: message.id, manual: false }
+  const delivery={ taskId, slotId, scheduledAt, sessionId: agent.id, messageId: message.id, manual: false }
+  return {delivery,taskPrompt,text:block.text}
+}
+
+// Pin the exact original frame across async reads, even for legacy tasks.
+function sameReminder(message: Message, reminder: Reminder) {
+  return message.id===reminder.delivery.messageId && message.source.kind==='schedule'
+    && message.role==='user' && message.content.length===1 && message.content[0].type==='text'
+    && message.content[0].text===reminder.text
 }
 
 // runNow uses exactly the same wire format and receipt as a timer, but leaves
@@ -87,13 +98,14 @@ function manualReplay(task: ScheduleEntry, scheduledAt: string): boolean {
   return time !== task.time || (task.kind === 'weekly' && !task.weekdays?.includes(weekday))
 }
 
-async function verifyTarget(host: Host, agent: Agent, d: Delivery, schedule: Schedule) {
+async function verifyTarget(host: Host, agent: Agent, {delivery:d,taskPrompt}: Reminder, schedule: Schedule) {
   const task = await schedule.view({ id: d.taskId })
   const registry = host.workspaceRegistry
   const spaces = await registry.findByMainDirectory(workDirectory())
   const header = agent.session.header
   const current = host.get('agentPresets')?.presetForSession(agent.session) ?? header.agentPreset
-  if ('code' in task || task.id !== d.taskId || header.origin === 'subagent' || header.agentPreset !== 'standard'
+  if ('code' in task || task.id !== d.taskId || task.prompt !== taskPrompt
+      || header.origin === 'subagent' || header.agentPreset !== 'standard'
       || current !== 'standard'
       || registry.archivedSessionIds.includes(agent.id)
       || !spaces.some(space => space.sessionIds.includes(agent.id) && matchesSchedule(task, d.slotId, space.id))) {
@@ -102,7 +114,7 @@ async function verifyTarget(host: Host, agent: Agent, d: Delivery, schedule: Sch
   return task
 }
 
-async function receipt(schedule: Schedule, d: Delivery, signal: AbortSignal) {
+async function receipt(schedule: Schedule, {delivery:d,taskPrompt}: Reminder, signal: AbortSignal) {
   let before: string | undefined
   do {
     signal.throwIfAborted()
@@ -111,7 +123,7 @@ async function receipt(schedule: Schedule, d: Delivery, signal: AbortSignal) {
     const record = page.records.find(item => item.messageId === d.messageId)
     if (record) {
       if (record.targetSessionId !== d.sessionId || record.scheduledAt !== d.scheduledAt
-          || record.prompt !== schedulePrompt(d.slotId)) throw new Error('原生任务的投递回执与简报提醒不符。')
+          || record.prompt !== taskPrompt) throw new Error('原生任务的投递回执与简报提醒不符。')
       return true
     }
     before = page.nextBefore
@@ -121,11 +133,11 @@ async function receipt(schedule: Schedule, d: Delivery, signal: AbortSignal) {
 
 // Bound even an unresponsive Host read. An expired read cannot call accept,
 // modify the inbox, or keep trying further pages after it eventually resolves.
-async function confirm(schedule: Schedule, d: Delivery, signal: AbortSignal, wait: boolean) {
+async function confirm(schedule: Schedule, reminder: Reminder, signal: AbortSignal, wait: boolean) {
   const done = new AbortController()
   const limit = AbortSignal.any([signal, done.signal])
   const check = async () => {
-    while (!await receipt(schedule, d, limit)) {
+    while (!await receipt(schedule, reminder, limit)) {
       if (!wait) throw new Error('原生任务投递回执已失效。')
       await sleep(50, undefined, { signal: limit })
     }
@@ -152,13 +164,14 @@ function block(decision: Decision, messages: Message[], id: string): Decision {
 export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks): () => void {
   const host = ctx as unknown as Host
   const lifetime = new AbortController()
-  const prepared = new WeakMap<Agent, { delivery: Delivery; instructions?: Instructions }>()
+  const prepared = new WeakMap<Agent, { reminder: Reminder; instructions?: Instructions }>()
 
   const inserted = host.on('agent/inbox/inserted', ({ agent, message }) => {
-    const d = candidate(agent, message, callbacks.identify)
-    if (!d) return
+    const reminder = candidate(agent, message, callbacks.identify)
+    if (!reminder) return
+    const d=reminder.delivery
     const occupied = () => {
-      prepared.set(agent, { delivery: d })
+      prepared.set(agent, { reminder })
       callbacks.fail(d, '无法在模型启动前占用定时采编会话，请检查 DSH 中的原生任务。')
     }
     try {
@@ -170,19 +183,18 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
           if (event.agent === agent && event.message.id === d.messageId) removed.abort()
         })
         const signal = AbortSignal.any([maintenance, lifetime.signal, removed.signal])
-        const queued = () => agent.inbox.nextTurn.find(input => input.id === d.messageId
-          && input.source.kind === 'schedule' && input.content.length === 1 && input.content[0].text === message.content[0].text)
+        const queued = () => agent.inbox.nextTurn.some(input=>sameReminder(input,reminder))
         const retract = () => { if (queued()) agent.inbox.remove(d.messageId) }
         let verified = false
         try {
           const schedule = host.get('schedule')
           if (!schedule) throw new Error('DSH 定时服务不可用。')
-          const before = await verifyTarget(host, agent, d, schedule)
+          const before = await verifyTarget(host, agent, reminder, schedule)
           // The scheduler commits only after the Session flush. Waiting here
           // is safe for a new target: its transaction never waits for idle.
-          await confirm(schedule, d, signal, true)
+          await confirm(schedule, reminder, signal, true)
+          const after = await verifyTarget(host, agent, reminder, schedule)
           verified = true
-          const after = await verifyTarget(host, agent, d, schedule)
           d.manual = before.lastDelivery?.messageId === d.messageId || after.lastDelivery?.messageId !== d.messageId
             ? manualReplay(after, d.scheduledAt) : before.scheduledAt === after.scheduledAt
           const check = () => {
@@ -194,7 +206,7 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
           const instructions = await callbacks.accept(d, signal)
           if (!instructions) return retract()
           check()
-          prepared.set(agent, { delivery: d, instructions })
+          prepared.set(agent, { reminder, instructions })
         } catch (error) {
           if (verified) retract()
           callbacks.fail(d, reason(error))
@@ -208,7 +220,8 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
   const preStep = host.on('agent/pre-step', async ({ agent, messages, modelSelection, signal }, next) => {
     const pending = prepared.get(agent)
     if (!pending) return next()
-    const { delivery: d, instructions } = pending
+    const { reminder, instructions } = pending
+    const d=reminder.delivery
     const message = messages.find(input => input.id === d.messageId && input.source.kind === 'schedule')
     if (!message) return next()
     prepared.delete(agent)
@@ -216,12 +229,16 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
     // An unverified copy still belongs to the ordinary DSH driver.
     if (!instructions) {
       const schedule = host.get('schedule')
-      if (!schedule) return next()
+      if (!schedule || !sameReminder(message,reminder) || callbacks.identify(d.taskId)!==d.slotId) return next()
       try {
-        await verifyTarget(host, agent, d, schedule)
-        await confirm(schedule, d, signal, true)
+        await verifyTarget(host, agent, reminder, schedule)
+        await confirm(schedule, reminder, signal, true)
+        await verifyTarget(host, agent, reminder, schedule)
       } catch { return next() }
-      return block(await next(), messages, d.messageId)
+      const decision=await next()
+      if (callbacks.identify(d.taskId)!==d.slotId || !sameReminder(message,reminder)
+          || (decision.kind==='enter' && !decision.messages.some(input=>sameReminder(input,reminder)))) return decision
+      return block(decision, messages, d.messageId)
     }
     const { environment, prompt } = instructions
     let decision: Decision
@@ -231,15 +248,14 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
       if (decision.kind !== 'enter') throw new Error('DSH 阻止了定时采编首步。')
       const schedule = host.get('schedule')
       if (!schedule) throw new Error('DSH 定时服务不可用。')
-      await confirm(schedule, d, signal, false)
-      await verifyTarget(host, agent, d, schedule)
+      await confirm(schedule, reminder, signal, false)
+      await verifyTarget(host, agent, reminder, schedule)
       signal.throwIfAborted()
       lifetime.signal.throwIfAborted()
-      const source = candidate(agent, message, callbacks.identify)
       if (callbacks.isCurrent && !callbacks.isCurrent(d)) throw new Error('定时采编已失效。')
-      const kept = decision.messages.find(input => input.id === d.messageId && input.source.kind === 'schedule')
-      if (source?.taskId !== d.taskId || source.slotId !== d.slotId || source.scheduledAt !== d.scheduledAt
-          || messages.length !== 1 || kept?.content.length !== 1 || kept.content[0].text !== message.content[0].text) {
+      const kept = decision.messages.filter(input => input.id === d.messageId)
+      if (callbacks.identify(d.taskId)!==d.slotId || agent.id!==d.sessionId || messages.length!==1
+          || !sameReminder(messages[0],reminder) || kept.length!==1 || !sameReminder(kept[0],reminder)) {
         throw new Error('定时采编首步输入已变更。')
       }
       if (modelSelection.provider !== environment.provider || modelSelection.model !== environment.model

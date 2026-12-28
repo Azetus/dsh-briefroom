@@ -44,7 +44,16 @@ interface Registry {
 export type ScheduleAction = 'enable' | 'pause' | 'resume' | 'delete' | 'run' | 'update'
 
 export function schedulePrompt(slotId:string): string {
-  return `Briefroom · ${slotId}\n请按本次投递附带的简报室采编要求执行。若未收到本期采编上下文，请停止，不要自行生成。`
+  return `Briefroom · ${slotId}\nFollow the Briefroom editorial instructions attached to this delivery. If the editing context is missing, stop without generating a briefing.`
+}
+
+// These exact strings are part of the persisted Schedule contract. Never
+// retranslate a stored task or its receipts when the user changes language.
+export function schedulePrompts(slotId:string): readonly string[] {
+  return [
+    schedulePrompt(slotId),
+    `Briefroom · ${slotId}\n请按本次投递附带的简报室采编要求执行。若未收到本期采编上下文，请停止，不要自行生成。`,
+  ]
 }
 
 // The caller checks the stored task ID independently. Identical instructions
@@ -53,7 +62,7 @@ export function matchesSchedule(
   entry:Pick<ScheduleEntry,'kind'|'prompt'|'target'>, slotId:string, workspaceId:string,
 ): boolean {
   const {target} = entry
-  return (entry.kind === 'daily' || entry.kind === 'weekly') && entry.prompt === schedulePrompt(slotId)
+  return (entry.kind === 'daily' || entry.kind === 'weekly') && schedulePrompts(slotId).includes(entry.prompt)
     && target.kind === 'new' && target.create?.workspaceId === workspaceId
     && target.create.agentPreset === 'standard' && target.create.cwd === undefined
 }

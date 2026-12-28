@@ -9,6 +9,7 @@ const nextDay = '2026-12-29T00:00:00.000Z'
 const environment = { provider: 'ds', model: 'flash', effort: 'high', board: true, delegate: true }
 const instructions = { prompt: 'editor instructions', environment }
 const model = { provider: 'ds', model: 'flash', reasoningEffort: 'high' }
+const legacy='Briefroom · morning\n请按本次投递附带的简报室采编要求执行。若未收到本期采编上下文，请停止，不要自行生成。'
 function reminder(at = planned, id = 'task', prompt = schedulePrompt('morning')) {
   const text = [
     '[SCHEDULE REMINDER]', 'This is a scheduled message from the user',
@@ -106,6 +107,47 @@ test('reserves maintenance synchronously, waits for a late receipt, and appends 
   assert.deepEqual(f.errors, [])
   f.dispose()
   assert.equal(f.events.size, 0)
+})
+
+test('English and legacy reminders require identical task, receipt, and inbox prompts',async()=>{
+  const formats=[legacy,schedulePrompt('morning')]
+  assert.notEqual(formats[0],formats[1])
+  for(const task of formats) for(const receipt of formats) for(const prompt of formats) {
+    const f=fixture()
+    const input=reminder(planned,'task',prompt)
+    f.task.prompt=task
+    f.record.prompt=receipt
+    await f.insert(input)
+    const valid=task===receipt && task===prompt
+    assert.equal(f.calls.length,valid?1:0)
+    assert.deepEqual(f.nextTurn,[input])
+    const step=await f.step()
+    assert.equal(step.kind,'enter')
+    assert.equal(step.messages.length,valid?2:1)
+    if(valid) assert.equal(step.messages[1].source.kind,'briefroom-context')
+    assert.deepEqual(await f.step(),{kind:'enter',messages:[input]})
+  }
+})
+
+test('cannot switch prompt versions while claiming or entering a scheduled turn',async()=>{
+  for(const change of ['task','receipt','inbox','all','decision']){
+    const f=fixture()
+    await f.insert()
+    const alternate=reminder(planned,'task',legacy)
+    if(change==='task'||change==='all') f.task.prompt=legacy
+    if(change==='receipt'||change==='all') f.record.prompt=legacy
+    if(change==='inbox'||change==='all') f.nextTurn[0].content=alternate.content
+    const decision:Decision={kind:'enter',messages:change==='decision'?[alternate]:f.nextTurn}
+    assert.equal((await f.step(f.nextTurn,model,decision)).kind,'reject',change)
+    assert.equal(f.errors.length,1)
+  }
+  const f=fixture()
+  f.schedule.history=async({id})=>{
+    f.task.prompt=legacy
+    return {id,records:[f.record]}
+  }
+  await f.insert()
+  assert.equal(f.calls.length,0)
 })
 
 test('recognizes a paused run-now and a delayed weekly delivery recovered from an older history page', async () => {
@@ -252,4 +294,25 @@ test('a native discard aborts setup while a delivery is waiting to run', async (
   assert.deepEqual(f.nextTurn, [])
   assert.deepEqual(f.errors, [])
   assert.equal(f.events.has('agent/inbox/discarded'), false)
+})
+
+test('legacy duplicates are retracted and a busy gate only blocks the exact original version',async()=>{
+  const duplicate=fixture()
+  duplicate.task.prompt=duplicate.record.prompt=legacy
+  duplicate.callbacks.accept=async()=>undefined
+  await duplicate.insert(reminder(planned,'task',legacy))
+  assert.deepEqual(duplicate.nextTurn,[])
+  assert.deepEqual(duplicate.errors,[])
+  for(const mode of ['original','receipt','task','queued','unbound']){
+    const f=fixture()
+    f.task.prompt=f.record.prompt=legacy
+    f.agent.runMaintenance=()=>{throw new Error('busy')}
+    f.insert(reminder(planned,'task',legacy))
+    if(mode==='receipt') f.record.prompt=schedulePrompt('morning')
+    if(mode==='task') f.task.prompt=schedulePrompt('morning')
+    if(mode==='queued') f.nextTurn[0]=reminder()
+    if(mode==='unbound') f.callbacks.identify=()=>undefined
+    assert.equal((await f.step()).kind,mode==='original'?'reject':'enter')
+    assert.deepEqual(f.calls,[])
+  }
 })
