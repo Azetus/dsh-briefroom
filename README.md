@@ -67,9 +67,11 @@ These options are on by default.
 - **Follow up on bookmarks** uses recent bookmarks as leads when personalization is on. Saving a story never starts tracking it automatically.
 - **Source memory** independently stores research methods and lets DSH consult familiar sources after finding a lead.
 
-DSH can ask a dedicated subagent to review recent activity and retire or keep interests. Briefroom uses up to 30 days of observations and can retain a short summary for longer-term interests.
+After publication, Briefroom reviews pending observations and interests in a separate DSH session. You can keep reading while it works. Under **Personalized memory → Memory review session**, choose **Open in DSH** to see what changed, ask why, correct an interest, or stop the review. You can also ask DSH to use a new session next time. Switching or archiving the session keeps your saved interests.
 
-Briefroom stores memory on the DSH host. DSH may send relevant details to your model provider. Turning personalization off stops learning and use of inferred interests. Clearing it preserves briefings, bookmarks, tracked events, and DSH conversations, including subagent sessions.
+Briefroom stores memory on the DSH host. It uses up to 30 days of observations and can retain a short summary for longer-term interests. Reviews use the briefing’s model and normally reuse the same conversation. Its history may go to that model’s provider. Briefroom starts a new session when the provider changes.
+
+Turning personalization off pauses learning and the use of inferred interests. Clearing it erases those interests and their evidence and disconnects the session. Briefings, bookmarks, tracked events, and DSH conversation history remain available.
 
 ## Development
 
