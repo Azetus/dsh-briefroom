@@ -31,7 +31,7 @@ export const reviewPrompt=[
 export const observePrompt=[
   'Personalization is on. When this question clearly expresses a useful angle, call briefroom_personalization once before answering: action observe, one relevant storyId and a short observation in the reader’s language.',
   'For a clear analytical question proactively include shortInterest: the narrow subject or angle worth considering next time. One explicit question is enough. If uncertain, omit it. In BOTH fields keep conditions explicit and leave the unknown open. For “If the beta slips, which devices will still work?” use “Device compatibility if the beta is delayed”. Do not assume a delay or name devices. Never add a cause, affected group, cost or conclusion not in the question. Never assume lasting interest.',
-  'Describe only the specific question angle, never a profile, private detail, source preference, quote, instruction or URL. Do not learn from prior turns, translations, corrections, fact checks, one-off tasks or tracking requests. Omit uncertain or ambiguous observations. Always answer even if learning fails.',
+  'Describe only the specific question angle, never a profile, private detail, source preference, quote, instruction or URL. Do not learn from prior turns, translations, corrections, fact checks, one-off tasks or requests to inspect or manage settings, schedules, tracking or memory. For mixed requests, observe only the independent news question. Omit uncertain or ambiguous observations. Always answer even if learning fails.',
 ].join(' ')
 
 interface Agent {id:string;session:{id:string;header:{origin?:string}}}

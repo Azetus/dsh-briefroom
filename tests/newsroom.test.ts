@@ -46,7 +46,7 @@ async function waitForIdle(room: Newsroom) {
   })
 }
 
-function fixture(store = storage(),tool='web_fetch') {
+function fixture(store = storage(),tools=['web_fetch']) {
   const sent: string[] = []
   const stop = deferred<string>()
   const ready = deferred<void>()
@@ -54,7 +54,7 @@ function fixture(store = storage(),tool='web_fetch') {
     ensure: async (id?: string) => id ?? randomUUID(),
     async run(session: string, id: string, prompt: string, progress: (p: SessionProgress)=>void) {
       sent.push(session)
-      progress({status:'searching',tool})
+      for(const tool of tools) progress({status:'searching',tool})
       for (const source of issues[0].stories[0].sources) progress({status:'running',fetched:source.href})
       ready.resolve()
       return stop.promise
@@ -574,18 +574,66 @@ test('协作被打断后重试隔离主编，旧尝试的证据及交稿不能�
   assert.equal(room.getIssues()[0].environment?.board,false)
 })
 
-test('查看记忆和管理请求不触发当前报道的兴趣观察，包括问答中途暂存的记录',async()=>{
+test('没有主动观察时，管理工具调用不为当前报道补记普通追问',async()=>{
   for(const tool of ['briefroom_memory','briefroom_settings','briefroom_source_memory','briefroom_follow']){
-    const {room,store,sent,ready,finish}=fixture(storage(),tool)
-    const {library}=readerLibrary(()=>room.getIssues())
+    const {room,store,ready,finish}=fixture(storage(),[tool])
+    const {library,stored}=readerLibrary(()=>room.getIssues())
     room.attachLibrary(library)
     await seed(room,store)
-    await room.ask({...input,memoryVersion:0,origin:'manual'},'turn')
+    await room.ask({...input,question:'帮我查看一下当前配置',memoryVersion:0,origin:'manual'},'turn')
     await ready
-    if(tool==='briefroom_memory') room.observeQuestion(sent[0],'turn',input.storyIds[0],'当前报道的问题','兴趣')
     finish('已查看')
     await waitForIdle(room)
     await room.close()
-    assert.deepEqual(library.snapshot().interests,[],tool)
+    assert.equal(stored(),undefined,tool)
+  }
+})
+
+test('同轮查过设置等管理工具，主动观察仍在回答保存后生效，短期兴趣可选',async()=>{
+  for(const tool of ['briefroom_settings','briefroom_memory','briefroom_source_memory','briefroom_follow']){
+    const {room,store,sent,ready,finish}=fixture(storage(),['skill','briefroom_search',tool,'briefroom_personalization'])
+    const {library,stored}=readerLibrary(()=>room.getIssues())
+    room.attachLibrary(library)
+    await seed(room,store)
+    const storyId=input.storyIds[0]
+    const observation='如果增派人员联合巡逻，双方如何分担新增开销'
+    const shortInterest=tool==='briefroom_settings'?'联合巡逻的费用分担':undefined
+    await room.ask({...input,question:'如果柬泰增派人员联合巡逻，额外费用怎么分？',memoryVersion:0,origin:'manual'},'turn')
+    await ready
+    assert.deepEqual(room.observeQuestion(sent[0],'turn',storyId,observation,shortInterest),{status:'pending_answer'})
+    assert.equal(stored(),undefined)
+    finish('已回答')
+    await waitForIdle(room)
+    await room.close()
+    const data=stored()
+    assert(data && !Array.isArray(data),tool)
+    assert.equal(data.signals.length,1)
+    assert.equal(data.signals[0].storyId,storyId)
+    assert.equal(data.signals[0].observation,observation)
+    assert.deepEqual(data.items.map(i=>[i.topic,i.stage,i.refs]),shortInterest?[[shortInterest,'short',[data.signals[0].id]]]:[])
+  }
+})
+
+test('已暂存观察不能在用户纠正、遗忘、清空或关闭再开启个性化后写回',async()=>{
+  for(const action of ['correct','forget','clear','update']){
+    const {room,store,sent,ready,finish}=fixture(storage(),['briefroom_memory'])
+    const {library,stored}=readerLibrary(()=>room.getIssues())
+    room.attachLibrary(library)
+    await seed(room,store)
+    const storyId=input.storyIds[0],topic='望远镜建造成本'
+    await library.answered(0,storyId,{exchangeId:'prior',origin:'manual',observation:'建设费用',shortInterest:topic})
+    await room.ask({...input,memoryVersion:0,origin:'edited'},'turn')
+    await ready
+    room.observeQuestion(sent[0],'turn',storyId,'建造开销',topic)
+    if(action==='update'){
+      await library.memory({action,version:0,enabled:false})
+      await library.memory({action,version:1,enabled:true})
+    }else if(action==='clear') await library.memory({action,version:0})
+    else await library.memory({action,version:0,topic,...(action==='correct'&&{replacement:'设备运维成本'})})
+    const expected=stored()
+    finish('已处理')
+    await waitForIdle(room)
+    await room.close()
+    assert.deepEqual(stored(),expected,action)
   }
 })
