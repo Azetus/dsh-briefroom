@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import type { EventCheck, EventPlan, EventSnapshot, Follow, NewsEvent } from '../events.ts'
+import { appliesTo, type EventCheck, type EventPlan, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
 import type { SettingsFields } from '../settings.ts'
 import { containsScope } from '../topics.ts'
 import { normalized } from './event-actions.ts'
@@ -12,19 +12,37 @@ const backoff=[1,3,7,14]
 const checkLimit=3
 const conditionLimit=4
 const reference=z.string().trim().min(1).max(256)
-export const eventCheckSchema=z.strictObject({
+const outcome=z.strictObject({
   notes:z.array(annotated).max(4).optional().describe('Optional channel and evidence notes for the same URLs as sources.'),
-  eventId:reference,
   kind:z.enum(['baseline','unchanged','repost','progress','met','correction','failed'])
     .describe('Only progress, met (condition satisfied) and correction qualify as pending news. Distinguish a first baseline from unchanged facts, reposts or failed verification.'),
   summary:z.string().trim().min(1).max(600).describe('Verified facts, or why verification failed. Omit research steps.'),
+  delta:z.string().trim().min(1).max(400).optional().describe('What changed relative to the last known facts, including reversals.'),
+  unresolved:z.string().trim().min(1).max(400).optional().describe('What is still unknown.'),
   sources:z.array(z.url({protocol:/^https?$/}).max(4096).refine(href=>{
     const url=URL.parse(href)
     return url && /^https?:\/\//i.test(href) && !url.username && !url.password && !/[\s\\]/.test(href)
   })).max(4).optional().describe('Include at least one final public URL successfully fetched via web_fetch this run unless kind is failed.'),
-  conditionIds:z.array(reference).min(1).max(conditionLimit).optional()
-    .describe('IDs of the conditions actually checked. Omit to cover all candidate conditions. Submit once per event.'),
 })
+const shared=outcome.extend({
+  conditionIds:z.array(reference).min(1).max(conditionLimit).optional()
+    .describe('For a shared outcome only. Omit to cover all assigned conditions.'),
+})
+export const eventCheckSchema=z.strictObject({
+  ...shared.partial().shape,
+  eventId:reference,
+  results:z.array(outcome.extend({conditionId:reference})).min(1).max(conditionLimit).optional()
+    .describe('One result per investigated condition. Use instead of all top-level outcome fields. Omit unchecked conditions.'),
+}).refine(data=>data.results
+  ? !Object.keys(shared.shape).some(key=>Object.hasOwn(data,key))
+  : !!data.kind && !!data.summary,
+{message:'Submit either results or a shared kind and summary, never both.'})
+
+export function checkOutcomes(input:z.infer<typeof eventCheckSchema>):z.infer<typeof shared>[] {
+  if (input.results) return input.results.map(({conditionId,...result})=>({...result,conditionIds:[conditionId]}))
+  const {eventId:_,results:__,...result}=input
+  return [shared.parse(result)]
+}
 
 export type Slots=string|readonly string[]|undefined
 export function active(f:Follow,now:number,slotId:Slots) {
@@ -52,6 +70,24 @@ function evidenceKey(summary:string) {
   return normalized(summary).replace(/[\s。！.!；;]+$/u,'')
 }
 
+function context(event:NewsEvent,{id,condition,milestone}:Follow) {
+  const history=event.checks.filter(c=>c.conditionIds.length===1 && appliesTo(c,id))
+  const latest=history.find(c=>['baseline','progress','met','correction'].includes(c.kind))
+    ?? history.find(c=>c.kind==='unchanged')
+  const reported=history.find(c=>c.reportedStoryId)
+  const unresolved=history[0]?.unresolved
+  return {
+    id,condition,...(milestone && {milestone}),
+    ...(latest && {latest:latest.summary}),...(latest?.delta && {delta:latest.delta}),
+    ...(unresolved && {unresolved}),
+    ...(reported?.reportedStoryId && {reported:{storyId:reported.reportedStoryId,summary:reported.summary}}),
+  }
+}
+
+export function publishable(event:NewsEvent,check:EventCheck,now:number,slots:Slots) {
+  return check.pending && event.follows.some(f=>appliesTo(check,f.id) && active(f,now,slots))
+}
+
 function advance(follow:Follow,check:EventCheck) {
   const {kind,checkedAt}=check
   follow.lastCheckedAt=checkedAt
@@ -70,7 +106,24 @@ function advance(follow:Follow,check:EventCheck) {
 
 type Choice={event:NewsEvent;conditions:Follow[];score:number}
 type Pending={event:NewsEvent;check:EventCheck;rank:number}
-export interface CheckResult {ok:boolean;status:string;message:string;changeId?:string}
+export interface CheckResult {
+  ok:boolean;status:string;message:string;changeId?:string;duplicate?:boolean
+  results?:{conditionIds:string[];kind:EventCheck['kind'];changeId?:string}[]
+}
+
+function receipt(checks:EventCheck[],duplicate=false):CheckResult {
+  const results=checks.map(c=>({
+    conditionIds:[...c.conditionIds],kind:c.kind,...(c.pending && {changeId:c.id}),
+  }))
+  const only=results.length===1 ? results[0] : undefined
+  return {
+    ok:true,status:only?.kind ?? 'recorded',results,
+    ...(only?.changeId && {changeId:only.changeId}),...(duplicate && {duplicate:true}),
+    message:duplicate?'本期已记录该事件，不重复提交。':results.some(r=>r.changeId)
+      ? '已记录待刊变化。交稿时按实际报道内容提供 eventId 和对应的 changeIds。'
+      : '已记录核查结果，未新增待刊变化。',
+  }
+}
 
 export class EventPlanner {
   private readonly recent=new Map<string,number>()
@@ -92,11 +145,12 @@ export class EventPlanner {
       if (!enabled.length) continue
       const related=relevance(event,fields,now,slotId)
       if (!related && fields.scope==='only') continue
-      const changes=event.checks.filter(c=>c.pending && enabled.some(f=>(c.pendingFor ?? c.conditionIds).includes(f.id)))
-      // At most one story per event in an issue. Unselected changes stay visible.
-      const rank=(change:EventCheck)=>change.kind==='correction'?2:change.kind==='met'?1:0
-      const change=changes.sort((a,b)=>rank(b)-rank(a))[0]
-      if (change) pending.push({event,check:change,rank:rank(change)})
+      // Independent changes may be covered together, but keep a bounded window.
+      for (const check of event.checks) {
+        if (publishable(event,check,now,slotId)) {
+          pending.push({event,check,rank:check.kind==='correction'?2:check.kind==='met'?1:0})
+        }
+      }
       if (done) continue
       const conditions=enabled.filter(f=>f.nextAt<=now)
         .sort((a,b)=>urgency(b,now)-urgency(a,now) || a.nextAt-b.nextAt).slice(0,conditionLimit)
@@ -111,21 +165,27 @@ export class EventPlanner {
     const checks=slots.map(({event,conditions})=>{
       this.recent.set(event.id,++this.order)
       selected.set(event.id,structuredClone(conditions))
-      const latest=event.checks.find(c=>['baseline','progress','met','correction'].includes(c.kind))
+      const latest=event.checks.find(c=>c.conditionIds.length>1 && conditions.some(f=>appliesTo(c,f.id))
+        && ['baseline','progress','met','correction'].includes(c.kind))
       const last=event.stories[0]
       return {
         eventId:event.id,name:event.name,
-        conditions:conditions.map(({id,condition,milestone})=>({id,condition,...(milestone && {milestone})})),
+        conditions:conditions.map(f=>context(event,f)),
         ...(latest && {latest:latest.summary}),
         ...(last && {lastStoryId:last.storyId,lastTitle:last.title}),
       }
     })
     const plan={checks,pending:pending.sort((a,b)=>b.rank-a.rank || a.check.checkedAt-b.check.checkedAt)
-      .slice(0,checkLimit+1).map(({event,check})=>({
-        eventId:event.id,name:event.name,changeId:check.id,kind:check.kind,
-        summary:check.summary,sources:[...check.sources],
-        ...(event.stories.length && {previousId:event.stories[0].storyId}),
-      }))}
+      .slice(0,checkLimit+1).map(({event,check})=>{
+        const applicable=event.follows.filter(f=>appliesTo(check,f.id) && active(f,now,slotId))
+        return {
+          eventId:event.id,name:event.name,changeId:check.id,kind:check.kind,
+          conditionIds:applicable.map(f=>f.id),conditionLabels:applicable.map(f=>f.condition),
+          summary:check.summary,sources:[...check.sources],
+          ...(check.delta && {delta:check.delta}),...(check.unresolved && {unresolved:check.unresolved}),
+          ...(event.stories.length && {previousId:event.stories[0].storyId}),
+        }
+      })}
     this.selections.set(runId,{key,plan,conditions:selected})
     if (this.selections.size>16) this.selections.delete(this.selections.keys().next().value!)
     return structuredClone(plan)
@@ -137,36 +197,48 @@ export class EventPlanner {
     if (!data || !runId) return invalid('请核对事件 ID、核实结果与公开链接格式。')
     const event=state.events.find(e=>e.id===data.eventId)
     if (!event) return invalid('未找到对应的追踪事件。')
-    const prior=event.checks.find(c=>c.runId===runId)
-    if (prior) return {ok:true,status:prior.kind,message:'本期已记录该事件，不重复提交。',
-      ...(prior.pending && {changeId:prior.id})}
+    const prior=event.checks.filter(c=>c.runId===runId)
+    if (prior.length) return receipt(prior,true)
     const proposed=this.selections.get(runId)?.conditions.get(event.id)
     if (!proposed) return invalid('此事件不在本期核查清单内。')
-    const ids=data.conditionIds ?? proposed.map(f=>f.id)
-    const conditions=event.follows.filter(f=>ids.includes(f.id))
-    if (new Set(ids).size!==ids.length || conditions.length!==ids.length ||
-      conditions.some(f=>!isDeepStrictEqual(f,proposed.find(p=>p.id===f.id)) || !active(f,now,f.slotId))) {
-      return invalid('追踪条件已变化、过期或不在本期核查清单内，请勿继续记录。')
+    const checks:EventCheck[]=[]
+    const checked=new Map<Follow,EventCheck>()
+    let similar=false
+    for (const row of checkOutcomes(data)) {
+      const ids=row.conditionIds ?? proposed.map(f=>f.id)
+      const conditions=event.follows.filter(f=>ids.includes(f.id))
+      if (conditions.length!==ids.length || conditions.some(f=>checked.has(f) ||
+          !isDeepStrictEqual(f,proposed.find(p=>p.id===f.id)) || !active(f,now,f.slotId))) {
+        return invalid('追踪条件重复、已变化、过期或不在本期核查清单内，请重新核对。')
+      }
+      if (row.kind!=='failed' && !row.sources?.length) return invalid('核实结果需要公开来源。无法核实时请提交 failed。')
+      if (row.notes && new Set(row.notes.map(n=>n.href)).size!==row.notes.length) {
+        return invalid('同一条件的同一来源请合并标注。')
+      }
+      if (row.notes?.some(n=>!row.sources?.includes(n.href) || n.reading==='title' || n.reading==='blocked')) {
+        return invalid('只标注本次已核实的正文来源。')
+      }
+      if (row.kind==='correction' && !event.stories.length) return invalid('此事件尚无可回链的旧报道。')
+      const check:EventCheck={
+        id:randomUUID(),runId,checkedAt:now,kind:row.kind,summary:row.summary,
+        conditionIds:conditions.map(f=>f.id),conditionLabels:conditions.map(f=>f.condition),
+        sources:[...new Set(row.sources ?? [])],pending:['progress','met','correction'].includes(row.kind),
+        ...(row.delta && {delta:row.delta}),...(row.unresolved && {unresolved:row.unresolved}),
+        ...(row.notes?.length && {notes:row.notes.map(n=>citationNote.parse(n))}),
+      }
+      // A return to a previous state may use the same words. A text match
+      // warrants review, but does not overrule the verified editorial judgment.
+      if (check.pending && !similar) {
+        const summary=evidenceKey(row.summary)
+        similar=event.checks.some(c=>c.kind!=='failed' && ids.some(id=>appliesTo(c,id)) && evidenceKey(c.summary)===summary)
+      }
+      checks.push(check)
+      for (const f of conditions) checked.set(f,check)
     }
-    if (data.kind!=='failed' && !data.sources?.length) return invalid('核实结果需要公开来源。无法核实时请提交 failed。')
-    if(data.notes?.some(n=>!data.sources?.includes(n.href) || n.reading==='title' || n.reading==='blocked')) {
-      return invalid('只标注本次已核实的正文来源。')
-    }
-    if (data.kind==='correction' && !event.stories.length) return invalid('此事件尚无可回链的旧报道。')
-    const summary=evidenceKey(data.summary)
-    const material=['progress','met','correction'].includes(data.kind)
-    const duplicate=material && event.checks.some(c=>c.kind!=='failed' && evidenceKey(c.summary)===summary)
-    const kind=duplicate?'repost':data.kind
-    const check:EventCheck={
-      id:randomUUID(),runId,checkedAt:now,conditionIds:ids,kind,summary:data.summary,
-      sources:[...new Set(data.sources ?? [])],pending:material && !duplicate,
-      ...(data.notes?.length && {notes:data.notes.map(n=>citationNote.parse(n))}),
-    }
-    for (const f of conditions) advance(f,check)
-    event.checks.unshift(check)
-    return {ok:true,status:kind,message:check.pending
-      ?'已记录待刊变化。如本期选用，请交稿时同时填入 eventId 和 changeId。'
-      :kind==='failed'?'已记录无法核实，后续会重新核查。':'已记录核查结果，无需重复刊登。',
-      ...(check.pending && {changeId:check.id})}
+    for (const [follow,check] of checked) advance(follow,check)
+    event.checks.unshift(...checks)
+    const result=receipt(checks)
+    if (similar) result.message+=' 同一条件曾出现相同摘要，刊登前请确认事实差异。'
+    return result
   }
 }

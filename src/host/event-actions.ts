@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { EventAction, EventResult, EventSnapshot, Follow, NewsEvent } from '../events.ts'
+import { appliesTo, type EventAction, type EventResult, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
 
 const id=z.string().trim().min(1).max(256)
 const name=z.string().trim().min(1).max(300)
@@ -42,7 +42,11 @@ function empty(name:string,otherNames:string[]):NewsEvent {
 }
 
 function compact(event:NewsEvent,count:number) {
-  return {...event,stories:event.stories.slice(0,count),checks:event.checks.slice(0,count)}
+  // Keep all outcomes from a single submission together, including list's
+  // one-round preview. Never infer one condition's status from another.
+  let end=count
+  while (end<event.checks.length && event.checks[end].runId===event.checks[end-1].runId) end++
+  return {...event,stories:event.stories.slice(0,count),checks:event.checks.slice(0,end)}
 }
 
 function lookup(state:EventSnapshot,command:EventAction) {
@@ -120,7 +124,7 @@ export function act(state:EventSnapshot,input:unknown,now:number):EventResult {
     for (const check of event.checks) {
       if (check.reportedStoryId!==storyId) continue
       delete check.reportedStoryId
-      check.pending=true
+      check.pending=event.follows.some(f=>f.status!=='stopped' && appliesTo(check,f.id))
     }
     const detached=empty(name,command.aliases ?? [])
     detached.stories.push(story)
@@ -156,14 +160,14 @@ export function act(state:EventSnapshot,input:unknown,now:number):EventResult {
     follow.status='active'
     follow.nextAt=now
   }
-  if (action==='update') {
-    if (condition && condition!==follow.condition) {
-      for (const check of event.checks) {
-        if (!check.pending || !check.conditionIds.includes(follow.id)) continue
-        check.pendingFor=(check.pendingFor ?? check.conditionIds).filter(id=>id!==follow.id)
-        if (!check.pendingFor.length) check.pending=false
-      }
+  if (action==='stop' || (action==='update' && condition && condition!==follow.condition)) {
+    for (const check of event.checks) {
+      if (!appliesTo(check,follow.id)) continue
+      check.pendingFor=(check.pendingFor ?? check.conditionIds).filter(id=>id!==follow.id)
+      if (!check.pendingFor.length) check.pending=false
     }
+  }
+  if (action==='update') {
     configure(follow,command,now)
     if (event.follows.some(f=>f!==follow && f.status!=='stopped' && f.slotId===follow.slotId &&
       normalized(f.condition)===normalized(follow.condition))) return reply('invalid','此事件已有相同追踪条件。')

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Context } from '@deepseek-ai/cordis'
 import { EventService } from '../src/host/events.ts'
+import { registerTracking } from '../src/host/tracking.ts'
 import { Newsroom } from '../src/host/newsroom.ts'
 import { editorPrompt,registerEditor } from '../src/host/editor.ts'
 import type { Table } from '../src/host/storage.ts'
@@ -60,6 +61,60 @@ test('跨会话零期刊追踪、首报、同一主编取页证明及事件与�
   assert.deepEqual(await call('search',{eventId,offset:1}),{results:[]})
   assert.deepEqual(await call('search',{eventId,until:'2020-01-01'}),{results:[]})
   await assert.rejects(call('search',{from:'bad'}),/日期/)
+  finish('')
+  await room.close()
+  await events.close()
+})
+
+test('真实注册的工具对每项结果核实当次取页；批次重放幂等，交稿保留多项待刊标识',async()=>{
+  let state:EventSnapshot={version:0,events:[]}
+  const events=new EventService({global:{get:()=>state,async set(next){state=next}},async close(){}})
+  for (const condition of ['价格','日期']) await events.action({action:'add',name:'Project',condition})
+  const {id:eventId,follows}=state.events[0]
+  let start!:(prompt:string)=>void
+  const started=new Promise<string>(done=>{start=done})
+  let finish!:(response:string)=>void
+  const finished=new Promise<string>(done=>{finish=done})
+  const room=new Newsroom({jobs:table(),exchanges:table(),issues:table()},{
+    ensure:async()=>'editor',cancel:()=>false,recover:async()=>undefined,
+    run:async(_sid,_id,_prompt,progress,edition)=>{
+      progress({fetched:source.href})
+      start(edition!.render({provider:'test',model:'mock',delegate:false,board:false}))
+      return finished
+    },
+  },editorPrompt)
+  room.attachEvents(events)
+  interface Tool {name:string;execute(input:unknown,call:object):unknown}
+  const tools=new Map<string,Tool>()
+  const registrations={register(tool:Tool){tools.set(tool.name,tool)}}
+  const ctx={get:()=>registrations,tools:registrations,inject(){},on(){}} as unknown as Context
+  registerTracking(ctx,events,room)
+  registerEditor(ctx,room)
+  const runId=await room.generate()
+  assert.match(await started,/conditionId/)
+  const call=async(name:string,args:object,origin?:string)=>tools.get('briefroom_'+name)!.execute(
+    {runId,...args},{signal,agent:{session:{id:'editor',header:{origin}}}})
+  const results=follows.map(f=>({conditionId:f.id,kind:'met',summary:f.condition+'已发布',sources:[source.href]}))
+  await assert.rejects(call('check',{eventId,results},'subagent'),/主编/)
+  await assert.rejects(call('check',{eventId,results:[results[0],{...results[1],sources:['https://other.example/']}]}),/web_fetch/)
+  await assert.rejects(call('check',{eventId,kind:'progress',results}),/never both/)
+  assert.equal(state.events[0].checks.length,0)
+  const change=await call('check',{eventId,results}) as {results:{changeId:string}[]}
+  const changeIds=change.results.map(r=>r.changeId)
+  assert.equal(new Set(changeIds).size,2)
+  const replay=await call('check',{eventId,results}) as {duplicate:boolean}
+  assert(replay.duplicate)
+  assert.equal(state.events[0].checks.length,2)
+  for(const patch of [
+    {changeIds},{eventId,changeIds,changeId:changeIds[0]},{eventId,changeIds:[changeIds[0],changeIds[0]]},
+    {eventId,changeIds:[]},{eventId,changeIds:[changeIds[0],'invented']},
+  ]) {
+    await assert.rejects(call('publish',{stories:[{...story,...patch}]}),/changeId|eventId/)
+    assert(state.events[0].checks.every(c=>c.pending))
+  }
+  await call('publish',{stories:[{...story,eventId,changeIds}]})
+  assert.deepEqual(room.getIssues()[0].stories[0].changeIds,changeIds)
+  assert(state.events[0].checks.every(c=>c.reportedStoryId===runId+'-1'))
   finish('')
   await room.close()
   await events.close()

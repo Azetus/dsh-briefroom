@@ -26,7 +26,7 @@ const job = z.object({
 })
 const strings = z.array(str)
 const story = z.object({
-  id: str, eventId: str.optional(), changeId:str.optional(), title: str, intro: str, label: str, topic: str,
+  id: str, eventId: str.optional(), changeId:str.optional(), changeIds:strings.optional(), title: str, intro: str, label: str, topic: str,
   chat: z.object({ linkIn: str.optional(), opener: str, follow: str, details: strings }),
   paragraphs: strings, note: str.optional(), cover: z.enum(['moon','chip','marsh','city','books','peaks']),
   questions: z.tuple([str,str]),

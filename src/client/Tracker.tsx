@@ -1,7 +1,7 @@
 import { useLocale, type Translate } from './i18n.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
-import type { EventAction, EventSnapshot, Follow, NewsEvent } from '../events.ts'
+import { appliesTo, type EventAction, type EventCheck, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
 import type { SettingsSlot } from '../settings.ts'
 import { webLink } from './reader.ts'
 import './tracker.css'
@@ -10,12 +10,17 @@ interface State extends EventSnapshot {message?:string;eventId?:string}
 interface Form { event?:NewsEvent; follow?:Follow; storyId?:string; split?:boolean; version:number }
 const date=(value?:string)=>value?new Date(Date.parse(value)-new Date(value).getTimezoneOffset()*60000).toISOString().slice(0,10):''
 const active=(f:Follow)=>f.status==='active' && (!f.until || Date.parse(f.until)>Date.now())
-const health=(event:NewsEvent,t:Translate)=>{
+function preview(event:NewsEvent) {
+  const enabled=event.follows.filter(active)
+  const relevant=(check:EventCheck)=>enabled.some(f=>appliesTo(check,f.id))
+  return event.checks.find(c=>c.pending && relevant(c)) ?? event.checks.find(relevant)
+}
+const health=(event:NewsEvent,check:EventCheck|undefined,t:Translate)=>{
   if (!event.follows.length) return t('reader.notFollowed')
   if (event.follows.every(f=>f.status==='stopped')) return t('reader.stopped')
   if (!event.follows.some(active)) return event.follows.some(f=>f.status==='paused')?t('reader.paused'):t('reader.expired')
-  if (event.checks.some(c=>c.pending)) return t('reader.newUpdate')
-  return event.checks[0] ? t('reader.check.'+event.checks[0].kind) : t('reader.checkPending')
+  if (check?.pending) return t('reader.newUpdate')
+  return check ? t('reader.check.'+check.kind) : t('reader.checkPending')
 }
 async function request(command?:EventAction,signal?:AbortSignal):Promise<State>{
   const res=await fetch('briefroom/events',{
@@ -140,10 +145,15 @@ export function Tracker({storyId,jump}:{storyId?:string;jump?:(id:string)=>void}
         {data.message && data.eventId===target && <p role="status">{message(data.message)}</p>}
         {current.follows.map(f=>{
           const slot=slots.find(s=>s.id===f.slotId)
+          const last=current.checks.find(c=>appliesTo(c,f.id))
+          const pending=active(f) && current.checks.some(c=>c.pending && appliesTo(c,f.id))
           return <article key={f.id}>
             <small>{f.status==='stopped'?t('reader.stopped'):f.status==='paused'?t('reader.paused'):active(f)?t('reader.active'):t('reader.expired')}
-              {f.priority==='high'?' · '+t('reader.high'):''}{f.slotId?' · '+(slot?.name??t('reader.missingSlot')):''}</small>
+              {f.priority==='high'?' · '+t('reader.high'):''}{f.slotId?' · '+(slot?.name??t('reader.missingSlot')):''}
+              {pending && ' · '+t('reader.pending')}</small>
             <strong>{f.condition}</strong>
+            {last?.conditionIds.length===1 && <p>{t('reader.check.'+last.kind)} · {last.summary}</p>}
+            {active(f) && !f.lastCheckedAt && <p>{t('reader.checkPending')}</p>}
             {f.lastCheckedAt && <p>{t('reader.lastCheck',{time:stamp(f.lastCheckedAt)})}</p>}
             {active(f) && <p>{t('reader.nextCheck',{time:f.nextAt<=Date.now()?t('reader.due'):t('reader.after',{time:stamp(f.nextAt)})})}</p>}
             {f.status!=='stopped' && <div className="br-t-actions">
@@ -169,8 +179,12 @@ export function Tracker({storyId,jump}:{storyId?:string;jump?:(id:string)=>void}
             {item.correction && <p>{t('reader.correction')} · {item.correction}</p>}
             <button onClick={()=>setForm({split:true,storyId:item.storyId,version:data.version})}>{t('reader.split')}</button>
           </article>:<article key={item.id}>
-            <small>{stamp(item.checkedAt)} · {t('reader.check.'+item.kind)}{item.pending?' · '+t('reader.pending'):''}</small>
+            <small>{stamp(item.checkedAt)} · {t('reader.check.'+item.kind)}
+              {item.pending?' · '+t('reader.pending'):item.reportedStoryId?' · '+t('reader.published'):''}</small>
+            {item.conditionLabels?.length && <strong>{item.conditionLabels.join(' · ')}</strong>}
             <p>{item.summary}</p>
+            {item.delta && item.delta!==item.summary && <p>{item.delta}</p>}
+            {item.unresolved && <p>{t('reader.check.failed')} · {item.unresolved}</p>}
             {item.sources.map((url,i)=>webLink(url)&&<a key={url+i} href={url} target="_blank" rel="noopener noreferrer">{t('reader.source',{n:i+1})}</a>)}
           </article>)}
       </> : <>
@@ -179,10 +193,13 @@ export function Tracker({storyId,jump}:{storyId?:string;jump?:(id:string)=>void}
           <button className="br-main" onClick={()=>setForm({version:data.version})}><Plus size={16}/>{t('reader.new')}</button>
         </div>
         {!following.length && <p>{query?t('reader.noMatches'):t('reader.noEvents')}</p>}
-        {following.map(event=><button key={event.id} className="br-line" onClick={()=>open(event.id)}>
-          <span><small>{health(event,t)} · {t('reader.total',{count:event.stories.length})}</small><strong>{event.name}</strong>
-            {event.checks[0] && <p>{event.checks[0].summary}</p>}</span><ChevronRight size={15}/>
-        </button>)}
+        {following.map(event=>{
+          const check=preview(event)
+          return <button key={event.id} className="br-line" onClick={()=>open(event.id)}>
+            <span><small>{health(event,check,t)} · {t('reader.total',{count:event.stories.length})}</small><strong>{event.name}</strong>
+              {check && <p>{check.conditionLabels?.length===1 && event.follows.length>1 && check.conditionLabels[0]+' · '}{check.summary}</p>}</span><ChevronRight size={15}/>
+          </button>
+        })}
       </>}
   </div>
 }

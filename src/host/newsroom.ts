@@ -7,6 +7,7 @@ import type { BriefroomSessions, ScheduledInput } from './sessions.ts'
 import { publicationSchema } from './storage.ts'
 import type { Storage } from './storage.ts'
 import { eventCheckSchema, type EventService } from './events.ts'
+import { checkOutcomes } from './event-plan.ts'
 import { trackingPrompt } from './tracking-prompt.ts'
 import type { LibraryService } from './library.ts'
 import type { SourceStore } from './source-store.ts'
@@ -95,7 +96,11 @@ export class Newsroom {
       this.issues.some(issue=>issue.runId===runId)) throw new Error('Only the current lead can investigate before publication.')
     if(input.action==='pending') {
       const change=this.plan?.pending.find(p=>p.eventId===eventId && p.changeId===input.changeId)
-      if(!change) throw new Error('Unknown pending change in this assignment.')
+      const config=this.edition?.configuration
+      const slots=config?.coverage?.map(c=>c.slotId) ?? config?.slotId
+      if(!change || !this.events?.hasPending(change.eventId,change.changeId,slots)) {
+        throw new Error('Unknown pending change in this assignment.')
+      }
       return {historical:true,sources:[...change.sources]}
     }
     const assigned=this.plan && [...this.plan.checks,...this.plan.pending].find(p=>p.eventId===eventId)
@@ -116,16 +121,19 @@ export class Newsroom {
     if (!this.events || this.current(sessionId)!==runId || this.publishing.has(runId) ||
         this.issues.some(i=>i.runId===runId)) throw new Error('仅允许本期主编在交稿前记录查证。')
     const check=eventCheckSchema.parse(input)
-    if (check.sources?.some(href=>!this.fetched.has(evidenceKey(href)))) {
+    const outcomes=checkOutcomes(check)
+    if (outcomes.some(row=>row.sources?.some(href=>!this.fetched.has(evidenceKey(href))))) {
       throw new Error('查证只接受本期主编或成员用 web_fetch 成功读取的公开终址。')
     }
     const attempt=this.sourceAttempt
-    const prior=this.events.hasCheck(check.eventId,runId)
     const result=await this.events.check(runId,check,signal)
-    if(!prior && result.ok && check.kind!=='failed') {
-      attempt?.note((check.sources ?? []).map(href=>({
-        ...check.notes?.find(n=>n.href===href),href,eventId:check.eventId,title:check.summary,
-      })))
+    if(result.ok && !result.duplicate) {
+      for (const row of outcomes) {
+        if (row.kind==='failed') continue
+        attempt?.note((row.sources ?? []).map(href=>({
+          ...row.notes?.find(n=>n.href===href),href,eventId:check.eventId,title:row.summary,
+        })))
+      }
     }
     return result
   }
@@ -228,7 +236,7 @@ export class Newsroom {
       }
     }
     const save=()=>this.storage.issues.put(runId,record)
-    if (!this.events && record.stories.some(s=>s.changeId || (s.eventId && s.eventId!==s.id && !s.link))) {
+    if (!this.events && record.stories.some(s=>s.changeId || s.changeIds || (s.eventId && s.eventId!==s.id && !s.link))) {
       throw new Error('事件索引暂不可用，无法确认关联。')
     }
     const attempt=this.sourceAttempt

@@ -3,6 +3,7 @@ export interface Story {
   id: string
   eventId?: string
   changeId?: string
+  changeIds?: string[]
   topic: string
   title: string
   label: string

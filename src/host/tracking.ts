@@ -30,7 +30,7 @@ export function registerTracking(ctx:Context,events:EventService,room:Newsroom,s
     apply,
   })
 
-  const inputSchema=eventCheckSchema.extend({runId:z.string().min(1)})
+  const inputSchema=eventCheckSchema.safeExtend({runId:z.string().min(1)})
   const parameters=z.toJSONSchema(inputSchema,{io:'input',target:'draft-7'})
   delete parameters.$schema
   interface CheckCall {
@@ -40,7 +40,7 @@ export function registerTracking(ctx:Context,events:EventService,room:Newsroom,s
   const tools:{register(definition:unknown):void}=ctx.get('tools')
   tools.register({
     name:'briefroom_check',host:'independent',parameters,
-    description:'Only the current lead editor may record tracking checks. Submit once per due event with runId, eventId, kind, summary and final source URLs in sources. Use failed for unsuccessful verification. A material change returns a changeId for this or a later edition.',
+    description:'Lead editor only. Submit once per due event with runId, eventId and results for the conditions actually checked. Each needs conditionId, kind, summary and final source URLs in sources unless failed. A shared outcome can instead use top-level kind, summary, sources and optional conditionIds. Each material result returns a changeId for this or a later edition.',
     output:{schema:{type:'object',additionalProperties:true},render:(_:unknown,value:unknown)=>[{type:'text',text:JSON.stringify(value)}]},
     execute(input:unknown,{agent,signal}:CheckCall){
       if (agent.session.header.origin==='subagent') throw new Error('仅允许当期主编提交查证。')

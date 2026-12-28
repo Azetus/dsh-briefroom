@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { z } from 'zod'
 import { EventService, eventActionSchema, eventCheckSchema } from '../src/host/events.ts'
+import { trackingPrompt } from '../src/host/tracking-prompt.ts'
 import type { EventAction, EventSnapshot } from '../src/events.ts'
 import type { Story } from '../src/client/issues.ts'
 import type { Published } from '../src/shared.ts'
@@ -115,7 +116,7 @@ test('未报道 → 基线 → 转载 → 达成但版面已满 → 重启刊登
   db.advance(1)
   await verify('second','repost','转载旧采访')
   db.advance(1)
-  const repeated=await verify('third','progress','尚未公布。')
+  const repeated=await verify('third','repost','尚未公布。')
   assert.equal(repeated.status,'repost')
   assert.equal(s.plan('full',undefined,defaults).pending.length,0)
   db.advance(3)
@@ -399,4 +400,175 @@ test('历史和关注数量增长不放大主编输入，仅附加有限窗口',
   assert(!JSON.stringify(next).includes('报道 '))
   assert.equal((await s.action({action:'list'})).events?.length,20)
   assert.equal((await s.action({action:'list',offset:59})).events?.length,1)
+})
+
+async function game(s:EventService) {
+  for (const condition of ['售价','发售日期','中文支持','登陆平台']) await add(s,'新作',{condition})
+  const {id:eventId,follows}=s.snapshot().events[0]
+  const [price,date,language,platform]=follows.map(f=>f.id)
+  return {eventId,price,date,language,platform}
+}
+
+test('同一次提交分别核查售价、发售日和语言，未查平台的调度与历史不变',async()=>{
+  const db=host()
+  const s=db.create()
+  const {eventId,price,date,language,platform}=await game(s)
+  s.plan('initial',undefined,defaults)
+  const input={eventId,results:[
+    {conditionId:price,kind:'met',summary:'正式公布售价 50 元',delta:'首度公布',sources},
+    {conditionId:date,kind:'unchanged',summary:'按原计划发售',sources},
+    {conditionId:language,kind:'failed',summary:'官方资料不全',unresolved:'简体中文支持情况'},
+  ]}
+  const first=await s.check('initial',input)
+  assert(first.ok)
+  assert.equal(first.results?.length,3)
+  const changeId=first.results![0].changeId
+  assert(changeId)
+  assert.deepEqual(first.results?.map(r=>r.changeId),[changeId,undefined,undefined])
+  const writes=db.writes
+  const restart=db.create()
+  const replay=await restart.check('initial',input)
+  assert(replay.duplicate)
+  assert.deepEqual(replay.results,first.results)
+  assert.equal(db.writes,writes)
+  assert.deepEqual((await restart.action({action:'list'})).events?.[0].checks.map(c=>c.kind),['met','unchanged','failed'])
+  const event=restart.snapshot().events[0]
+  assert.deepEqual(event.checks.map(c=>c.conditionLabels),[['售价'],['发售日期'],['中文支持']])
+  assert.deepEqual(event.follows.map(f=>f.nextAt),[start+day,start+day,start+day/4,start])
+  assert.deepEqual(event.follows.map(f=>f.unchangedCount),[0,1,0,0])
+  assert.equal(event.follows.at(-1)!.lastCheckedAt,undefined)
+  const plan=restart.plan('after',undefined,defaults)
+  assert.deepEqual(plan.checks[0].conditions.map(f=>f.id),[platform])
+  assert.deepEqual(plan.pending.map(c=>c.changeId),[changeId])
+  db.advance(1)
+  const next=restart.plan('new-day',undefined,defaults)
+  assert.equal(next.checks[0].conditions.find(f=>f.id===price)?.latest,'正式公布售价 50 元')
+  assert.equal(next.checks[0].conditions.find(f=>f.id===date)?.latest,'按原计划发售')
+  assert.equal(next.checks[0].conditions.find(f=>f.id===language)?.unresolved,'简体中文支持情况')
+  const prompt=trackingPrompt(next)
+  assert.match(prompt,/首度公布/)
+  assert.match(prompt,/简体中文支持情况/)
+  assert.doesNotMatch(prompt,/news\.example/)
+})
+
+test('逐项核查先验证整个批次，错误的单项、重复条件和期间修改均不产生部分写入',async()=>{
+  const db=host()
+  const s=db.create()
+  const {eventId,price,date}=await game(s)
+  s.plan('daily',undefined,defaults)
+  const a={conditionId:price,kind:'met',summary:'正式公布售价',sources}
+  const b={conditionId:date,kind:'progress',summary:'延期',sources}
+  const before=s.snapshot()
+  for (const input of [
+    {results:[]},{kind:'progress',summary:'额外',results:[a]},
+    {conditionIds:[price],results:[a]},{results:[a,a]},
+    {results:[a,{...b,conditionId:'invalid'}]},
+    {results:[a,{...b,sources:[]}]},
+    {results:[a,{...b,notes:[{href:sources[0]},{href:sources[0]}]}]},
+    {results:[a,{...b,notes:[{href:sources[0],reading:'title'}]}]},
+    {results:[a,{...b,notes:[{href:'https://other.example/'}]}]},
+    {results:[a,{...b,kind:'correction'}]},
+  ]) {
+    const result=await s.check('daily',{eventId,...input})
+    assert(!result.ok)
+    assert.deepEqual(s.snapshot(),before)
+  }
+  await s.action({action:'update',followId:date,condition:'只关注新发售日'})
+  const amended=s.snapshot()
+  assert(!(await s.check('daily',{eventId,results:[a,b]})).ok)
+  assert.deepEqual(s.snapshot(),amended)
+  assert((await s.check('daily',{eventId,results:[a]})).ok)
+})
+
+test('同一事件可只刊部分进展，其余保留；重启、再核与补刊均不会更改无关条件的间隔',async()=>{
+  const db=host()
+  const s=db.create()
+  const {eventId,price,date,language,platform}=await game(s)
+  for (const runId of ['one','two']) {
+    s.plan(runId,undefined,defaults)
+    assert((await s.check(runId,{eventId,conditionIds:[platform],kind:'unchanged',summary:'仍只登陆原平台',sources})).ok)
+    db.advance(1)
+  }
+  s.plan('three',undefined,defaults)
+  const changes=await s.check('three',{eventId,results:[price,date,language].map((conditionId,i)=>({
+    conditionId,kind:'met',summary:['发布售价','发售日期确定','确认中文'][i],sources,
+  }))})
+  assert(changes.ok)
+  const [a,b,c]=changes.results!.map(r=>r.changeId!)
+  assert.deepEqual(s.plan('after',undefined,defaults).pending.map(c=>c.changeId),[a,b,c])
+  for(const changeIds of [[a,a],[a,'fake'],[]]) {
+    assert.throws(()=>s.validate([story('bad',{eventId,changeIds})]),/changeId/)
+  }
+  assert.throws(()=>s.validate([story('bad',{eventId,changeId:a,changeIds:[b]})]),/changeId/)
+  const first=issue(story('price',{eventId,changeIds:[a]}),db.now)
+  await assert.rejects(s.transactPublication(first,async()=>{throw new Error('存稿失败')}),/存稿失败/)
+  assert.equal(s.plan('again',undefined,defaults).pending.length,3)
+  await s.transactPublication(first,async()=>{})
+  const restarted=db.create()
+  const deferred=restarted.plan('defer',undefined,defaults)
+  assert.deepEqual(deferred.pending.map(c=>c.changeId),[b,c])
+  assert.equal(restarted.snapshot().events[0].follows[3].nextAt,start+4*day)
+  db.advance(1)
+  const next=restarted.plan('new',undefined,defaults)
+  assert.deepEqual(next.checks[0].conditions.find(f=>f.id===price)?.reported,{storyId:'price',summary:'发布售价'})
+  assert.equal(next.checks[0].conditions.find(f=>f.id===date)?.reported,undefined)
+  const combined=issue(story('release',{eventId,changeIds:[b,c],link:{id:'price',label:'前情'}}),db.now)
+  await restarted.action({action:'pause',followId:language})
+  await assert.rejects(restarted.transactPublication(combined,async()=>{}),/暂停/)
+  await restarted.action({action:'resume',followId:language})
+  db.offline(true)
+  await restarted.transactPublication(combined,async()=>{})
+  db.offline(false)
+  const recovered=db.create()
+  await recovered.reconcile([first,combined,combined])
+  assert.deepEqual(recovered.snapshot().events[0].checks.slice(0,3).map(c=>c.reportedStoryId),['price','release','release'])
+  assert.deepEqual(recovered.plan('after-repair',undefined,defaults).pending,[])
+})
+
+test('Agent 决定跨语言转载和真实回退，文本匹配只提醒，不覆盖另一条件的核查结果',async()=>{
+  const db=host()
+  const s=db.create()
+  const {eventId,price,date}=await game(s)
+  const check=async(runId:string,id:string,kind:string,summary:string)=>{
+    s.plan(runId,undefined,defaults)
+    const result=await s.check(runId,{eventId,results:[{conditionId:id,kind,summary,sources}]})
+    assert(result.ok,result.message)
+    db.advance(1)
+    return result
+  }
+  await check('a',date,'baseline','5 月 1 日')
+  const repeat=await check('translation',date,'repost','May 1')
+  assert.equal(repeat.changeId,undefined)
+  await check('b',date,'progress','6 月 1 日')
+  const rollback=await check('a2',date,'progress','5 月 1 日。')
+  assert(rollback.changeId)
+  assert.match(rollback.message,/相同摘要/)
+  const other=await check('c',price,'met','5 月 1 日')
+  assert(other.changeId)
+  assert.doesNotMatch(other.message,/相同摘要/)
+  await s.action({action:'update',followId:date,condition:'发售时间对应哪个时区'})
+  assert.deepEqual(s.plan('current',undefined,defaults).pending.map(c=>c.changeId),[other.changeId])
+  assert.equal(s.plan('current',undefined,defaults).checks[0].conditions.find(f=>f.id===date)?.latest,undefined)
+  await s.action({action:'stop',followId:price})
+  assert(!s.snapshot().events[0].checks.some(c=>c.pending))
+  assert.deepEqual(s.snapshot().events[0].checks[1].conditionLabels,['发售日期'])
+})
+
+test('旧版的多条件共同结果作为整体读取，部分修改不会抹去其他条件的待刊进展',async()=>{
+  const db=host()
+  const s=db.create()
+  const {eventId,price,date}=await game(s)
+  s.plan('batch',undefined,defaults)
+  const {changeId}=await s.check('batch',{eventId,conditionIds:[price,date],kind:'progress',summary:'联合发布预告',sources})
+  const legacy=s.snapshot()
+  delete legacy.events[0].checks[0].conditionLabels
+  const restart=new EventService({global:{get:()=>legacy,async set(){}},async close(){}},()=>start+day)
+  const candidate=restart.plan('next',undefined,defaults).checks[0]
+  assert.equal(candidate.latest,'联合发布预告')
+  assert(candidate.conditions.every(c=>!c.latest))
+  await restart.action({action:'update',followId:price,condition:'打折时通知'})
+  const updated=restart.plan('new',undefined,defaults).pending
+  assert.deepEqual(updated.map(c=>c.changeId),[changeId])
+  assert.deepEqual(updated[0].conditionIds,[date])
+  assert.equal(restart.snapshot().events[0].checks[0].conditionLabels,undefined)
 })

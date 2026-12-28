@@ -20,13 +20,17 @@ export interface EventCheck {
   runId:string
   checkedAt:number
   conditionIds:string[]
+  /** Snapshot in the same order as conditionIds. Older checks had no labels. */
+  conditionLabels?:string[]
   kind:CheckKind
   summary:string
+  delta?:string
+  unresolved?:string
   sources:string[]
   notes?:({href:string} & import('./sources.ts').EvidenceNote)[]
   /** Only a material change can be pending. */
   pending:boolean
-  /** Original conditionIds stay immutable even if the reader changes a follow. */
+  /** Conditions still applicable after edits. Original conditionIds stay immutable. */
   pendingFor?:string[]
   reportedStoryId?:string
 }
@@ -79,7 +83,12 @@ export interface EventResult {
 export interface EventCandidate {
   eventId:string
   name:string
-  conditions:{id:string;condition:string;milestone?:string}[]
+  conditions:{
+    id:string;condition:string;milestone?:string
+    latest?:string;delta?:string;unresolved?:string
+    reported?:{storyId:string;summary:string}
+  }[]
+  /** A shared legacy result cannot be attributed to a specific condition. */
   latest?:string
   lastStoryId?:string
   lastTitle?:string
@@ -88,9 +97,20 @@ export interface EventPending {
   eventId:string
   name:string
   changeId:string
+  conditionIds?:string[]
+  conditionLabels?:string[]
   summary:string
+  delta?:string
+  unresolved?:string
   sources:string[]
   kind:CheckKind
   previousId?:string
 }
 export interface EventPlan { checks:EventCandidate[]; pending:EventPending[] }
+
+/** A story can combine four assigned changes with four newly checked ones. */
+export const maxStoryChanges=8
+
+export function appliesTo(check:EventCheck,conditionId:string) {
+  return (check.pendingFor ?? check.conditionIds).includes(conditionId)
+}

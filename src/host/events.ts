@@ -2,11 +2,11 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import type { Story } from '../client/issues.ts'
-import type { EventSnapshot, EventResult, NewsEvent } from '../events.ts'
+import { appliesTo, maxStoryChanges, type EventSnapshot, type EventResult, type NewsEvent } from '../events.ts'
 import type { SettingsFields } from '../settings.ts'
 import type { Published } from '../shared.ts'
 import { act, normalized } from './event-actions.ts'
-import { active, EventPlanner, type Slots } from './event-plan.ts'
+import { EventPlanner, publishable, type Slots } from './event-plan.ts'
 import { citationNote } from './source-notes.ts'
 
 export { eventActionSchema } from './event-actions.ts'
@@ -20,10 +20,10 @@ const follow=z.strictObject({
   createdAt:time,nextAt:time,lastCheckedAt:time.optional(),unchangedCount:z.number().int().nonnegative(),
 })
 const check=z.strictObject({
-  id:str,runId:str,checkedAt:time,conditionIds:z.array(str),
+  id:str,runId:str,checkedAt:time,conditionIds:z.array(str),conditionLabels:z.array(str).optional(),
   kind:z.enum(['baseline','unchanged','repost','progress','met','correction','failed']),
   summary:str,sources:z.array(str),pending:z.boolean(),pendingFor:z.array(str).optional(),reportedStoryId:str.optional(),
-  notes:z.array(citationNote).optional(),
+  notes:z.array(citationNote).optional(),delta:str.optional(),unresolved:str.optional(),
 })
 const story=z.strictObject({
   storyId:str,issueId:str,title:str,topic:str,publishedAt:time,previousId:str.optional(),correction:str.optional(),
@@ -60,6 +60,10 @@ function index(state:EventSnapshot) {
   return {events,stories}
 }
 
+function changes(story:Story) {
+  return story.changeIds ?? (story.changeId ? [story.changeId] : [])
+}
+
 function append(state:EventSnapshot,issues:Published[]) {
   const {events,stories}=index(state)
   const modified=new Set<NewsEvent>()
@@ -79,16 +83,16 @@ function append(state:EventSnapshot,issues:Published[]) {
         publishedAt:issue.publishedAt,...(previousId && {previousId}),...(story.correction && {correction:story.correction})})
       stories.set(story.id,event)
       modified.add(event)
-      const check=story.changeId && event.checks.find(c=>c.id===story.changeId)
-      if (check && check.pending) {
+      for (const changeId of changes(story)) {
+        const check=event.checks.find(c=>c.id===changeId)
+        if (!check?.pending) continue
         check.pending=false
         check.reportedStoryId=story.id
-      }
-      // A newly published development can shorten automatic quiet periods.
-      // Explicit intervals and past publications never reset a fresh check.
-      for (const f of event.follows) {
-        if (!f.intervalDays && f.lastCheckedAt && issue.publishedAt>f.lastCheckedAt) {
-          f.nextAt=Math.min(f.nextAt,issue.publishedAt+86_400_000)
+        // An update must not reset the quiet period of unrelated conditions.
+        for (const f of event.follows) {
+          if (appliesTo(check,f.id) && !f.intervalDays && f.lastCheckedAt && issue.publishedAt>f.lastCheckedAt) {
+            f.nextAt=Math.min(f.nextAt,issue.publishedAt+86_400_000)
+          }
         }
       }
     }
@@ -121,6 +125,10 @@ export class EventService {
   has(eventId:string) { return this.catalog.events.has(eventId) }
   hasCheck(eventId:string,runId:string) {
     return !!this.catalog.events.get(eventId)?.checks.some(c=>c.runId===runId)
+  }
+  hasPending(eventId:string,changeId:string,slots:Slots) {
+    const event=this.catalog.events.get(eventId)
+    return !!event?.checks.some(c=>c.id===changeId && publishable(event,c,this.now(),slots))
   }
 
   private serial<T>(fn:()=>Promise<T>) {
@@ -192,14 +200,19 @@ export class EventService {
       }
       if (event?.stories.length && !previous) throw new Error('此事件有已刊报道，请提供真实的 previousId。')
       if (story.correction && !previous) throw new Error('更正需要回链原报道。')
-      const pending=event?.checks.filter(c=>c.pending && event.follows.some(f=>
-        (c.pendingFor ?? c.conditionIds).includes(f.id) && active(f,this.now(),slots)))
-      if (!story.changeId && pending?.length) throw new Error('此事件有待刊进展，请同时提供对应的 changeId。')
-      if (story.changeId) {
-        const change=pending?.find(c=>c.id===story.changeId)
+      const pending=event?.checks.filter(c=>publishable(event,c,this.now(),slots))
+      const ids=changes(story)
+      if (story.changeIds && (story.changeId!==undefined || !ids.length || ids.length>maxStoryChanges || new Set(ids).size!==ids.length)) {
+        throw new Error('请使用 changeId 或不重复的 changeIds，不能同时填写。')
+      }
+      if (ids.length && !story.eventId) throw new Error('关联待刊进展时必须提供 eventId。')
+      if (!ids.length && pending?.length) throw new Error('此事件有待刊进展，请同时提供对应的 changeId 或 changeIds。')
+      for (const changeId of ids) {
+        const change=pending?.find(c=>c.id===changeId)
         if (!change) throw new Error('找不到该待刊变化。请核对 changeId、时段及追踪是否已暂停或到期。')
         if (change.kind==='correction' && !story.correction) throw new Error('更正需要填写 correction 并回链原报道。')
-      } else if (runId && event?.checks.some(c=>c.runId===runId)) {
+      }
+      if (!ids.length && runId && event?.checks.some(c=>c.runId===runId)) {
         // A negative check cannot be repackaged as a new headline. An older
         // pending change can still be reported by explicitly citing it above.
         throw new Error('本期核查没有可刊登的实质变化，请移除这条报道。')
