@@ -33,14 +33,16 @@ export class SourceReview {
     const observations=Array.from(entries.values()).slice(offset,offset+48).map(({visit:v})=>{
       const ref='v-'+v.id.slice(0,12)
       this.refs.set(ref,v.id)
-      return {ref,tool:v.tool,outcome:v.outcome,host:v.host,at:v.at,position:v.position,
-        statusCode:v.statusCode,truncated:v.truncated}
+      return {ref,tool:v.tool,outcome:v.outcome,host:v.host,at:v.at,
+        ...(v.position!==undefined && {position:v.position}),
+        ...(v.statusCode!==undefined && {statusCode:v.statusCode}),
+        ...(v.truncated!==undefined && {truncated:v.truncated})}
     })
     const nextOffset=offset+observations.length
     return {status:'ok',methods:state.methods.map(summary),observations,
       ...(nextOffset<entries.size && {nextOffset}),
-      ...(channel && {sourceId,insights:channel.insights.map(summary)}),
-      ...(item && {detail:{...summary(item),technique:item.technique,reason:item.reason,
+      ...(channel && {sourceId:channel.id,insights:channel.insights.map(summary)}),
+      ...(item && {detail:{...summary(item),...(item.technique && {technique:item.technique}),...(item.reason && {reason:item.reason}),
         text:item.text,observationCount:item.visits.length}})}
   }
 

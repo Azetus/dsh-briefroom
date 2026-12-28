@@ -15,7 +15,11 @@ function editor(store:Awaited<ReturnType<FixtureTable['open']>>,attemptId:string
   const attempt=new SourceAttempt(store,'run',attemptId)
   const call=(action:string,args:object={})=>attempt.research(researchSchema.parse({action,runId:'run',...args}))
   const fetch=()=>attempt.observe(sample({attemptId,at:store.now()}))
-  const review=(args:object={})=>call('review',args)
+  const review=(args:object={})=>{
+    const result=call('review',args)
+    assert.deepEqual(result,JSON.parse(JSON.stringify(result)),'DSH requires lossless JSON for every tool result')
+    return result
+  }
   const report=(...lessons:object[])=>call('report',{lessons})
   return {attempt,fetch,review,report,call}
 }
