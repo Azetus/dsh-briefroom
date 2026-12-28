@@ -24,7 +24,7 @@ import {
 import type { Entries, Place, Reader } from './reader.ts'
 import './app.css'
 import { Thread } from './Thread.tsx'
-import { Settings } from './Settings.tsx'
+import { Settings, settingsSection } from './Settings.tsx'
 import type { Target } from './Thread.tsx'
 
 type Overlay = 'issues' | 'choose' | {tracker:true;storyId?:string} | null
@@ -218,7 +218,7 @@ function FirstIssue({onGenerate,onCancel,onOpen,snapshot,error,hidden,configure}
 }
 
 export function BriefroomApp(props: BriefroomProps) {
-  const [settings,setSettings] = useState(() => ['#briefroom/settings','#briefroom/settings/slots'].includes(location.hash))
+  const [settings,setSettings] = useState(() => !!settingsSection(location.hash))
   const opener = useRef<HTMLButtonElement | null>(null)
   const back = () => {
     setSettings(false)

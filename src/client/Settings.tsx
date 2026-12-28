@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ArrowLeft, CalendarClock, Check, Eye, Feather, Info, RefreshCw, SlidersHorizontal, Tags, UserRound } from 'lucide-react'
+import { ArrowLeft, CalendarClock, Check, Eye, Feather, Info, NotebookText, RefreshCw, SlidersHorizontal, Tags, UserRound } from 'lucide-react'
 import { useLocale } from './i18n.tsx'
 import { LibrarySettings } from './LibrarySettings.tsx'
+import { SourceSettings } from './SourceSettings.tsx'
 import type { SettingsFields } from '../settings.ts'
 import type { BriefroomProps } from '../shared.ts'
 import { General, Preferences, Preview, Select, Style } from './SettingsFields.tsx'
@@ -16,10 +17,17 @@ const sections = {
   topics:{icon:Tags},
   style:{icon:Feather},
   memory:{icon:UserRound},
+  sources:{icon:NotebookText},
   preview:{icon:Eye},
 }
 type Section = keyof typeof sections
 type Confirm = 'leave' | 'discard' | undefined
+
+export function settingsSection(hash?:string):Section | undefined {
+  if(hash==='#briefroom/settings') return 'general'
+  if(hash==='#briefroom/settings/slots') return 'slots'
+  if(hash==='#briefroom/settings/sources') return 'sources'
+}
 
 export function Settings({onBack,onGenerate,generating}: {
   onBack?:()=>void; onGenerate?:BriefroomProps['onGenerate']; generating?:boolean
@@ -27,7 +35,7 @@ export function Settings({onBack,onGenerate,generating}: {
   const {t,locale,message}=useLocale()
   const service = useSettings(onBack ? 'reader' : 'plugin')
   const {doc,catalog,dirty,change,issue,conflict,save,saving,saved,offline,error} = service
-  const [section,setSection] = useState<Section>(()=>onBack && location.hash==='#briefroom/settings/slots'?'slots':'general')
+  const [section,setSection] = useState<Section>(()=>onBack ? settingsSection(location.hash) ?? 'general' : 'general')
   const [id,setId] = useState('')
   const [confirm,setConfirm] = useState<Confirm>()
   const [starting,setStarting] = useState(false)
@@ -77,6 +85,7 @@ export function Settings({onBack,onGenerate,generating}: {
   }
   const form = doc && catalog ? {doc,slot,catalog,update} : null
   const schedule = section==='slots'
+  const immediate = section==='memory' || section==='sources'
   return <div ref={root} tabIndex={-1} className={'brs '+(onBack?'brs-page':'brs-inline')}
     aria-label={t('settings.heading')} role="region" lang={locale} onKeyDown={e=>{
       if (!onBack || e.key!=='Escape' || e.nativeEvent.isComposing || e.defaultPrevented) return
@@ -95,7 +104,7 @@ export function Settings({onBack,onGenerate,generating}: {
         <div className="brs-line">
           {saved && !dirty && <span className="brs-saved" role="status"><Check size={14}/>{saved}</span>}
           {dirty && <Button size="sm" disabled={saving} onClick={()=>setConfirm('discard')}>{t('settings.undo')}</Button>}
-          {(section!=='memory' || dirty) && <Button variant="primary" disabled={!dirty || saving || !!issue || !!conflict || !doc || !catalog}
+          {(!immediate || dirty) && <Button variant="primary" disabled={!dirty || saving || !!issue || !!conflict || !doc || !catalog}
             onClick={()=>{setConfirm(undefined);void save()}}>{saving ? dirty ? t('settings.saving') : t('settings.processing') : t('settings.save')}</Button>}
         </div>
       </div>
@@ -133,7 +142,7 @@ export function Settings({onBack,onGenerate,generating}: {
             <h2>{t('settings.'+section)}</h2>
             {schedule && <Button icon={<RefreshCw size={14}/>} size="sm" disabled={saving || refreshing}
               onClick={()=>void refreshSlots()}>{refreshing?t('settings.refreshing'):t('settings.refresh')}</Button>}
-            {!schedule && section!=='memory' && form.doc.slots.length>0 && <Select label={t('settings.target')} value={slot?.id ?? ''} onChange={setId}>
+            {!schedule && !immediate && form.doc.slots.length>0 && <Select label={t('settings.target')} value={slot?.id ?? ''} onChange={setId}>
               <option value="">{t('settings.global')}</option>
               {form.doc.slots.map(s=><option key={s.id} value={s.id}>{s.name || t('settings.unnamed')} · {s.time}</option>)}
             </Select>}
@@ -150,13 +159,14 @@ export function Settings({onBack,onGenerate,generating}: {
               </div>
               {failure && <p role="alert">{failure==='settings.startError'?t(failure):message(failure)}</p>}
             </> : section==='preview' ? <p>{t('settings.previewHint')}</p>
-            : section==='memory' ? null
+            : immediate ? null
             : slot ? <p>{t('settings.override',{name:slot.name})}</p>
             : section==='topics' ? <p>{t('settings.topicHint')}</p>
             : section==='style' ? <p>{t('settings.styleHint')}</p> : null}
-          <fieldset disabled={saving} key={schedule ? 'slots' : slot?.id ?? 'global'}>
+          <fieldset disabled={saving} key={schedule || immediate ? section : slot?.id ?? 'global'}>
             {section==='general' && <General {...form}/>}
             {section==='memory' && <LibrarySettings/>}
+            {section==='sources' && <SourceSettings/>}
             {section==='topics' && <Preferences {...form}/>}
             {section==='style' && <Style {...form}/>}
             {section==='preview' && <Preview {...form}/>}
@@ -165,7 +175,7 @@ export function Settings({onBack,onGenerate,generating}: {
               locked={dirty || !!offline || refreshing}
               open={next=>{setId(next);go('topics')}}/>}
           </fieldset>
-          {!schedule && section!=='memory' && <p className="brs-note"><Info size={14}/>{slot ? t('settings.slotOnly') : t('settings.future')}</p>}
+          {!schedule && !immediate && <p className="brs-note"><Info size={14}/>{slot ? t('settings.slotOnly') : t('settings.future')}</p>}
         </section>
       </div>}
   </div>

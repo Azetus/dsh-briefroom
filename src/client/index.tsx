@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SidebarPanelIconOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { Newspaper } from 'lucide-react'
 import { Connected } from './Connected.tsx'
-import { Settings } from './Settings.tsx'
+import { Settings, settingsSection } from './Settings.tsx'
 import { dictionaries } from './dictionaries.ts'
 import { Localization, namespace, useLocale, type LocaleService } from './i18n.tsx'
 
@@ -32,7 +32,7 @@ export function apply(ctx: Context): void {
   const locale:LocaleService=ctx.get('locale')
   ctx.effect(()=>locale.register(namespace,dictionaries))
   const hash = globalThis.location?.hash
-  let openOnLoad = hash === '#briefroom' || hash === '#briefroom/settings' || hash === '#briefroom/settings/slots'
+  let openOnLoad = hash === '#briefroom' || !!settingsSection(hash)
   ctx.slots.inject('main', () => {
     const dispose = ctx.slots.register({
       name: 'main', key: panelId,

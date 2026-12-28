@@ -156,7 +156,7 @@
   .brs .brs-nav { position:static; flex-direction:row; gap:3px; margin-bottom:20px; }
   .brs .brs-nav:not(:lang(zh),:lang(ja)) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
   .brs .brs-nav button { flex:1; font-size:13px; gap:5px; padding:7px 3px; justify-content:center; }
-  .brs .brs-nav .brs-nav-preview { margin-top:0; }
+  .brs .brs-nav .brs-nav-preview { margin-top:0; grid-column:1 / -1; flex-direction:row; }
   .brs .brs-nav .brs-nav-preview::before { display:none; }
   .brs h2 { font-size:20px; }
   .brs .brs-personas { grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); }
