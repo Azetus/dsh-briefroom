@@ -330,7 +330,7 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
   })
   tools.register({
     ...common, name: 'briefroom_publish', parameters: publishSchema,
-    description: 'Lead editor only. Submit the complete issue once in the required language, scope, length and style. Each story needs 1–3 details, 2 questions and 1–4 sources. Every public link needs a successful web_fetch receipt from this run. Use previousId for follow-ups.',
+    description: 'Lead editor only. Submit the complete issue once in the required language, scope, length and style. Each story needs 1–3 details, 2 questions and 1–4 sources. Every public link needs a successful web_fetch receipt from this run. Put eventId, changeIds and previousId inside the applicable stories[] item only.',
     async execute(args, { signal, agent }) {
       signal.throwIfAborted()
       const sessionId = agent.session.id

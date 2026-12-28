@@ -10,8 +10,8 @@ export function trackingPrompt(plan?:EventPlan) {
     count && 'Compare current facts with each condition’s latest verified facts, pending changes and reported facts. Event-level latest is a shared result. Use briefroom_search for earlier coverage if needed. A translation or rewording adds no facts. Returning to a prior state can be news.',
     count && 'Before submission call briefroom_check once per investigated event. Use results with a separate conditionId, kind, summary, optional delta and unresolved points for each condition actually checked. Omit unchecked conditions. Use baseline for first observations, met for fulfilled criteria, unchanged or repost for repeats, progress for substantive changes, correction for corrections, failed if unverified. Each non-failed result needs its own successful public web_fetch final URLs in sources.',
     plan.pending.length && 'Verified changes awaiting coverage: '+JSON.stringify(plan.pending.map(({sources:_,...summary})=>summary)),
-    plan.pending.length && 'For historical links use briefroom_sources action pending with runId, eventId and changeId, even if source memory is off. Recheck the evidence now.',
+    plan.pending.length && 'For historical links use briefroom_sources action pending with runId, eventId and changeId from the awaiting-coverage list only, even if source memory is off. Fetch current evidence, then reuse the existing changeId. Never register that pending update again via briefroom_check.',
     'Prioritize important corrections and fulfilled conditions, rechecking timing and sources. Omit unchanged events. Defer lower priorities if space is tight. The regular issue limit still applies.',
-    'For tracked stories supply eventId and changeIds for just the changes actually covered (or one changeId). Add previousId for actual prior coverage only. Publish each event at most once.',
+    'Inside each tracked stories[] item supply eventId and changeIds for just the changes actually covered (or one changeId). Never place these IDs at the top level of briefroom_publish. Add previousId for actual prior coverage only. Publish each event at most once.',
   ].filter(Boolean).join('\n')
 }

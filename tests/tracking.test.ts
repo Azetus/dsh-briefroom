@@ -100,11 +100,13 @@ test('真实注册的工具对每项结果核实当次取页；批次重放幂�
   await assert.rejects(call('check',{eventId,kind:'progress',results}),/never both/)
   assert.equal(state.events[0].checks.length,0)
   const change=await call('check',{eventId,results}) as {results:{changeId:string}[]}
+  assert.deepEqual(change,JSON.parse(JSON.stringify(change)))
   const changeIds=change.results.map(r=>r.changeId)
   assert.equal(new Set(changeIds).size,2)
   const replay=await call('check',{eventId,results}) as {duplicate:boolean}
   assert(replay.duplicate)
   assert.equal(state.events[0].checks.length,2)
+  await assert.rejects(call('publish',{eventId,changeIds,stories:[story]}),/eventId/)
   for(const patch of [
     {changeIds},{eventId,changeIds,changeId:changeIds[0]},{eventId,changeIds:[changeIds[0],changeIds[0]]},
     {eventId,changeIds:[]},{eventId,changeIds:[changeIds[0],'invented']},

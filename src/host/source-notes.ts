@@ -25,7 +25,7 @@ export const citation=z.object({
   role:role.optional(),
   supports:supports.optional(),
   upstream:upstream.optional(),
-  claims:z.array(claim).min(1).max(8).optional().describe('For mixed evidence, list distinct claims actually read, with optional roles and upstream per claim. Cite each article only once.'),
+  claims:z.array(claim).min(1).max(8).optional().describe('For mixed evidence, list distinct claims actually read, with optional roles and upstream per claim. Cite each article once. Do not repeat these facts in article-level supports.'),
 })
 export const note=z.object({
   ...citation.shape,
