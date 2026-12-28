@@ -437,3 +437,31 @@ test('降级无需新依据，旧证据合并后不重复，纠正和范围限�
   assert.match(f.library.hints(defaults),/硬件要求/)
   assert.deepEqual(f.read(f.attempt()).interests,[])
 })
+
+test('只回顾了兴趣本身时，仍可用未处理的关联观察跨期归纳，不重复计入依据',async()=>{
+  const f=fixture()
+  const ask=(n:number,angle:string)=>f.library.answered(0,'s'+n,{
+    origin:'manual',exchangeId:'q'+n,observation:angle,shortInterest:angle,
+  })
+  await ask(0,'改道后的额外运费由谁承担')
+  const first=f.attempt()
+  const prior=f.read(first).interests[0]
+  f.library.report(first,[],[prior.id])
+  await f.library.commitReview(first)
+  await ask(1,'临时安置增加的住宿费由谁承担')
+  const next=f.attempt()
+  const {pending,history,interests:[a,b]}=f.read(next)
+  assert.deepEqual(pending,{observations:2,interests:1})
+  assert.equal(a.version,prior.version+1)
+  const merged='额外费用如何分担'
+  f.library.report(next,[{action:'revise',id:a.id,version:a.version,topic:merged,
+    mergeId:b.id,mergeVersion:b.version,evidence:history.map(s=>s.id)}])
+  assert.equal(f.library.snapshot().interests.length,2)
+  await f.library.commitReview(next)
+  const {interests}=f.library.snapshot()
+  assert.equal(interests.length,1)
+  assert.equal(interests[0].topic,merged)
+  assert.equal(interests[0].stage,'short')
+  assert.equal(interests[0].reasons.length,2)
+  assert.deepEqual(f.library.notice(f.attempt(),defaults),{observations:0,interests:0})
+})

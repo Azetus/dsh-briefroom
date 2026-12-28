@@ -141,7 +141,7 @@ test('委派只接受本期编号，不能指定子会话、附带材料或替�
 
 test('模拟宿主超时后释放专员资格，仍在返回途中的有效答案不可提交',async t=>{
   const timeout=new AbortController()
-  t.mock.method(AbortSignal,'timeout',()=>timeout.signal)
+  const timer=t.mock.method(AbortSignal,'timeout',()=>timeout.signal)
   const review=new InterestReview('new',0)
   const reset=t.mock.method(review,'resetOffers')
   const worker=deferred<string>()
@@ -150,6 +150,7 @@ test('模拟宿主超时后释放专员资格，仍在返回途中的有效答�
   task.start({run:async(_,__,___,active)=>{signal=active;return worker.promise}},
     'parent',review,{},()=>true,()=>{submits++})
   assert(task.ownsReview)
+  assert.equal(timer.mock.calls[0].arguments[0],180_000)
   timeout.abort()
   assert(signal.aborted)
   assert(!task.ownsReview)

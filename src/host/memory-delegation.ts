@@ -39,7 +39,9 @@ export class MemoryDelegation {
   start(worker:Pick<MemoryWorker,'run'>,parent:string,review:InterestReview,page:unknown,
     current:()=>boolean,submit:(report:Report)=>void) {
     const prompt=memoryPrompt(page)
-    const signal=AbortSignal.any([this.stop.signal,AbortSignal.timeout(90000)])
+    // A multi-issue review can take over two minutes at high reasoning effort.
+    // This is a ceiling only. Publication and cancellation still end it early.
+    const signal=AbortSignal.any([this.stop.signal,AbortSignal.timeout(180_000)])
     this.state='started'
     const failed=()=>{
       if(this.state==='started'){
