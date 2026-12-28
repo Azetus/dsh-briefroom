@@ -12,6 +12,7 @@ import { trackingPrompt } from './tracking-prompt.ts'
 import type { LibraryService } from './library.ts'
 import { observePrompt,reviewPrompt,type PersonalizationInput } from './personalization.ts'
 import type { InterestReview } from './interest-review.ts'
+import type { MemoryWorker } from './memory-worker.ts'
 import type { SourceStore } from './source-store.ts'
 import { SourceAttempt } from './source-attempt.ts'
 import type { Contribution } from './source-notes.ts'
@@ -88,7 +89,9 @@ export class Newsroom {
   private readonly instance = randomUUID()
   private closed = false
   private events?:EventService
-  private library?:Pick<LibraryService,'beginReview'|'hints'|'ticket'|'answered'|'review'|'report'|'commitReview'>
+  private library?:Pick<LibraryService,'beginReview'|'hints'|'ticket'|'answered'|'review'|'notice'|'report'|'commitReview'|'onMemoryChange'>
+  private worker?:Pick<MemoryWorker,'run'>
+  private unsubscribe?:()=>void
   private interestReview?:InterestReview
   private unexposedAttempt?:string
   private readonly questions=new Map<string,{task:Exchange;version:number;note?:{storyId:string;observation:string;shortInterest?:string}}>()
@@ -118,7 +121,12 @@ export class Newsroom {
     return !!ref.eventId && !!this.events?.hasCheck(ref.eventId,ref.runId)
   }
 
-  attachLibrary(library:NonNullable<Newsroom['library']>) { this.library=library }
+  attachLibrary(library:NonNullable<Newsroom['library']>) {
+    this.unsubscribe?.()
+    this.library=library
+    this.unsubscribe=library.onMemoryChange(()=>this.interestReview?.delegation.cancel())
+  }
+  attachWorker(worker:Pick<MemoryWorker,'run'>) {this.worker=worker}
 
   personalize(sessionId:string,input:PersonalizationInput) {
     const {runId,action,purpose,offset,changes}=input
@@ -128,17 +136,39 @@ export class Newsroom {
     const fields=this.edition?.configuration?.fields
     if(!review || !this.library || review.version!==this.library.ticket() || !fields) return {status:'unavailable'}
     if(!review.ready) return {status:'discover_first'}
-    if(action==='report' && changes) return this.library.report(review,changes)
-    if(action!=='review') throw new Error('Use review or report.')
+    const delegation=review.delegation
+    const library=this.library
+    if(delegation.ownsReview && (action==='report' || purpose==='learn')) return {status:'busy'}
+    if(action==='report') return library.report(review,changes ?? [],input.reviewed)
     const tracked=this.events?.followedIds() ?? []
+    if(action==='delegate') {
+      if(delegation.receipt) return delegation.receipt
+      if(review.submitted) return {status:'busy'}
+      if(!this.worker || this.edition?.environment?.delegate===false) return {status:'unavailable'}
+      const pending=library.notice(review,fields)
+      if(!pending.observations && !pending.interests) return {status:'nothing_due'}
+      // A delegated batch can only cite the material the worker itself gets.
+      review.resetOffers()
+      const page=library.review(review,0,fields,tracked)
+      this.unexposedAttempt=undefined
+      return delegation.start(this.worker,sessionId,review,page,
+        ()=>this.interestReview===review && this.current(sessionId)===runId &&
+          !this.publishing.has(runId) && library.ticket()===review.version,
+        report=>library.report(review,report.changes,report.reviewed))
+    }
+    if(action!=='review') throw new Error('Use review, delegate or report.')
     if(purpose==='learn') {
       const page=this.library.review(review,offset ?? 0,fields,tracked)
       if(page.interests.length || page.evidence.length || page.history.length) this.unexposedAttempt=undefined
       return page
     }
-    const hints=this.library.hints(fields,tracked,review)
-    if(hints) this.unexposedAttempt=undefined
-    return {status:'ok',hints}
+    const hints=library.hints(fields,tracked,review)
+    const pending=library.notice(review,fields)
+    const due=!!(pending.observations || pending.interests)
+    if(hints || due) this.unexposedAttempt=undefined
+    return {status:'ok',hints,...(due && {pending,
+      ...(!delegation.receipt && !review.submitted && {guidance:'After selecting stories, delegate this review now with action delegate and runId. Keep reporting without waiting.'})}),
+      ...(delegation.receipt && {review:delegation.receipt})}
   }
 
   isLearningQuestion(sessionId:string,requestId:string) {
@@ -302,6 +332,7 @@ export class Newsroom {
     }
     const attempt=this.sourceAttempt
     const review=this.interestReview
+    review?.delegation.cancel()
     const write = (this.events ? this.events.transactPublication(record,save) : save()).then(() => {
       this.issues.unshift(record)
       attempt?.note(notes)
@@ -313,6 +344,11 @@ export class Newsroom {
       }
       this.notify()
       return record.id
+    },error=>{
+      // A rejected durable write can be retried by the same editor. Its
+      // previous report and reading permissions end with the failed write.
+      if(this.interestReview===review) this.interestReview=undefined
+      throw error
     }).finally(() => this.publishing.delete(runId))
     this.publishing.set(runId, write)
     return write
@@ -378,6 +414,7 @@ export class Newsroom {
     const job=this.edition
     if (!job || job.id!==id || !active(job) || this.publishing.has(id) || this.issues.some(i=>i.runId===id)) return
     job.status='failed'
+    this.interestReview?.delegation.cancel()
     job.error=describe(new Error(reason))
     if (job.sessionId) this.sessions.cancel(job.sessionId,job.attemptId ?? job.id)
     this.notify()
@@ -512,6 +549,7 @@ export class Newsroom {
       // next editor can replace this terminal job during the asynchronous flush.
       const saved=this.save(task)
       let learning:Promise<void>|undefined
+      review?.delegation.cancel()
       if(review && this.interestReview===review) this.interestReview=undefined
       if(attempt && this.sourceAttempt===attempt) {
         this.sourceAttempt=undefined
@@ -534,6 +572,7 @@ export class Newsroom {
       if (!accepted && active(task)) throw new Error('暂时无法停止，请查看关联会话。')
     }
     if (!active(task)) return
+    if(!isQuestion(task)) this.interestReview?.delegation.cancel()
     task.status = !isQuestion(task) && this.issues.some(i => i.runId === task.id) ? 'completed' : 'cancelled'
     task.endedAt = Date.now()
     const saved=this.save(task)
@@ -543,6 +582,8 @@ export class Newsroom {
 
   async close() {
     this.closed = true
+    this.unsubscribe?.()
+    this.interestReview?.delegation.cancel()
     this.notify()
     const job=this.edition
     if (job && active(job) && job.sessionId && !this.publishing.has(job.id)) {

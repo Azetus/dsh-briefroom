@@ -115,6 +115,11 @@ export class LibraryService {
   private readonly issues:()=>Published[]
   private readonly clock:()=>number
   private pending=Promise.resolve()
+  private readonly observers=new Set<()=>void>()
+  onMemoryChange(listener:()=>void) {
+    this.observers.add(listener)
+    return ()=>{this.observers.delete(listener)}
+  }
   constructor(domain:Domain,issues:()=>Published[],clock:()=>number=Date.now) {
     this.domain=domain
     this.issues=issues
@@ -135,7 +140,7 @@ export class LibraryService {
   private learning() {
     const stories=indexStories(this.issues())
     const data=readLearning(this.domain.table('interests').get('recent'),stories,this.clock())
-    return {stories,data,blocked:this.domain.global.get().excluded}
+    return {stories,data,blocked:this.domain.global.get().excluded,now:this.clock()}
   }
   private store(data:Learning) {
     return this.domain.table('interests').put('recent',prune(data,this.clock()))
@@ -169,8 +174,11 @@ export class LibraryService {
   review(review:InterestReview,offset:number,fields:SettingsFields,tracked:string[]) {
     return review.read(this.reviewed(review),offset,fields,tracked)
   }
-  report(review:InterestReview,changes:Change[]) {
-    return review.queue(this.reviewed(review),changes)
+  notice(review:InterestReview,fields:SettingsFields) {
+    return review.notice(this.reviewed(review),fields)
+  }
+  report(review:InterestReview,changes:Change[],reviewed?:string[]) {
+    return review.queue(this.reviewed(review),changes,reviewed)
   }
   commitReview(review:InterestReview,issue?:Published) {
     return this.serial(async()=>{
@@ -244,6 +252,7 @@ export class LibraryService {
         }
       }
       if(learning || !isDeepStrictEqual(current,prefs)) {
+        for(const listener of this.observers) listener()
         prefs.version++
         if(learning) await this.store(learning)
         await this.domain.global.set(prefs)

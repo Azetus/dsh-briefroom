@@ -278,3 +278,57 @@ test('原样建议、未知来源、没有语义观察或排除主题均不能�
     assert.deepEqual(f.read(f.attempt()).interests,[])
   }
 })
+test('显式处理按页记录，暂缓仍提示，回顾不为短期兴趣续期',async()=>{
+  const f=fixture(40)
+  for(let n=0;n<35;n++) await f.ask(n)
+  const a=f.attempt()
+  const {evidence}=f.read(a)
+  const pending=()=>f.library.notice(f.attempt(),defaults)
+  assert.deepEqual(pending(),{observations:35,interests:0})
+  assert.equal(f.library.notice(a,{...defaults,scope:'only',topics:['影视']}).observations,0)
+  f.library.report(a,[],evidence.slice(0,30).map(s=>s.id))
+  assert.equal(pending().observations,35)
+  await f.library.commitReview(a)
+  assert.equal(pending().observations,5)
+  const b=f.attempt()
+  const page=f.read(b)
+  assert.equal(page.evidence.length,5)
+  assert.throws(()=>f.library.report(b,[],[page.history[0].id]))
+  f.library.report(b,[{action:'create',topic,evidence:page.evidence.map(s=>s.id)}])
+  await f.library.commitReview(b)
+  const before=f.library.snapshot().interests.find(i=>i.topic===topic)!
+  assert.deepEqual(pending(),{observations:0,interests:0})
+  f.clock.at+=day
+  assert.deepEqual(pending(),{observations:0,interests:1})
+  const c=f.attempt()
+  f.library.report(c,[],[f.read(c).interests[0].id])
+  await f.library.commitReview(c)
+  assert.equal(pending().interests,0)
+  const after=f.library.snapshot().interests.find(i=>i.topic===topic)!
+  assert.equal(after.expiresAt,before.expiresAt)
+  assert.equal(after.lastReviewedAt,f.clock.at)
+})
+
+test('已关联的短期兴趣仍能首次复核，不能用自身或旧历史重复晋级',async()=>{
+  const f=fixture()
+  const note={origin:'manual' as const,observation:'询问消费设备上的显存要求',shortInterest:topic}
+  await f.library.answered(0,'s0',{...note,exchangeId:'q0'})
+  const a=f.attempt()
+  const {interests:[i],history:[s],pending}=f.read(a)
+  assert.deepEqual(pending,{observations:1,interests:1})
+  assert.throws(()=>f.library.report(a,[{action:'promote',id:i.id,version:i.version,evidence:[s.id]}]))
+  f.library.report(a,[],[i.id,s.id])
+  await f.library.commitReview(a)
+  f.clock.at+=day
+  await f.library.answered(0,'s1',{...note,exchangeId:'q1'})
+  const b=f.attempt()
+  const {interests:[active],history}=f.read(b)
+  const promote={action:'promote' as const,id:i.id,version:active.version}
+  assert.throws(()=>f.library.report(b,[{...promote,evidence:[s.id]}]))
+  const fresh=history.find(x=>x.pending)!
+  f.library.report(b,[{...promote,evidence:[fresh.id]}])
+  await f.library.commitReview(b)
+  assert.equal(f.library.snapshot().interests[0].stage,'long')
+  assert.equal(f.library.snapshot().interests[0].reasons.length,2)
+  assert.deepEqual(f.library.notice(f.attempt(),defaults),{observations:0,interests:0})
+})

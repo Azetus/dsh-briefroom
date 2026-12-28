@@ -97,6 +97,10 @@ export function readLearning(raw:MemoryRecord|undefined,stories:Catalog,now:numb
     const byId=new Map(data.signals.map(s=>[s.id,s]))
     for(const item of data.items) if(!item.stage) {
       const support=item.refs.flatMap(id=>{const s=byId.get(id);return s && s.at>now-lifetime?[s]:[]})
+      for(const id of [...item.refs,...item.against]){
+        const used=byId.get(id)
+        if(used) used.reviewedAt=used.at // Never offer P2's spent evidence as new.
+      }
       if(support.length) item.migratedUntil=Math.max(...support.map(s=>s.at))+lifetime
       item.corrected=support.some(s=>s.corrected)
       item.stage=item.corrected || previouslyEligible(support,stories)?'short':'observation'
