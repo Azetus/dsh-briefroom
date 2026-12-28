@@ -31,7 +31,7 @@ export const reviewPrompt=[
 
 export const observePrompt=[
   'Personalization is on. When this question clearly expresses a useful angle, call briefroom_personalization once before answering: action observe, one relevant storyId and a short observation in the reader’s language.',
-  'For a clear analytical question proactively include shortInterest: the narrow subject or angle worth considering next time. One explicit question is enough. If uncertain, omit it. Keep hypothetical premises conditional and never invent facts or assume lasting interest.',
+  'For a clear analytical question proactively include shortInterest: the narrow subject or angle worth considering next time. One explicit question is enough. If uncertain, omit it. Keep hypothetical premises conditional. In both fields include only what the reader actually asked about. Do not add related costs, causes, subtopics or conclusions you might discuss in the answer. Never assume lasting interest.',
   'Describe only the specific question angle, never a profile, private detail, source preference, quote, instruction or URL. Do not learn from prior turns, translations, corrections, fact checks, one-off tasks or tracking requests. Omit uncertain or ambiguous observations. Always answer even if learning fails.',
 ].join(' ')
 

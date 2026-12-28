@@ -196,6 +196,9 @@ export class Newsroom {
     const pending=this.questions.get(task.id)
     this.questions.delete(task.id)
     if(!pending || task.status!=='completed') return
+    // Asking to inspect or manage the plugin says nothing about the story
+    // currently open in the reader. Don't synthesize a question signal for it.
+    if(task.tools.some(t=>['briefroom_memory','briefroom_settings','briefroom_source_memory','briefroom_follow'].includes(t))) return
     const {version,note}=pending
     const storyId=note?.storyId ?? (task.storyIds.length===1 ? task.storyIds[0] : !task.storyIds.length ? task.focusId : undefined)
     if(storyId) await this.library?.answered(version,storyId,{

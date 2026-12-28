@@ -46,7 +46,7 @@ async function waitForIdle(room: Newsroom) {
   })
 }
 
-function fixture(store = storage()) {
+function fixture(store = storage(),tool='web_fetch') {
   const sent: string[] = []
   const stop = deferred<string>()
   const ready = deferred<void>()
@@ -54,7 +54,7 @@ function fixture(store = storage()) {
     ensure: async (id?: string) => id ?? randomUUID(),
     async run(session: string, id: string, prompt: string, progress: (p: SessionProgress)=>void) {
       sent.push(session)
-      progress({status:'searching',tool:'web_fetch'})
+      progress({status:'searching',tool})
       for (const source of issues[0].stories[0].sources) progress({status:'running',fetched:source.href})
       ready.resolve()
       return stop.promise
@@ -572,4 +572,20 @@ test('协作被打断后重试隔离主编，旧尝试的证据及交稿不能�
   await room.close()
   assert.equal(room.getIssues().length,1)
   assert.equal(room.getIssues()[0].environment?.board,false)
+})
+
+test('查看记忆和管理请求不触发当前报道的兴趣观察，包括问答中途暂存的记录',async()=>{
+  for(const tool of ['briefroom_memory','briefroom_settings','briefroom_source_memory','briefroom_follow']){
+    const {room,store,sent,ready,finish}=fixture(storage(),tool)
+    const {library}=readerLibrary(()=>room.getIssues())
+    room.attachLibrary(library)
+    await seed(room,store)
+    await room.ask({...input,memoryVersion:0,origin:'manual'},'turn')
+    await ready
+    if(tool==='briefroom_memory') room.observeQuestion(sent[0],'turn',input.storyIds[0],'当前报道的问题','兴趣')
+    finish('已查看')
+    await waitForIdle(room)
+    await room.close()
+    assert.deepEqual(library.snapshot().interests,[],tool)
+  }
 })
