@@ -143,7 +143,7 @@ function Draft({ reader, change, current, toggleId, choose, entries, submit, tra
         ? pending.status === 'approval' && pending.sessionId
           ? <button onClick={() => onOpen(pending.sessionId!)}>前往 DSH 确认 <ArrowUpRight size={13}/></button>
           : statusLabel(pending)
-        : waiting ? '正在发送问题…' : 'Enter 发送 · Shift + Enter 换行'}
+        : waiting ? '正在发送问题…' : <span className="br-key-hint">Enter 发送 · Shift + Enter 换行</span>}
       {!pending && <button onClick={transfer}>带到 DSH 草稿 <ArrowUpRight size={13}/></button>}
     </div>
   </section>

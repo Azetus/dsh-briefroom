@@ -253,10 +253,12 @@
   .br-room h2 { font-size:20px; }
   .br-dialog { border-radius:14px; }
 }
+@container briefroom (max-width: 435px) {
+  .br-wordmark svg { display:none; }
+}
 @container briefroom (max-width: 395px) {
   .br-mast { padding:0 8px; gap:3px; }
   .br-wordmark span { font-size:19px; }
-  .br-wordmark svg { display:none; }
   .br-mast nav .br-generate svg { display:none; }
   .br-heading h1 { font-size:15px; }
   .br-heading h1 svg { display:none; }
@@ -266,8 +268,27 @@
   .br-room :is(.br-more,.br-main) { padding:8px 10px; }
   .br-progress { gap:10px; }
 }
+@container briefroom (max-width: 360px) {
+  .br-mast { padding-inline:5px; }
+  .br-mast nav { gap:0; }
+  .br-mast nav .br-generate { font-size:0; width:34px; gap:0; padding:0; }
+  .br-mast nav .br-generate svg { display:block; width:18px; height:18px; }
+  .br-wordmark span { font-size:16px; }
+}
+@container briefroom (max-width: 315px) {
+  .br-wordmark span { font-size:0; }
+  .br-wordmark svg { display:block; }
+}
 @media (pointer:coarse) {
   .br-write textarea { font-size:max(16px,var(--dsh-content-font-size,14px)); }
+  .br-key-hint { display:none; }
+  .br-room :is(.br-mast nav button,.br-story-options button,.br-write button,.br-mode button,.br-responses button) {
+    min-height:44px; min-width:44px;
+  }
+  .br-room .br-write { align-items:center; }
+  .br-room .br-box .br-chips { flex-wrap:wrap; max-height:clamp(86px,14dvh,144px); overflow:auto; }
+  .br-room .br-chips button { min-height:36px; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+  .br-room .br-pick { min-height:48px; }
 }
 .br-welcome { max-width:520px; padding:clamp(54px,18vh,210px) 24px 40px; text-align:center; margin:auto; }
 .br-welcome .br-welcome-icon { display:grid; place-items:center; width:64px; height:64px; margin:0 auto 22px; color:var(--br-accent); background:var(--br-tint); border-radius:20px; }

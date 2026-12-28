@@ -22,11 +22,3 @@
 .br-t-actions > input:not([type="checkbox"]) { flex:1 1 125px; margin:0; }
 .br-tracker [role=alert] { color:var(--br-accent); }
 .br-tracker [role=status] { padding:9px 12px; border-radius:8px; background:var(--br-tint); }
-@container briefroom (max-width:435px) {
-  .br-mast .br-wordmark svg { display:none; }
-  .br-mast nav .br-generate { font-size:0; width:34px; gap:0; }
-}
-@container briefroom (max-width:355px) {
-  .br-mast .br-wordmark span { font-size:0; }
-  .br-mast .br-wordmark svg { display:block; }
-}
