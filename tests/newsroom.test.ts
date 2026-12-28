@@ -73,7 +73,7 @@ test('当前问答只能为可见报道暂记一条观察，完成后才落盘�
   room.attachLibrary(library)
   await seed(room,store)
   const storyId=input.storyIds[0]
-  const args={action:'observe',storyId,observation:'轨道与观测成本'}
+  const args={action:'observe',storyId,observation:'轨道与观测成本',shortInterest:'观测成本'}
   for(const text of ['https://example.com','@owner','隐私\n细节','a'.repeat(121)]) {
     assert(!personalizationSchema.safeParse({...args,observation:text}).success)
   }
@@ -94,6 +94,7 @@ test('当前问答只能为可见报道暂记一条观察，完成后才落盘�
   claim('turn')
   await assert.rejects(call({storyId:'foreign'}),/visible/)
   await assert.rejects(call({observation:input.question}),/quoting/)
+  await assert.rejects(call({shortInterest:input.question}),/quoting/)
   assert.deepEqual(await call(),{status:'pending_answer'})
   await call()
   await assert.rejects(call({observation:'不同'}),/one observation/)
@@ -101,7 +102,7 @@ test('当前问答只能为可见报道暂记一条观察，完成后才落盘�
   finish('回答完毕')
   await waitForIdle(room)
   await room.close()
-  assert.deepEqual(saved,[[0,storyId,{exchangeId:'turn',origin:'manual',observation:args.observation}]])
+  assert.deepEqual(saved,[[0,storyId,{exchangeId:'turn',origin:'manual',observation:args.observation,shortInterest:args.shortInterest}]])
   await assert.rejects(call(),/eligible/)
 })
 

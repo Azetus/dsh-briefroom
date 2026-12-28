@@ -243,3 +243,38 @@ test('一次最多 32 条，旧版本和批内冲突整批拒绝，300 条裁剪
   assert.equal(raw.signals.length,300)
   assert.equal(raw.items.length,0)
 })
+test('一次明确追问可以即时建立短期兴趣，同刻已开始的采编不能看见，过期后旧证据不复活',async()=>{
+  const f=fixture()
+  const started=f.library.beginReview('new')!
+  const note={exchangeId:'a',origin:'manual' as const,observation:'询问显存要求',shortInterest:'显存需求'}
+  for(const origin of ['manual','edited'] as const){
+    await f.library.answered(0,'s0',{...note,exchangeId:origin,origin})
+    await f.library.answered(0,'s0',{...note,exchangeId:origin,origin})
+  }
+  started.observe({...hit,hits:[...hit.hits]})
+  assert.equal(f.library.hints(defaults,[],started),'')
+  assert.deepEqual(f.read(started).interests,[])
+  const next=f.library.beginReview('new')!
+  assert(!next.ready)
+  next.observe({...hit,hits:[...hit.hits]})
+  assert.match(f.library.hints(defaults,[],next),/显存需求/)
+  const page=f.read(next)
+  assert.equal(page.interests.length,1)
+  assert.equal(page.history.length,2)
+  assert.equal(page.evidence.length,0)
+  f.clock.at+=7*day
+  assert.equal(f.library.hints(defaults),'')
+  assert.deepEqual(f.read(f.attempt()).evidence,[])
+  assert.deepEqual(f.library.snapshot().interests,[])
+})
+
+test('原样建议、未知来源、没有语义观察或排除主题均不能当轮建立兴趣',async()=>{
+  for(const kind of ['suggestion','unknown','empty','excluded'] as const) {
+    const f=fixture()
+    if(kind==='excluded')await f.library.memory({action:'exclude',version:0,topic:'航天'})
+    await f.library.answered(f.library.ticket()!,'s0',{exchangeId:'q',shortInterest:'航天',
+      origin:kind==='empty'||kind==='excluded'?'manual':kind,...(kind!=='empty' && {observation:'发射成本'})})
+    assert.equal(f.library.hints(defaults),'')
+    assert.deepEqual(f.read(f.attempt()).interests,[])
+  }
+})

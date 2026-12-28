@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import type { Published } from '../shared.ts'
 import type { SettingsFields } from '../settings.ts'
-import { fits,type Change,type InterestReview } from './interest-review.ts'
+import { fits,type Change,InterestReview } from './interest-review.ts'
 import type { LibraryData, MemoryData, ReadingProgress, SignalKind } from '../library.ts'
 import { appendEvidence,assignedTo,canonical,day,describeInterests,indexStories,memoryRecord,prune,readLearning,topic,
   type Learning,type MemoryRecord,type QuestionNote } from './interests.ts'
@@ -156,6 +156,15 @@ export class LibraryService {
   private reviewed(review:InterestReview) {
     if(!review.ready || this.ticket()!==review.version) throw new LibraryError(409,'个性化设置已更新，请核对最新内容后重试。')
     return this.learning()
+  }
+  beginReview(attemptId:string) {
+    const version=this.ticket()
+    if(version===undefined) return
+    try {
+      const review=new InterestReview(attemptId,version)
+      review.capture(this.learning().data,this.domain.global.get().saved.map(s=>s.storyId))
+      return review
+    } catch {return}
   }
   review(review:InterestReview,offset:number,fields:SettingsFields,tracked:string[]) {
     return review.read(this.reviewed(review),offset,fields,tracked)
@@ -316,7 +325,7 @@ export class LibraryService {
     const prefs=this.domain.global.get()
     if(!prefs.enabled) return ''
     const {data,stories}=this.learning()
-    const topics=describeInterests(data,stories,prefs.excluded).filter(i=>i.eligible &&
+    const topics=describeInterests(review?.visible(data) ?? data,stories,prefs.excluded).filter(i=>i.eligible &&
       (fits(fields,prefs.excluded,i.topic) || i.reasons.some(r=>{
         const {story}=stories.get(r.storyId)!
         return fits(fields,prefs.excluded,story.topic,story.title)
@@ -327,7 +336,7 @@ export class LibraryService {
       const seen=new Set(ignoreEventIds)
       const cutoff=Math.max(prefs.clearedAt,this.clock()-14*day)
       for(const {storyId,at,passive} of prefs.saved) {
-        if(passive || at<=cutoff) continue
+        if(passive || at<=cutoff || (review && !review.includesBookmark(storyId))) continue
         const story=stories.get(storyId)?.story
         if(!story?.eventId || seen.has(story.eventId) || !fits(fields,prefs.excluded,story.topic,story.title)) continue
         seen.add(story.eventId)

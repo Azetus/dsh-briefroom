@@ -37,11 +37,28 @@ export class InterestReview {
   private batch?:Change[]
   private readonly leads=new Set<string>()
   private suggested=false
+  private initial?:{signals:Set<string>;items:Set<string>;saved:Set<string>}
   readonly version:number
   readonly attemptId:string
   constructor(attemptId:string,version:number) {
     this.attemptId=attemptId
     this.version=version
+  }
+  // Use identities rather than timestamps. An answer can finish in the same
+  // millisecond as the edition starts. Never keep an old copy of private text.
+  capture(data:Learning,saved:string[]) {
+    this.initial={signals:new Set(data.signals.map(s=>s.id)),items:new Set(data.items.map(i=>key(i.id,i.version))),
+      saved:new Set(saved)}
+  }
+  includesBookmark(id:string){return this.initial?.saved.has(id) ?? true}
+  visible(data:Learning):Learning {
+    const initial=this.initial
+    if(!initial) return data
+    const items=data.items.filter(i=>initial.items.has(key(i.id,i.version)))
+    const owned=assignedTo(data)
+    const allowed=new Set(items.map(i=>i.id))
+    return {items,signals:data.signals.filter(s=>initial.signals.has(s.id) &&
+      (!owned.has(s.id) || allowed.has(owned.get(s.id)!)))}
   }
   observe(o:SourceObservation) {
     if(o.attemptId===this.attemptId && o.tool==='web_search' && o.outcome==='success' && o.hits?.length) this.discovered=true
@@ -59,6 +76,7 @@ export class InterestReview {
       {issueId:issue.id,at:issue.publishedAt,savedStories}].slice(-300)
   }
   read({data,stories,blocked}:ReviewContext,offset:number,fields:SettingsFields,tracked:string[]) {
+    data=this.visible(data)
     const used=assignedTo(data)
     const visible=(s:Evidence)=>{
       const entry=stories.get(s.storyId)!

@@ -11,7 +11,7 @@ import { checkOutcomes } from './event-plan.ts'
 import { trackingPrompt } from './tracking-prompt.ts'
 import type { LibraryService } from './library.ts'
 import { observePrompt,reviewPrompt,type PersonalizationInput } from './personalization.ts'
-import { InterestReview } from './interest-review.ts'
+import type { InterestReview } from './interest-review.ts'
 import type { SourceStore } from './source-store.ts'
 import { SourceAttempt } from './source-attempt.ts'
 import type { Contribution } from './source-notes.ts'
@@ -88,10 +88,10 @@ export class Newsroom {
   private readonly instance = randomUUID()
   private closed = false
   private events?:EventService
-  private library?:Pick<LibraryService,'hints'|'ticket'|'answered'|'review'|'report'|'commitReview'>
+  private library?:Pick<LibraryService,'beginReview'|'hints'|'ticket'|'answered'|'review'|'report'|'commitReview'>
   private interestReview?:InterestReview
   private unexposedAttempt?:string
-  private readonly questions=new Map<string,{task:Exchange;version:number;note?:{storyId:string;observation:string}}>()
+  private readonly questions=new Map<string,{task:Exchange;version:number;note?:{storyId:string;observation:string;shortInterest?:string}}>()
   private sources?:SourceStore
   private sourceAttempt?:SourceAttempt
   private plan?:EventPlan
@@ -148,17 +148,17 @@ export class Newsroom {
       && (pending.task.origin==='manual' || pending.task.origin==='edited')
   }
 
-  observeQuestion(sessionId:string,requestId:string,storyId:string,observation:string) {
+  observeQuestion(sessionId:string,requestId:string,storyId:string,observation:string,shortInterest?:string) {
     const pending=this.questions.get(requestId)
     if(!pending || !this.isLearningQuestion(sessionId,requestId)) throw new Error('No eligible question in this turn.')
     const {task}=pending
     const visible=task.storyIds.length ? task.storyIds.includes(storyId)
       : this.issues.find(i=>i.id===task.issueId)?.stories.some(s=>s.id===storyId)
-    if(!visible || observation===task.question.trim()) throw new Error('Use a visible story and summarize the angle without quoting the question.')
-    if(pending.note && (pending.note.storyId!==storyId || pending.note.observation!==observation)) {
+    if(!visible || observation===task.question.trim() || shortInterest===task.question.trim()) throw new Error('Use a visible story and summarize the angle without quoting the question.')
+    if(pending.note && (pending.note.storyId!==storyId || pending.note.observation!==observation || pending.note.shortInterest!==shortInterest)) {
       throw new Error('Only one observation per question.')
     }
-    pending.note={storyId,observation}
+    pending.note={storyId,observation,shortInterest}
     return {status:'pending_answer'}
   }
 
@@ -170,6 +170,7 @@ export class Newsroom {
     const storyId=note?.storyId ?? (task.storyIds.length===1 ? task.storyIds[0] : !task.storyIds.length ? task.focusId : undefined)
     if(storyId) await this.library?.answered(version,storyId,{
       exchangeId:task.id,origin:task.origin ?? 'unknown',...(note && {observation:note.observation}),
+      ...(note?.shortInterest && {shortInterest:note.shortInterest}),
     })
   }
 
@@ -397,8 +398,7 @@ export class Newsroom {
     this.edition = job
     this.plan=undefined
     this.unexposedAttempt=attemptId
-    const version=this.library?.ticket()
-    this.interestReview=version===undefined ? undefined : new InterestReview(attemptId,version)
+    this.interestReview=this.library?.beginReview(attemptId)
     this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId,this.hasEvidence,id=>this.eventFor(id))
     try { await this.save(job) }
     catch (error) { this.edition = previous; throw error }

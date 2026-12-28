@@ -44,7 +44,7 @@ export type MemoryRecord=z.infer<typeof memoryRecord>
 export type Evidence=z.infer<typeof evidence>
 export type Inference=z.infer<typeof inference>
 export type Learning=z.infer<typeof current>
-export type QuestionNote={exchangeId:string;origin:QuestionOrigin;observation?:string}
+export type QuestionNote={exchangeId:string;origin:QuestionOrigin;observation?:string;shortInterest?:string}
 export function indexStories(issues:Published[]) {
   return new Map(issues.flatMap(i=>i.stories.map(story=>[story.id,{story,issueId:i.id}] as const)))
 }
@@ -119,8 +119,21 @@ export function appendEvidence(data:Learning,entry:NonNullable<ReturnType<Catalo
   const exposure=data.exposures?.find(e=>e.issueId===issueId)
   const context=story.changeId || story.changeIds?.length ? 'tracked' :
     exposure?.savedStories.includes(story.id) ? 'saved_lead' : exposure ? 'suggestions_seen' : undefined
-  data.signals.push({id:randomUUID(),issueId,storyId:story.id,kind,topic:label,at,corrected:false,
-    ...(context && {context}),...note})
+  const {shortInterest,...detail}=note ?? {}
+  const row:Evidence={id:randomUUID(),issueId,storyId:story.id,kind,topic:label,at,corrected:false,
+    ...(context && {context}),...detail}
+  data.signals.push(row)
+  if(shortInterest && activeEvidence(row) && !excluded(blocked,shortInterest) &&
+     !data.signals.some(s=>s.corrected && canonical(s.topic)===canonical(shortInterest))){
+    const existing=data.items.find(i=>canonical(i.topic)===canonical(shortInterest))
+    if(!existing && data.items.length<60) {
+      data.items.push({id:randomUUID(),version:1,topic:shortInterest,stage:'short',refs:[row.id],against:[]})
+    } else if(existing?.stage==='short' && !existing.corrected && !existing.against.length) {
+      existing.refs.push(row.id)
+      existing.version++
+    }
+    // Long-term or disputed matches are left unassigned for the next review.
+  }
   return true
 }
 
