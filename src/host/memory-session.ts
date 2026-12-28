@@ -10,7 +10,7 @@ export interface ReviewTask {
   signal: AbortSignal
   prompt(): string | undefined
   claimed(): void
-  interrupted(): void
+  interrupted(pending: boolean): void
   ended?(): void
 }
 
@@ -128,6 +128,14 @@ export class MemorySession implements ReviewRunner {
       for (const id of sessionIds) this.detach(id)
     })
     host.on('session/event', (session, event) => {
+      if (event.type === 'turn/end') {
+        const requestId = this.retired.get(session.id)
+        if (requestId) {
+          const agent = host.agents.get(session.id)
+          if (agent) withdraw(agent, requestId)
+          this.retired.delete(session.id)
+        }
+      }
       if (event.type === 'agent-preset/selected' && event.data.agentPreset !== 'standard') this.detach(session.id)
     })
     // DSH restores an interrupted pre-step claim before announcing the Agent.
@@ -145,7 +153,7 @@ export class MemorySession implements ReviewRunner {
     this.retired.set(sessionId, requestId)
     if (agent) {
       withdraw(agent, requestId)
-      this.retired.delete(sessionId)
+      if (agent.status === 'idle') this.retired.delete(sessionId)
     }
   }
 
@@ -208,7 +216,11 @@ export class MemorySession implements ReviewRunner {
         if (!await this.valid(sessionId, task.environment.provider)) return 'stopped'
         signal.throwIfAborted()
         if (this.host.agents.get(sessionId) !== agent) return 'failed'
-        if (!busy(agent)) return await deliver(this.host, agent, task, route, signal)
+        if (!busy(agent)) {
+          const result = await deliver(this.host, agent, task, route, signal)
+          if (result === 'failed' && agent.status !== 'idle') this.retire(sessionId, task.requestId)
+          return result
+        }
       }
     } catch {
       return signal.aborted ? 'stopped' : 'failed'
@@ -229,7 +241,9 @@ async function deliver(host: Host, root: Agent, task: ReviewTask, route: Selecti
   let committed = false
   let recorded = false
   let hasReader = false
+  let steering = false
   let turnSignal: AbortSignal | undefined
+  let grace: ReturnType<typeof setTimeout> | undefined
   let revoked = false
   let closed = false
   let finish!: (outcome: Outcome) => void
@@ -238,6 +252,9 @@ async function deliver(host: Host, root: Agent, task: ReviewTask, route: Selecti
     if (revoked || owned === undefined) return
     revoked = true
     task.ended?.()
+    // Native cancellation may be acknowledged while a tool remains stuck.
+    // Release the manager without claiming a successful stop or retrying.
+    if (!closed) grace = setTimeout(() => end('failed'), 5000)
   }
   const end = (outcome: Outcome) => {
     if (closed) return
@@ -264,6 +281,12 @@ async function deliver(host: Host, root: Agent, task: ReviewTask, route: Selecti
     host.on('agent/inbox/inserted', ({ agent, message }) => {
       if (agent === root && !messageId && matches(message, requestId)) messageId = message.id
     }),
+    host.on('agent/inbox/discarded', ({ agent }) => {
+      if (agent === root && steering && !closed && !revoked && !root.inbox.nextStep.length) {
+        steering = false
+        task.interrupted(false)
+      }
+    }),
     host.on('agent/inbox/claimed', ({ agent, message, turn }) => {
       if (closed || revoked || agent !== root || turn !== openTurn) return
       if (owned === undefined && message.id === messageId && matches(message, requestId)) {
@@ -274,7 +297,13 @@ async function deliver(host: Host, root: Agent, task: ReviewTask, route: Selecti
         task.claimed()
       } else {
         hasReader = true
-        if (turn === owned) task.interrupted()
+        if (turn !== owned) return
+        // An owner can steer this review. Other sources may continue their
+        // own conversation but cannot inherit the automatic review grant.
+        const { kind, principal, rpcId } = message.source
+        if (kind !== 'user' || principal !== undefined || !rpcId || rpcId === requestId) return end('stopped')
+        steering = root.inbox.nextStep.length > 0
+        task.interrupted(steering)
       }
     }),
     host.on('session/event', (session, event) => {
@@ -286,7 +315,8 @@ async function deliver(host: Host, root: Agent, task: ReviewTask, route: Selecti
       }
       if (owned === undefined || openTurn !== owned) return
       if (!revoked && event.type === 'agent/inbox/spliced' && event.data.target === 'next-step' && event.data.inserted.length) {
-        task.interrupted()
+        steering = true
+        task.interrupted(true)
       } else if (event.type === 'user/message' && event.data.id === messageId && matches(event.data, requestId)) {
         committed = true
       } else if (event.type === 'assistant/message' && event.data.turn === owned) {
@@ -340,6 +370,7 @@ async function deliver(host: Host, root: Agent, task: ReviewTask, route: Selecti
     })
     return await Promise.race([done, root.whenIdle().then((): Outcome => revoked ? 'stopped' : 'failed')])
   } finally {
+    clearTimeout(grace)
     signal.removeEventListener('abort', abort)
     turnSignal?.removeEventListener('abort', revoke)
     for (const off of offs) off()

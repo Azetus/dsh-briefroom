@@ -123,7 +123,7 @@ function fixture() {
     environment: { provider: 'edition', model: 'main', effort: 'high', delegate: true, board: true },
     prompt() { events.push('snapshot'); return 'review' },
     claimed() { events.push('claimed') },
-    interrupted() { events.push('refresh') },
+    interrupted(pending) { events.push(pending ? 'pause' : 'refresh') },
     ended() { events.push('ended') },
   }
   async function step() {
@@ -207,11 +207,11 @@ test('引导进入 next-step 立即阻止旧提交，认领后保留用户回合
   const result = f.runner.run(f.task)
   await tick()
   f.insert(user('correct'), 'next-step')
-  assert.equal(f.events.at(-1), 'refresh')
+  assert.equal(f.events.at(-1), 'pause')
   f.claim(f.steer.shift()!)
   f.stop.abort()
   assert.equal(await result, 'stopped')
-  assert.deepEqual(f.events, ['snapshot', 'send', 'claimed', 'refresh', 'refresh', 'ended'])
+  assert.deepEqual(f.events, ['snapshot', 'send', 'claimed', 'pause', 'refresh', 'ended'])
   assert.equal(f.agent.status, 'running')
   f.end()
 })
@@ -356,4 +356,53 @@ test('仅阻止 P3 保留 UUID 的旧专员子会话恢复，不拦截普通根�
   created(legacy, undefined)
   created(legacy + '-copy', 'subagent')
   created('briefroom-memory-user', 'subagent')
+})
+
+test('非所有者和其他智能体的中途消息撤销自动回顾权限，不停止它们的原生回合', async () => {
+  for (const source of [
+    { kind: 'user', rpcId: 'x', principal: 'guest' },
+    { kind: 'agent-message', rpcId: 'child' },
+    automatic.source,
+  ]) {
+    const f = fixture()
+    const result = f.runner.run(f.task)
+    await tick()
+    f.insert({ id: 'external', source }, 'next-step')
+    f.claim(f.steer.shift()!)
+    assert.equal(await result, 'stopped')
+    assert.deepEqual(f.events.slice(-2), ['pause', 'ended'])
+    assert.equal(f.agent.status, 'running')
+    f.end()
+  }
+})
+
+test('仅收到取消受理时有界等待，失败收尾后仍精准撤回迟到的自动消息', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fixture()
+  f.host.sessionController.cancel = () => { f.events.push('accepted') }
+  const running = f.runner.run(f.task)
+  await tick()
+  f.stop.abort()
+  t.mock.timers.tick(5000)
+  assert.equal(await running, 'failed')
+  assert.equal(f.agent.status, 'running')
+  f.insert(automatic)
+  f.insert(user('pending'))
+  f.end('aborted')
+  assert.deepEqual(f.queue, [user('pending')])
+})
+
+test('撤回未送达的引导后可刷新，用户的排队消息不受影响', async () => {
+  const f = fixture()
+  const running = f.runner.run(f.task)
+  await tick()
+  f.insert(user('next'))
+  f.insert(user('withdrawn'), 'next-step')
+  f.agent.inbox.remove('withdrawn')
+  assert.deepEqual(f.events.slice(-2), ['pause', 'refresh'])
+  f.reply()
+  f.end()
+  assert.equal(await running, 'completed')
+  assert.equal(f.agent.status, 'running')
+  f.end()
 })

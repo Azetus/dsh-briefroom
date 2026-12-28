@@ -43,7 +43,7 @@ function fixture(preference?:string) {
       execute:()=>tool.execute(args,exec),
     }
   }
-  const event=(type:string)=>handlers.get('session/event')!(agent.session,{type})
+  const event=(type:string,data?:object)=>handlers.get('session/event')!(agent.session,{type,data})
   const result=(name:string)=>handlers.get('tools/result')!({name,agent})
   return {agent,claim,call,event,result,tool,service,plan}
 }
@@ -153,5 +153,23 @@ test('Host uses the DSH language for denial and fallback approval, while keeping
   for (const reason of Object.values(change.displayReason!)) {
     assert.ok(reason.includes(text))
     assert.ok(!reason.includes(quote))
+  }
+})
+
+test('审批期间插话立即作废旧授权，排队到下个回合的指令不提前生效',async()=>{
+  for(const target of ['next-step','next-turn']){
+    const {claim,call,event,service}=fixture()
+    claim()
+    const partial=call({...edit,quote:quote.slice(0,-1)})
+    assert.equal((await partial.gate()).kind,'ask')
+    event('agent/inbox/spliced',{target,inserted:[{source:{kind:'user',rpcId:'new'}}]})
+    if(target==='next-step'){
+      await assert.rejects(partial.execute())
+      assert.equal((await call().gate()).kind,'deny')
+      assert.equal(service.version,0)
+    }else{
+      assert.equal((await partial.execute()).status,'saved')
+      assert.equal(service.version,1)
+    }
   }
 })

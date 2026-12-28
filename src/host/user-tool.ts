@@ -94,6 +94,12 @@ export function registerUserTool(ctx:Context,room:Pick<Newsroom,'settingsRequest
   const requests = new Map<string,Request>()
   host.on('session/event',(session,event)=>{
     if (event.type==='turn/start' || event.type==='turn/end') requests.delete(session.id)
+    // Steering is queued before it is claimed. Invalidate an outstanding
+    // approval now; grant nothing until the new reader message is claimed.
+    if(event.type==='agent/inbox/spliced') {
+      const data=(event as {data?:{target:string;inserted:Input[]}}).data
+      if(data?.target==='next-step' && data.inserted?.some(m=>m.source.kind==='user')) requests.delete(session.id)
+    }
   })
   host.on('agent/inbox/claimed',({agent,message})=>{
     const {source,content} = message
