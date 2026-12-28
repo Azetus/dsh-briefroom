@@ -1,0 +1,56 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { SourceAttempt } from '../src/host/source-attempt.ts'
+import { trackingPrompt } from '../src/host/tracking-prompt.ts'
+import { researchSchema } from '../src/host/source-query.ts'
+import { FixtureTable,sample } from './source-fixtures.ts'
+
+const href='https://news.example/story'
+const channel={name:'News Media',canonicalUrl:'https://news.example/'}
+const lookup=researchSchema.parse({action:'lookup',runId:'two',leadUrl:href,sourceHint:channel,event:'market data',purpose:'verify'})
+async function editions(){
+  const store=await new FixtureTable().open()
+  const a=new SourceAttempt(store,'one','attempt')
+  a.observe(sample({url:href}))
+  a.note([{href,channel,insight:'Article excerpt only.',storyId:'first',topic:'market',method:{
+    when:'claim',compare:'original',against:'filing',
+  }}])
+  await a.finish()
+  const b=new SourceAttempt(store,'two','next')
+  return {store,b}
+}
+test('自由发现看不到具体渠道，当前搜索线索解锁查询，未读原链不能解锁',async()=>{
+  const {b,store}=await editions()
+  assert.doesNotMatch(b.prompt(),/News Media|news\.example|Article excerpt/)
+  assert.match(b.prompt(),/compare the original/)
+  assert.throws(()=>b.research(lookup))
+  assert.throws(()=>b.research({...lookup,leadUrl:undefined}))
+  b.observe(sample({attemptId:'next',tool:'web_search',hits:[{url:href,position:2}]}))
+  assert.throws(()=>b.research({...lookup,leadUrl:'https://news.example/unread'}))
+  const result=b.research(lookup)
+  assert.equal(result.results?.[0]?.sourceId,store.state.channels[0].id)
+  assert.equal(result.results?.[0].insights[0],'Article excerpt only.')
+  assert.throws(()=>b.research({...lookup,eventId:'fake'}))
+  assert.throws(()=>b.research({...lookup,action:'report',note:{href:'https://unknown.example/',channel}}))
+  b.research({...lookup,action:'report',note:{href,channel}})
+  await b.finish()
+  assert.equal(store.state.channels.length,1)
+  assert.equal(store.state.channels[0].visits.find(v=>v.runId==='two')?.revisited,undefined)
+  assert.equal(store.state.channels[0].visits.length,2)
+})
+
+test('待刊首轮只给变化摘要和标识，显式要求不变；关闭再开启不能恢复旧尝试',async()=>{
+  const prompt=trackingPrompt({checks:[],pending:[{
+    eventId:'topic',name:'follow https://reader.example/',changeId:'update',summary:'headline',kind:'met',sources:[href],
+  }]})
+  assert.doesNotMatch(prompt,/news\.example/)
+  assert.match(prompt,/reader\.example/)
+  assert.match(prompt,/update/)
+  const {b,store}=await editions()
+  const input={...lookup,eventId:'topic',leadUrl:undefined}
+  assert.equal(b.research(input,'market data').results?.length,1)
+  await store.update(s=>{s.enabled=false;s.generation++})
+  assert.equal(b.prompt(),'')
+  await store.update(s=>{s.enabled=true})
+  assert.equal(b.research(input,'market data').status,'unavailable')
+})

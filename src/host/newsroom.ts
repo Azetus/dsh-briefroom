@@ -13,6 +13,8 @@ import type { SourceStore } from './source-store.ts'
 import { SourceAttempt } from './source-attempt.ts'
 import type { Contribution } from './source-notes.ts'
 import type { Reference } from './source-learning.ts'
+import type { ResearchInput } from './source-query.ts'
+import type { EventPlan } from '../events.ts'
 import { outputLanguage, writing, writingLanguage } from '../languages.ts'
 
 type SessionRunner = Pick<BriefroomSessions, 'ensure' | 'run' | 'cancel' | 'recover'>
@@ -83,8 +85,21 @@ export class Newsroom {
   private library?:Pick<LibraryService,'hints'>
   private sources?:SourceStore
   private sourceAttempt?:SourceAttempt
+  private plan?:EventPlan
 
   attachSources(store:SourceStore) { this.sources=store }
+  research(sessionId:string,input:ResearchInput) {
+    const {runId,eventId}=input
+    if(!sessionId || this.current(sessionId)!==runId || this.publishing.has(runId) ||
+      this.issues.some(issue=>issue.runId===runId)) throw new Error('Only the current lead can investigate before publication.')
+    if(input.action==='pending') {
+      const change=this.plan?.pending.find(p=>p.eventId===eventId && p.changeId===input.changeId)
+      if(!change) throw new Error('Unknown pending change in this assignment.')
+      return {historical:true,sources:[...change.sources]}
+    }
+    const assigned=this.plan && [...this.plan.checks,...this.plan.pending].find(p=>p.eventId===eventId)
+    return this.sourceAttempt?.research(input,assigned?.name) ?? {status:'unavailable'}
+  }
   hasEvidence=(ref:Reference)=>{
     if(ref.storyId) return !!this.issues.find(i=>i.runId===ref.runId)?.stories.some(s=>s.id===ref.storyId)
     return !!ref.eventId && !!this.events?.hasCheck(ref.eventId,ref.runId)
@@ -301,7 +316,8 @@ export class Newsroom {
     const job: Job = {id:runId, attemptId, configuration, status:'starting', tools:[], startedAt:Date.now(), sessionId,
       ...(instructions ? {instructions} : {})}
     this.edition = job
-    this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId)
+    this.plan=undefined
+    this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId,this.hasEvidence)
     try { await this.save(job) }
     catch (error) { this.edition = previous; throw error }
     const now = new Date(job.startedAt)
@@ -352,9 +368,10 @@ export class Newsroom {
       const render=(environment:EditionEnvironment)=>{
         const configuration=task.configuration!
         const plan=this.events?.plan(task.id,configuration.coverage?.map(c=>c.slotId) ?? configuration.slotId,configuration.fields)
+        if(this.edition===task) this.plan=plan
         const tracked=this.events?.followedIds()
         return [this.prompt(task.id,task.instructions,configuration.fields,environment,configuration.coverage),
-          trackingPrompt(plan),this.library?.hints(configuration.fields,tracked)].filter(Boolean).join('\n')
+          trackingPrompt(plan),this.library?.hints(configuration.fields,tracked),attempt?.prompt()].filter(Boolean).join('\n')
       }
       const result = await this.sessions.run(task.sessionId,task.attemptId ?? task.id,prompt, progress => {
         if (!active(task) || this.closed || (!isQuestion(task) && task!==this.edition)) return

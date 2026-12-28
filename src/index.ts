@@ -19,6 +19,7 @@ import { openLibrary } from './host/library.ts'
 import { registerMemory } from './host/memory.ts'
 import { hostLocale } from './host/locale.ts'
 import { openSourceStore } from './host/source-store.ts'
+import { registerResearch } from './host/source-query.ts'
 
 export const name = 'briefroom'
 export const inject = ['skills']
@@ -79,6 +80,7 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
     registerTracking(ctx,events,room,settings)
   }
   registerEditor(ctx,room)
+  registerResearch(ctx,room)
   if (library) {
     room.attachLibrary(library)
     registerMemory(ctx,library,room)

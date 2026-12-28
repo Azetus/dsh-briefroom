@@ -11,7 +11,7 @@ function support(items:Insight[],text:string,visits:string[]) {
   else items.unshift({id:randomUUID(),text,visits})
 }
 
-export function learnBatch(state:SourceState,captured:Captured[],contributions:Contribution[],suggested:Set<string>) {
+export function learnBatch(state:SourceState,captured:Captured[],contributions:Contribution[],suggested:Set<string>,discovered:Set<string>) {
   const index=new ChannelIndex(state.channels)
   const byUrl=new Map<string,Visit[]>()
   for(const {visit,lead} of captured) {
@@ -48,7 +48,7 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
     if(!channel || matches.some(v=>assigned.has(v.id) && !channel.visits.includes(v))) continue
     for(const v of matches) {
       if(assigned.has(v.id)) continue
-      if(suggested.has(channel.id)) v.revisited=true
+      if(suggested.has(channel.id) && !discovered.has(v.id)) v.revisited=true
       channel.visits.push(v)
       assigned.add(v.id)
     }
