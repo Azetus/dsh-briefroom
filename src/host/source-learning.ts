@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { ChannelIndex } from './source-identity.ts'
 import { tacticText,type Contribution } from './source-notes.ts'
-import { webKey,type Captured,type Insight,type SourceState,type Visit } from './source-store.ts'
-import { prune,type SourceStore } from './source-store.ts'
+import { prune,webKey,type Captured,type Insight,type SourceState,type Visit,type SourceStore } from './source-store.ts'
 import type { SourceData,SourceEvidence,SourceInsight } from '../sources.ts'
 
 function support(items:Insight[],text:string,visits:string[]) {
@@ -14,20 +13,24 @@ function support(items:Insight[],text:string,visits:string[]) {
 export function learnBatch(state:SourceState,captured:Captured[],contributions:Contribution[],suggested:Set<string>,discovered:Set<string>) {
   const index=new ChannelIndex(state.channels)
   const byUrl=new Map<string,Visit[]>()
-  for(const {visit,lead} of captured) {
-    if(!lead) continue
-    const visits=byUrl.get(lead) ?? []
+  for(const {visit,lead,failedUrl} of captured) {
+    const key=lead ?? failedUrl
+    if(!key) continue
+    const visits=byUrl.get(key) ?? []
     visits.push(visit)
-    byUrl.set(lead,visits)
+    byUrl.set(key,visits)
   }
   const assigned=new Set<string>()
+  const owners=new Map<string,string>()
   const seen=new Set<string>()
   for(const note of contributions) {
     const url=webKey(note.href)
     if(!url) continue
     const matches=byUrl.get(url)
     if(!matches?.length) continue
-    const pages=matches.filter(v=>v.tool==='web_fetch')
+    const successes=matches.filter(v=>v.outcome==='success')
+    if(!successes.length) continue
+    const pages=successes.filter(v=>v.tool==='web_fetch')
     const cited=!!(note.storyId || note.eventId)
     if(cited && !pages.length) continue
     const keys=JSON.stringify([note.storyId,note.eventId,url])
@@ -35,7 +38,9 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
     seen.add(keys)
     // One adoption per article and URL. Multiple successful fetches are
     // the candidate set; never attribute adoption to each contributor.
-    const basis=pages.length?pages:matches
+    // Keep a single adoption anchor on the newest candidate, so clipping
+    // the observation window cannot discard the link but retain its lesson.
+    const basis=(pages.length?pages:successes).sort((a,b)=>b.at-a.at)
     const first=basis[0]
     if(cited) {
       const ref={runId:first.runId,...(note.storyId && {storyId:note.storyId}),
@@ -44,8 +49,12 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
       first.refs.push(ref)
     }
     if(!note.channel) continue
-    const channel=index.resolve(state,note.channel,first.host,first.at)
-    if(!channel || matches.some(v=>assigned.has(v.id) && !channel.visits.includes(v))) continue
+    const owner=owners.get(url)
+    if(owner && note.channel.sourceId && note.channel.sourceId!==owner) continue
+    const hint=owner ? {...note.channel,sourceId:owner} : note.channel
+    const channel=index.resolve(state,hint,first.host,first.at)
+    if(!channel) continue
+    owners.set(url,channel.id)
     for(const v of matches) {
       if(assigned.has(v.id)) continue
       if(suggested.has(channel.id) && !discovered.has(v.id)) v.revisited=true
@@ -53,7 +62,7 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
       assigned.add(v.id)
     }
     if(note.topic) channel.topics=Array.from(new Set([note.topic,...channel.topics])).slice(0,12)
-    const ids=basis.map(v=>v.id)
+    const ids=[first.id]
     // Search hits alone can teach where to find a lead, not how a page reads.
     if(note.insight && pages.length) support(channel.insights,note.insight,ids)
     if(note.method && note.method.compare!==note.method.against && pages.length &&

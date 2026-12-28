@@ -63,7 +63,7 @@ function page(value?:string) {
 export function fingerprint(...parts:(string|number)[]) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('base64url').slice(0,24)
 }
-export interface Captured {visit:Visit;lead?:string}
+export interface Captured {visit:Visit;lead?:string;failedUrl?:string}
 export function project(runId:string,o:SourceObservation):Captured[] {
   const items=o.tool==='web_search' && o.hits?.length ? o.hits : [undefined]
   return items.map(hit=>{
@@ -83,13 +83,19 @@ export function project(runId:string,o:SourceObservation):Captured[] {
       ...(o.truncated!==undefined && {truncated:o.truncated}),
       ...(o.errorCode && /^[A-Z0-9_-]{1,64}$/.test(o.errorCode) && {errorCode:o.errorCode}),
     }
-    return {visit,lead}
+    // A failed fetch can be grouped with an independently identified article,
+    // but it can never unlock research or count as a read.
+    const failedUrl=o.tool==='web_fetch' && !lead && raw ? webKey(raw) : undefined
+    return {visit,lead,failedUrl}
   })
 }
 
 function recent(visits:Visit[],now:number,max:number) {
-  return visits.filter(v=>v.at<=now+day && now-v.at<day*(v.outcome==='success'?90:14))
+  const kept=visits.filter(v=>v.at<=now+day && now-v.at<day*(v.outcome==='success'?90:14))
     .sort((a,b)=>b.at-a.at).slice(0,max)
+  const remaining=new Set(kept.map(v=>v.id))
+  for(const v of kept) for(const ref of v.refs) ref.candidates=ref.candidates.filter(id=>remaining.has(id))
+  return kept
 }
 
 export function supported(items:Insight[],evidence:Map<string,Visit>,max:number) {

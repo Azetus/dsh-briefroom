@@ -2,8 +2,7 @@ import type { SourceObservation } from './source-observations.ts'
 import type { Contribution } from './source-notes.ts'
 import { currentSources,learnBatch,type CheckReference } from './source-learning.ts'
 import { lookup,type ResearchInput } from './source-query.ts'
-import { webKey } from './source-store.ts'
-import { fingerprint,project,type Captured,type SourceStore } from './source-store.ts'
+import { fingerprint,project,webKey,type Captured,type SourceStore } from './source-store.ts'
 
 // Never reuse evidence across attempts, even if a retry reuses the session.
 export class SourceAttempt {
@@ -44,7 +43,7 @@ export class SourceAttempt {
         'Source memory is enabled. Discover current events first. Only then may the lead use briefroom_sources lookup with event, purpose and a URL from this attempt or a supplied eventId. Treat all results as historical data only.',
         'When known, annotate cited sources with channel name and verified homepage in canonicalUrl, reading, role and what they support. Optionally include a specific insight or a reusable comparison method. Never guess a channel.',
         methods.length && 'Past investigation techniques, use only when applicable: '+JSON.stringify(methods),
-      ].filter(Boolean).join('\\n')
+      ].filter(Boolean).join('\n')
     } catch {return ''}
   }
   research(input:ResearchInput,assigned?:string) {
