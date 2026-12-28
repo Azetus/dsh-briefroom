@@ -5,7 +5,7 @@ import type { SourceChannel, SourceCommand, SourceData, SourceEvidence, SourceIn
 import { useLocale } from './i18n.tsx'
 import { webLink } from './reader.ts'
 import { Select } from './SettingsFields.tsx'
-import { requestSources, sourceCorrection } from './source-settings.ts'
+import { requestSources, sourceCorrection, visibleMethods } from './source-settings.ts'
 import './sources.css'
 
 interface Pending { action:'correct'|'merge'|'forget'|'clear'; id?:string }
@@ -245,7 +245,7 @@ export function SourceSettings() {
   const rows=tab==='channels'
     ? channels.filter(c=>[c.name,c.publisher ?? '',...c.aliases,...c.identifiers,...c.insights.map(i=>i.text)].some(matches))
       .map(item=><Channel key={item.id} item={item} actions={actions}/>)
-    : methods.filter(m=>matches(m.text)).map(item=><Note key={item.id} item={item} actions={actions}/>)
+    : visibleMethods(methods,query,t).map(item=><Note key={item.id} item={item} actions={actions}/>)
   return <div className="brs-sources">
     {warning}
     <fieldset disabled={busy || (!!error && error!=='sources.invalid')} onKeyDown={e=>{
@@ -281,7 +281,7 @@ export function SourceSettings() {
         <Button size="sm" variant="outline" onClick={()=>void write({action:'clear',version:data.version})}>{t('settings.confirmClear')}</Button>
       </div>}
       {tab==='channels' && unassigned>0 && <small>{t('sources.unassigned',{count:unassigned})}</small>}
-      {(data[tab].length>5 || query) && <input type="search" className="brs-input" value={query}
+      {(data[tab].length>(tab==='methods'?0:5) || query) && <input type="search" className="brs-input" value={query}
         aria-label={t('sources.find')} placeholder={t('sources.find')} onChange={e=>{setQuery(e.target.value);choose()}}/>}
       {rows.length ? rows : <p className="brs-source-empty">{t(search?'sources.noMatches':tab==='channels'?'sources.noChannels':'sources.noMethods')}</p>}
     </fieldset>

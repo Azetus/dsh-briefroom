@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { ChannelIndex } from './source-identity.ts'
-import { tacticText,type Contribution } from './source-notes.ts'
+import { tacticText,type Contribution,type Tactic } from './source-notes.ts'
 import { prune,webKey,type Captured,type Insight,type SourceState,type Visit,type SourceStore } from './source-store.ts'
 import type { SourceData,SourceEvidence,SourceInsight } from '../sources.ts'
 
-function support(items:Insight[],text:string,visits:string[]) {
+function support(items:Insight[],text:string,visits:string[],method?:Tactic) {
   const item=items.find(i=>i.text===text)
-  if(item) item.visits.push(...visits)
-  else items.unshift({id:randomUUID(),text,visits})
+  if(item) {
+    item.visits.push(...visits)
+    if(method) item.method=method
+  } else items.unshift({id:randomUUID(),text,visits,...(method && {method})})
 }
 
 export function learnBatch(state:SourceState,captured:Captured[],contributions:Contribution[],suggested:Set<string>,discovered:Set<string>) {
@@ -67,7 +69,7 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
     if(note.insight && pages.length) support(channel.insights,note.insight,ids)
     if(note.method && note.method.compare!==note.method.against && pages.length &&
       note.reading!=='title' && note.reading!=='blocked') {
-      support(state.methods,tacticText(note.method),ids)
+      support(state.methods,tacticText(note.method),ids,note.method)
     }
   }
   for(const {visit} of captured) if(!assigned.has(visit.id)) state.unassigned.push(visit)
@@ -101,9 +103,9 @@ export function sourceView(store:SourceStore,exists:CheckReference):SourceData {
   })
   const records=new Map(state.channels.flatMap(c=>c.visits).map(v=>[v.id,evidence(v)]))
   function insights(items:Insight[]):SourceInsight[] {
-    return items.flatMap(({id,text,visits})=>{
+    return items.flatMap(({id,text,visits,method})=>{
       const matches=visits.flatMap(key=>records.get(key) ?? [])
-      return matches.length ? [{id,text,at:matches[0].at,evidence:matches}] : []
+      return matches.length ? [{id,text,at:matches[0].at,evidence:matches,...(method && {method})}] : []
     })
   }
   const channels=state.channels.map(c=>({

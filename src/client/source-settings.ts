@@ -1,5 +1,22 @@
-import type { SourceCommand, SourceData } from '../sources.ts'
+import type { SourceCommand, SourceData, SourceInsight } from '../sources.ts'
+import { dictionaries, type Translate } from './dictionaries.ts'
 import { webLink } from './reader.ts'
+
+// Format only the host's structured methods. Keep authored channel notes and
+// legacy records intact, including when a newer host sends an unknown enum.
+export function visibleMethods(methods:SourceInsight[], query:string, t:Translate) {
+  const term=query.trim().toLowerCase()
+  return methods.map(item=>{
+    const {method}=item
+    if(!method) return item
+    const when='sources.tactic.when.'+method.when
+    const compare='sources.tactic.evidence.'+method.compare
+    const against='sources.tactic.evidence.'+method.against
+    if(![when,compare,against].every(key=>Object.hasOwn(dictionaries.en,key))) return item
+    const text=t('sources.tactic.format',{when:t(when),compare:t(compare),against:t(against)})
+    return {...item,text}
+  }).filter(item=>item.text.toLowerCase().includes(term))
+}
 
 export function sourceCorrection(id:string,version:number,form:FormData,active:boolean):SourceCommand | undefined {
   const read=(key:string)=>String(form.get(key) ?? '').trim()

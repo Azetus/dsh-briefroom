@@ -15,6 +15,7 @@ export interface SourceEvidence {
 export interface SourceInsight {
   id:string
   text:string
+  method?:{when:string;compare:string;against:string}
   at:number
   evidence:SourceEvidence[]
 }

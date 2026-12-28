@@ -16,7 +16,8 @@ const visitSchema=z.object({
   textLength:int.optional(),errorCode:str.optional(),refs:z.array(ref),
   revisited:z.boolean().optional(),
 })
-const insightSchema=z.object({id:str,text:str,visits:z.array(str)})
+const insightSchema=z.object({id:str,text:str,visits:z.array(str),
+  method:z.object({when:str,compare:str,against:str}).optional()})
 const channelSchema=z.object({
   id:str,name:str,publisher:str.optional(),kind:str.optional(),inactive:z.boolean(),at:int,
   aliases:z.array(str),identifiers:z.array(str),account:str.optional(),topics:z.array(str),

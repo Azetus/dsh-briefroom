@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { requestSources, sourceCorrection } from '../src/client/source-settings.ts'
-import { dictionaries } from '../src/client/dictionaries.ts'
+import { requestSources, sourceCorrection, visibleMethods } from '../src/client/source-settings.ts'
+import { dictionaries, type Translate } from '../src/client/dictionaries.ts'
+import { tactic, tacticText } from '../src/host/source-notes.ts'
 
 test('渠道修正保留版本和主页路径，清空发布主体、去重别名并停用',()=>{
   const form=new FormData()
@@ -56,4 +57,27 @@ test('工具观察结果与身份操作的动态标签在八种语言下均可�
     }
     assert.ok(dict['settings.sources'])
   }
+})
+
+test('通用方法按当前界面语言显示与搜索，旧格式、未知枚举保留原文',()=>{
+  const method={when:'claim',compare:'transcript',against:'coverage'} as const
+  const original={id:'i',at:123,evidence:[],text:tacticText(method),method}
+  const displayed=new Set<string>()
+  for(const dict of Object.values(dictionaries)){
+    const t:Translate=(key,vars)=>(dict as Record<string,string>)[key].replace(/\{(\w+)\}/g,(_,k)=>String(vars?.[k]))
+    for(const type of tactic.shape.when.options) assert.ok(t('sources.tactic.when.'+type))
+    for(const type of tactic.shape.compare.options) assert.ok(t('sources.tactic.evidence.'+type))
+    const [result]=visibleMethods([original],t('sources.tactic.evidence.coverage').toUpperCase(),t)
+    displayed.add(result.text)
+    assert.ok(result.text.includes(t('sources.tactic.when.claim')))
+    assert.ok(result.text.includes(t('sources.tactic.evidence.transcript')))
+    if(dict===dictionaries.en) assert.equal(result.text,original.text)
+    assert.deepEqual(visibleMethods([original],'unrelated',t),[])
+    for(const value of [undefined,{...method,when:'unknown'},{...method,against:'unknown'}]){
+      const entry={...original,method:value,text:'Agent 原文'}
+      assert.deepEqual(visibleMethods([entry],'原文',t),[entry])
+    }
+  }
+  assert.equal(displayed.size,8)
+  assert.equal(original.text,tacticText(method))
 })
