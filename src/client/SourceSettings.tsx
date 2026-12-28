@@ -5,7 +5,7 @@ import type { SourceChannel, SourceCommand, SourceData, SourceEvidence, SourceIn
 import { useLocale } from './i18n.tsx'
 import { webLink } from './reader.ts'
 import { Select } from './SettingsFields.tsx'
-import { requestSources, sourceCorrection, visibleMethods } from './source-settings.ts'
+import { evidenceLabel, requestSources, sourceCorrection, visibleMethods } from './source-settings.ts'
 import './sources.css'
 
 interface Pending { action:'correct'|'merge'|'forget'|'clear'; id?:string }
@@ -16,22 +16,29 @@ interface Actions {
   write:(command:SourceCommand)=>void
 }
 
-function Reviewed({at}:{at:number}) {
+function Reviewed({at,revision}:{at:number;revision?:number}) {
   const {t,locale}=useLocale()
-  return <small>{t('sources.reviewed',{date:new Date(at).toLocaleDateString(locale,{dateStyle:'medium'})})}</small>
+  return <small>
+    {revision!==undefined && t('sources.revision',{n:revision})+' · '}
+    {t('sources.reviewed',{date:new Date(at).toLocaleDateString(locale,{dateStyle:'medium'})})}
+  </small>
 }
 
-function Evidence({items,label}:{items:SourceEvidence[];label:string}) {
+function Evidence({items,label,groups}:{items:SourceEvidence[];label:string;groups?:SourceEvidence[][]}) {
   const {t,locale}=useLocale()
   if(!items.length) return null
+  const batches=groups?.length ? groups : [items]
   return <details className="brs-source-evidence">
     <summary>{label} · {items.length}</summary>
     {items.some(i=>i.result==='success') && <p>{t('sources.toolHint')}</p>}
-    <ul>{items.map((item,i)=><li key={i}>
-      <div>{item.host}{item.title && ' · '+item.title}</div>
-      <small>{new Date(item.at).toLocaleString(locale,{dateStyle:'medium',timeStyle:'short'})}
-        {' · '}{item.tool}{' · '}{t('sources.'+item.result)}</small>
-    </li>)}</ul>
+    {batches.map((group,index)=><div key={index}>
+      {batches.length>1 && <p>{t('sources.investigation',{n:index+1})}</p>}
+      <ul>{group.map((item,i)=><li key={i}>
+        <div>{[item.host,item.title].filter(Boolean).join(' · ')}</div>
+        <small>{new Date(item.at).toLocaleString(locale,{dateStyle:'medium',timeStyle:'short'})}
+          {' · '}{item.tool}{' · '}{evidenceLabel(item,t)}</small>
+      </li>)}</ul>
+    </div>)}
   </details>
 }
 
@@ -50,10 +57,20 @@ function Forget({channel,actions,id}:{channel?:SourceChannel;actions:Actions;id:
 
 function Note({item,actions}:{item:SourceInsight;actions:Actions}) {
   const {t}=useLocale()
+  const {technique,reason}=item
   return <article className="brs-source-note">
-    <p>{item.text}</p>
-    <div className="brs-between"><Reviewed at={item.at}/><Forget id={item.id} actions={actions}/></div>
-    <Evidence label={t('sources.evidence')} items={item.evidence}/>
+    {!technique && <p>{item.text}</p>}
+    {(technique || reason) && <dl className="brs-source-method">
+      {technique && <>
+        <dt>{t('sources.when')}</dt><dd>{technique.when}</dd>
+        <dt>{t('sources.approach')}</dt><dd>{technique.approach}</dd>
+        {technique.limitation && <><dt>{t('sources.limitation')}</dt><dd>{technique.limitation}</dd></>}
+        {!!technique.tags?.length && <><dt>{t('sources.tags')}</dt><dd>{technique.tags.join(' · ')}</dd></>}
+      </>}
+      {reason && <><dt>{t('sources.reason')}</dt><dd>{reason}</dd></>}
+    </dl>}
+    <div className="brs-between"><Reviewed at={item.at} revision={item.revision}/><Forget id={item.id} actions={actions}/></div>
+    <Evidence label={t('sources.evidence')} items={item.evidence} groups={item.groups}/>
   </article>
 }
 
@@ -243,7 +260,7 @@ export function SourceSettings() {
   const search=query.trim().toLowerCase()
   const matches=(text:string)=>text.toLowerCase().includes(search)
   const rows=tab==='channels'
-    ? channels.filter(c=>[c.name,c.publisher ?? '',...c.aliases,...c.identifiers,...c.insights.map(i=>i.text)].some(matches))
+    ? channels.filter(c=>[c.name,c.publisher ?? '',...c.aliases,...c.identifiers,...c.insights.flatMap(i=>[i.text,i.reason ?? ''])].some(matches))
       .map(item=><Channel key={item.id} item={item} actions={actions}/>)
     : visibleMethods(methods,query,t).map(item=><Note key={item.id} item={item} actions={actions}/>)
   return <div className="brs-sources">

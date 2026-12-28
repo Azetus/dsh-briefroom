@@ -1,21 +1,30 @@
-import type { SourceCommand, SourceData, SourceInsight } from '../sources.ts'
+import type { SourceCommand, SourceData, SourceEvidence, SourceInsight } from '../sources.ts'
 import { dictionaries, type Translate } from './dictionaries.ts'
 import { webLink } from './reader.ts'
 
-// Format only the host's structured methods. Keep authored channel notes and
-// legacy records intact, including when a newer host sends an unknown enum.
+export function evidenceLabel(item:SourceEvidence,t:Translate) {
+  // A successful search is a hit, not a successful page retrieval.
+  const key=item.outcome && item.outcome!=='success' ? item.outcome : item.result
+  return t('sources.'+key)
+}
+
+// Only legacy comparison templates are localized. Open methods and channel
+// notes retain the author's wording across UI languages.
 export function visibleMethods(methods:SourceInsight[], query:string, t:Translate) {
   const term=query.trim().toLowerCase()
   return methods.map(item=>{
     const {method}=item
-    if(!method) return item
+    if(!method || item.technique) return item
     const when='sources.tactic.when.'+method.when
     const compare='sources.tactic.evidence.'+method.compare
     const against='sources.tactic.evidence.'+method.against
     if(![when,compare,against].every(key=>Object.hasOwn(dictionaries.en,key))) return item
     const text=t('sources.tactic.format',{when:t(when),compare:t(compare),against:t(against)})
     return {...item,text}
-  }).filter(item=>item.text.toLowerCase().includes(term))
+  }).filter(({text,technique,reason})=>{
+    const fields=technique ? [technique.when,technique.approach,technique.limitation,...(technique.tags ?? [])] : [text]
+    return [reason,...fields].some(value=>value?.toLowerCase().includes(term))
+  })
 }
 
 export function sourceCorrection(id:string,version:number,form:FormData,active:boolean):SourceCommand | undefined {

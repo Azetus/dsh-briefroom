@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { requestSources, sourceCorrection, visibleMethods } from '../src/client/source-settings.ts'
+import { evidenceLabel, requestSources, sourceCorrection, visibleMethods } from '../src/client/source-settings.ts'
 import { dictionaries, type Translate } from '../src/client/dictionaries.ts'
 import { tactic, tacticText } from '../src/host/source-notes.ts'
 
@@ -56,6 +56,40 @@ test('工具观察结果与身份操作的动态标签在八种语言下均可�
       assert.ok((dict as Record<string,string>)['sources.'+key]?.trim(),locale+' '+key)
     }
     assert.ok(dict['settings.sources'])
+  }
+})
+
+test('新调查方法使用 Agent 原文，支持搜索适用情境、做法、限制、标签及修订原因',()=>{
+  const technique={when:'買収の発表',approach:'Check SEC filings',limitation:'签署不代表完成',tags:['M&A','监管披露']}
+  const original={id:'i',at:123,evidence:[],text:'summary',technique,revision:2,reason:'补充例外'}
+  for(const dict of Object.values(dictionaries)){
+    const t:Translate=key=>dict[key as keyof typeof dict]
+    for(const query of ['買収','sEc','签署','m&a','披露','例外','']){
+      assert.deepEqual(visibleMethods([original],query,t),[original])
+    }
+    assert.deepEqual(visibleMethods([original],'summary',t),[])
+    for(const key of ['when','approach','limitation','tags','reason']) assert.ok(t('sources.'+key)?.trim())
+    assert.match(t('sources.revision'),/\{n\}/)
+    assert.match(t('sources.investigation'),/\{n\}/)
+  }
+})
+
+test('取页、搜索命中、空结果及失败原因分别展示，旧记录保留原有语义',()=>{
+  const search={at:1,host:'',tool:'web_search',result:'failure'} as const
+  for(const dict of Object.values(dictionaries)){
+    const t:Translate=key=>dict[key as keyof typeof dict]
+    const labels=[
+      evidenceLabel({...search,result:'hit',outcome:'success'},t),
+      evidenceLabel({...search,tool:'web_fetch',result:'success',outcome:'success'},t),
+      evidenceLabel({...search,outcome:'empty'},t),
+      evidenceLabel({...search,tool:'web_fetch',outcome:'http_error'},t),
+      evidenceLabel({...search,outcome:'tool_error'},t),
+      evidenceLabel(search,t),
+    ]
+    assert.deepEqual(labels,[dict['sources.hit'],dict['sources.success'],dict['sources.empty'],
+      dict['sources.http_error'],dict['sources.tool_error'],dict['sources.failure']])
+    assert.ok(labels.every(label=>label?.trim()))
+    assert.equal(new Set(labels).size,labels.length)
   }
 })
 
