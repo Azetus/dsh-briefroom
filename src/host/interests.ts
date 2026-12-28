@@ -40,12 +40,18 @@ export const excluded=(values:string[],label:string)=>values.some(t=>containsSco
 export function prune(data:Learning) {
   data.signals=data.signals.slice(-300)
   const ids=new Set(data.signals.map(s=>s.id))
+  const orphaned=new Set<string>()
   data.items=data.items.flatMap(item=>{
     const refs=item.refs.filter(id=>ids.has(id))
     const against=item.against.filter(id=>ids.has(id))
-    const changed=refs.length!==item.refs.length || against.length!==item.against.length
-    return refs.length ? [{...item,refs,against,version:item.version+Number(changed)}] : []
+    if(!refs.length) {
+      for(const id of against) orphaned.add(id)
+      return []
+    }
+    const removed=item.refs.length+item.against.length-refs.length-against.length
+    return [{...item,refs,against,version:item.version+removed}]
   })
+  if(orphaned.size) data.signals=data.signals.filter(s=>!orphaned.has(s.id))
   return data
 }
 
@@ -53,7 +59,7 @@ export function readLearning(raw:MemoryRecord|undefined,stories:Catalog,now:numb
   const data:Learning={signals:[],items:[]}
   if(!raw) return data
   if(!Array.isArray(raw)) {
-    data.items=raw.items
+    data.items=structuredClone(raw.items)
     data.signals=raw.signals.filter(s=>s.at>now-lifetime && stories.get(s.storyId)?.issueId===s.issueId)
   } else for(const signal of raw) {
     const entry=stories.get(signal.storyId)
@@ -86,21 +92,32 @@ function strength(signals:Evidence[],stories:Catalog) {
   })
   const anchor=candidates.find(s=>s.asked && candidates.some(t=>
     t.issue!==s.issue && t.event!==s.event && t.title!==s.title))
-  if(!anchor) return 0
-  return Math.min(...(['issue','event','title'] as const).map(key=>new Set(candidates.map(s=>s[key])).size))
+  const count=Math.min(...(['issue','event','title'] as const).map(key=>new Set(candidates.map(s=>s[key])).size))
+  // Without a reader-written question, require an additional independent
+  // expansion. Merely publishing or suggesting stories never contributes.
+  return anchor || count>=3 ? count : 0
+}
+
+export function assignedTo(data:Learning) {
+  return new Map(data.items.flatMap(i=>[...i.refs,...i.against].map(ref=>[ref,i.id] as const)))
 }
 
 export function describeInterests(data:Learning,stories:Catalog,blocked:string[]) {
   const signals=new Map(data.signals.map(s=>[s.id,s]))
-  const assigned=new Set<string>()
+  const assigned=assignedTo(data)
   const groups=new Map<string,Evidence[]>()
   const items:Interest[]=[]
-  function show(label:string,group:Evidence[],reviewed:boolean,opposed=false) {
+  function show(label:string,group:Evidence[],item?:Inference) {
     group.sort((a,b)=>a.at-b.at)
     const corrected=group.some(s=>s.corrected)
-    const support=group.filter(s=>s.kind!=='skip')
-    const count=reviewed ? strength(support,stories) : 0
-    const eligible=!opposed && (corrected || count>=2) && !excluded(blocked,label)
+    const support=group.filter(s=>s.kind!=='skip' && !item?.against.includes(s.id))
+    const count=item ? strength(support,stories) : 0
+    const opposed=item?.against.length || group.some(s=>s.kind==='skip')
+    const suppressed=excluded(blocked,label) || support.some(s=>{
+      const {story}=stories.get(s.storyId)!
+      return excluded(blocked,[story.topic,story.title,s.observation].join(' '))
+    })
+    const eligible=!suppressed && (corrected || (!opposed && count>=2))
     const last=support.at(-1) ?? group.at(-1)!
     items.push({topic:label,eligible,corrected,expiresAt:last.at+lifetime,
       confidence:!eligible?'观察中':count>=4?'较高':'较弱',
@@ -111,10 +128,9 @@ export function describeInterests(data:Learning,stories:Catalog,blocked:string[]
   for(const item of data.items) {
     const refs=[...item.refs,...item.against]
     const group=refs.map(id=>signals.get(id)!)
-    const skipped=data.signals.filter(s=>s.kind==='skip' && group.some(r=>r.storyId===s.storyId) && !refs.includes(s.id))
-    for(const id of refs) assigned.add(id)
-    for(const s of skipped) assigned.add(s.id)
-    show(item.topic,[...group,...skipped],true,!!(item.against.length || skipped.length))
+    const skipped=data.signals.filter(s=>s.kind==='skip' && group.some(r=>r.storyId===s.storyId) && !assigned.has(s.id))
+    for(const s of skipped) assigned.set(s.id,item.id)
+    show(item.topic,[...group,...skipped],item)
   }
   for(const s of data.signals) if(!assigned.has(s.id)) {
     const key=canonical(s.topic)
@@ -123,6 +139,6 @@ export function describeInterests(data:Learning,stories:Catalog,blocked:string[]
     group.push(s)
     groups.set(key,group)
   }
-  for(const group of groups.values()) show(group.at(-1)!.topic,group,false)
+  for(const group of groups.values()) show(group.at(-1)!.topic,group)
   return items.sort((a,b)=>b.expiresAt-a.expiresAt)
 }

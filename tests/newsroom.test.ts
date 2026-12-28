@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { issues } from './fixtures.ts'
+import { readerLibrary } from './personalization-fixtures.ts'
 import { Newsroom, questionPrompt } from '../src/host/newsroom.ts'
 import { editorPrompt } from '../src/host/editor.ts'
 import { resolveSettings } from '../src/settings.ts'
@@ -67,7 +68,9 @@ function fixture(store = storage()) {
 test('当前问答只能为可见报道暂记一条观察，完成后才落盘，原问题和账号不会成为观察',async()=>{
   const {room,store,sent,ready,finish}=fixture()
   const saved:unknown[]=[]
-  room.attachLibrary({hints:()=>'',ticket:()=>0,answered:async(...args)=>{saved.push(args)}})
+  const {library}=readerLibrary()
+  library.answered=async(...args)=>{saved.push(args)}
+  room.attachLibrary(library)
   await seed(room,store)
   const storyId=input.storyIds[0]
   const args={action:'observe',storyId,observation:'轨道与观测成本'}
@@ -106,10 +109,13 @@ test('未成功、取消或多选而指向不明时不学习，建议只留弱�
   for(const mode of ['cancel','empty','multi','suggestion','unknown','disabled','error']) {
     const {room,store,sent,ready,finish}=fixture()
     const saved:unknown[]=[]
-    room.attachLibrary({hints:()=>'',ticket:()=>mode==='disabled'?undefined:0,answered:async(...args)=>{
+    const {library}=readerLibrary()
+    library.ticket=()=>mode==='disabled'?undefined:0
+    library.answered=async(...args)=>{
       if(mode==='error') throw new Error('storage unavailable')
       saved.push(args)
-    }})
+    }
+    room.attachLibrary(library)
     await seed(room,store)
     const origin=mode==='suggestion'||mode==='unknown'?mode:'manual'
     await room.ask({...input,origin,memoryVersion:0,

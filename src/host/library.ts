@@ -3,9 +3,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import type { Published } from '../shared.ts'
 import type { SettingsFields } from '../settings.ts'
-import { containsScope, sameTopic } from '../topics.ts'
+import { fits,type Change,type InterestReview } from './interest-review.ts'
 import type { LibraryData, MemoryData, ReadingProgress, SignalKind } from '../library.ts'
-import { appendEvidence,canonical,day,describeInterests,indexStories,memoryRecord,prune,readLearning,topic,
+import { appendEvidence,assignedTo,canonical,day,describeInterests,indexStories,memoryRecord,prune,readLearning,topic,
   type Learning,type MemoryRecord,type QuestionNote } from './interests.ts'
 
 const id=z.string().min(1).max(160)
@@ -132,7 +132,7 @@ export class LibraryService {
   private learning() {
     const stories=indexStories(this.issues())
     const data=readLearning(this.domain.table('interests').get('recent'),stories,this.clock())
-    return {stories,data}
+    return {stories,data,blocked:this.domain.global.get().excluded}
   }
   private store(data:Learning) {
     return this.domain.table('interests').put('recent',prune(data))
@@ -149,6 +149,23 @@ export class LibraryService {
   }
   answered(version:number,storyId:string,note:QuestionNote) {
     return this.serial(()=>this.learn(this.domain.global.get(),version,'question',[storyId],note))
+  }
+  private reviewed(review:InterestReview) {
+    if(!review.ready || this.ticket()!==review.version) throw new LibraryError(409,'个性化设置已更新，请核对最新内容后重试。')
+    return this.learning()
+  }
+  review(review:InterestReview,offset:number,fields:SettingsFields,tracked:string[]) {
+    return review.read(this.reviewed(review),offset,fields,tracked)
+  }
+  report(review:InterestReview,changes:Change[]) {
+    return review.queue(this.reviewed(review),changes)
+  }
+  commitReview(review:InterestReview) {
+    return this.serial(async()=>{
+      if(!review.pending || this.ticket()!==review.version) return
+      const data=review.apply(this.reviewed(review))
+      if(data) await this.store(data)
+    })
   }
   private interests() {
     const {data,stories}=this.learning()
@@ -196,8 +213,8 @@ export class LibraryService {
         if(!prefs.enabled) invalid('请先开启个性化记忆，或直接清空推断记录。')
         learning=this.learning().data
         const item=learning.items.find(i=>matches(i.topic))
-        const refs=new Set(item && [...item.refs,...item.against])
-        const affected=learning.signals.filter(s=>refs.has(s.id) || (!item && matches(s.topic)))
+        const owners=assignedTo(learning)
+        const affected=learning.signals.filter(s=>owners.has(s.id) ? owners.get(s.id)===item?.id : matches(s.topic))
         if(!affected.length) invalid('该兴趣已过期或不存在，请刷新后再试。')
         if(action==='forget') {
           learning.signals=learning.signals.filter(s=>!affected.includes(s))
@@ -279,7 +296,7 @@ export class LibraryService {
           if(!value) prefs.later=prefs.later.filter(id=>id!==storyId)
         }else {
           if(value && !prefs.saved.some(s=>s.storyId===storyId)) prefs.saved.unshift({
-            storyId,at:this.clock(),passive:!prefs.enabled || (event.version!==undefined && prefs.version!==event.version),
+            storyId,at:this.clock(),passive:!prefs.enabled || prefs.version!==event.version,
           })
           if(!value) prefs.saved=prefs.saved.filter(s=>s.storyId!==storyId)
         }
@@ -292,22 +309,21 @@ export class LibraryService {
   hints(fields:SettingsFields,ignoreEventIds:readonly string[]=[]):string {
     const prefs=this.domain.global.get()
     if(!prefs.enabled) return ''
-    const allowed=(label:string,title='')=>{
-      const content=canonical(label+' '+title)
-      if(prefs.excluded.some(t=>containsScope(content,canonical(t),'topics'))) return false
-      return fields.scope!=='only' || !fields.topics.length || fields.topics.some(t=>sameTopic(canonical(label),canonical(t)))
-    }
-    const topics=this.interests().filter(i=>i.eligible && allowed(i.topic))
+    const {data,stories}=this.learning()
+    const topics=describeInterests(data,stories,prefs.excluded).filter(i=>i.eligible &&
+      (fits(fields,prefs.excluded,i.topic) || i.reasons.some(r=>{
+        const {story}=stories.get(r.storyId)!
+        return fits(fields,prefs.excluded,story.topic,story.title)
+      })))
       .sort((a,b)=>Number(b.confidence==='较高')-Number(a.confidence==='较高')).slice(0,4).map(i=>i.topic)
     const leads:{eventId:string;storyId:string;title:string}[]=[]
     if(prefs.followSaved){
       const seen=new Set(ignoreEventIds)
       const cutoff=Math.max(prefs.clearedAt,this.clock()-14*day)
-      const stories=catalog(this.issues())
       for(const {storyId,at,passive} of prefs.saved) {
         if(passive || at<=cutoff) continue
-        const story=stories.get(storyId)
-        if(!story?.eventId || seen.has(story.eventId) || !allowed(story.topic,story.title)) continue
+        const story=stories.get(storyId)?.story
+        if(!story?.eventId || seen.has(story.eventId) || !fits(fields,prefs.excluded,story.topic,story.title)) continue
         seen.add(story.eventId)
         leads.push({eventId:story.eventId,storyId,title:story.title.slice(0,100)})
         if(leads.length===2) break

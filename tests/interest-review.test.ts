@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { defaults } from '../src/settings.ts'
+import { InterestReview,type Change } from '../src/host/interest-review.ts'
+import { day } from '../src/host/interests.ts'
+import type { Published } from '../src/shared.ts'
+import { readerLibrary } from './personalization-fixtures.ts'
+import { issues } from './fixtures.ts'
+
+const topic='本地部署的硬件门槛'
+const hit={attemptId:'new',sessionId:'editor',activationId:'r',callSeq:1,at:1,tool:'web_search',
+  outcome:'success',hits:[{url:'https://example.org/news',position:1}]} as const
+function fixture(count=6,media='地方日报') {
+  const clock={at:day*100}
+  const days:Published[]=Array.from({length:count},(_,i)=>({...issues[0],id:'day'+i,runId:'run'+i,
+    sessionId:'editor',publishedAt:clock.at,stories:[{...issues[0].stories[0],id:'s'+i,eventId:'e'+i,topic:'科技',
+      title:'发布模型'+i,sources:[{title:'媒体报道',publisher:media,href:'https://example.org/news/'+i}]}]}))
+  const {library,stored}=readerLibrary(()=>days,()=>clock.at)
+  function attempt(){
+    const review=new InterestReview('new',library.ticket()!)
+    review.observe({...hit,hits:[...hit.hits]})
+    return review
+  }
+  const read=(review:InterestReview,offset=0)=>library.review(review,offset,defaults,[])
+  const ask=(i:number,exchangeId='q'+i,origin:'manual'|'edited'|'suggestion'|'unknown'='manual')=>
+    library.answered(library.ticket()!,'s'+i,{exchangeId,origin,observation:'个人设备的内存需求'})
+  const submit=async(changes:(readout:ReturnType<typeof read>)=>Change[])=>{
+    const review=attempt()
+    const batch=changes(read(review))
+    library.report(review,batch)
+    await library.commitReview(review)
+  }
+  const create=()=>submit(({evidence})=>[{action:'create',topic,evidence:evidence.map(s=>s.id)}])
+  return {days,library,stored,clock,ask,attempt,read,submit,create}
+}
+
+test('本次发现只认有效非空搜索，空结果、失败、旧尝试与单独取页均不放行',()=>{
+  const review=new InterestReview('new',0)
+  const {library}=fixture()
+  for(const partial of [{hits:[]},{attemptId:'old'},{outcome:'tool_error' as const},{tool:'web_fetch' as const}]) {
+    review.observe({...hit,hits:[...hit.hits],...partial})
+    assert.equal(review.ready,false)
+    assert.throws(()=>library.review(review,0,defaults,[]))
+  }
+  review.observe({...hit,hits:[...hit.hits]})
+  assert.equal(review.ready,true)
+})
+
+test('跨期独立观察待成功交稿才可推荐，换媒体不换角度，回顾与提示不暴露渠道',async()=>{
+  for(const publisher of ['甲媒体','乙媒体']) {
+    const f=fixture(3,publisher)
+    await f.ask(0)
+    await f.ask(1,'changed','edited')
+    const review=f.attempt()
+    const page=f.read(review)
+    assert.equal(page.evidence.length,2)
+    assert.doesNotMatch(JSON.stringify(page),/日报|媒体|example|发布模型|publisher|href|exchangeId/)
+    const changes:Change[]=[{action:'create',topic,evidence:page.evidence.map(s=>s.id)}]
+    assert.throws(()=>f.library.report(f.attempt(),changes),/unassigned/)
+    assert.deepEqual(f.library.report(review,changes),{status:'queued',count:1})
+    f.library.report(review,changes)
+    assert.equal(f.library.hints(defaults),'')
+    await f.library.commitReview(review)
+    const hint=f.library.hints(defaults)
+    assert.match(hint,/硬件门槛/)
+    assert(!hint.includes(publisher))
+    assert.equal(f.library.hints({...defaults,scope:'only',topics:['游戏']}),'')
+    assert.match(f.library.hints({...defaults,scope:'only',topics:['Technology']}),/硬件门槛/)
+    const before=f.stored()
+    assert.equal(f.read(f.attempt()).interests.length,1)
+    assert.deepEqual(f.stored(),before)
+  }
+})
+
+test('同一事件十问、同稿、未知事件、同一期与原样建议均不能形成推荐',async()=>{
+  for(const mode of ['event','duplicate','unknown','edition','suggested','weak']) {
+    const f=fixture(10)
+    for(let i=0;i<10;i++) {
+      const story=f.days[i].stories[0]
+      if(mode==='event') story.eventId='single'
+      if(mode==='duplicate') story.title='同稿'
+      if(mode==='unknown') delete story.eventId
+      await f.ask(mode==='edition'?0:i,'q'+i,mode==='suggested'?'suggestion':mode==='weak'?'unknown':'manual')
+    }
+    await f.create()
+    assert.equal(f.library.hints(defaults),'',mode)
+    assert.equal(f.library.snapshot().interests[0].eligible,false)
+  }
+})
+
+test('用户排除覆盖归纳和原题材，纠正锁定，不用旧依据重新推断',async()=>{
+  const f=fixture()
+  await f.ask(0)
+  await f.ask(1)
+  await f.create()
+  await f.library.memory({action:'exclude',version:0,topic:'科技'})
+  assert.equal(f.library.hints(defaults),'')
+  assert.deepEqual(f.read(f.attempt()).evidence,[])
+  assert.equal(f.library.snapshot().interests[0].eligible,false)
+  await f.library.memory({action:'restore',version:1,topic:'科技'})
+  assert.match(f.library.hints(defaults),/硬件门槛/)
+  await f.library.memory({action:'correct',topic,replacement:'运行成本',version:2})
+  assert.deepEqual(f.read(f.attempt()).interests,[])
+  assert.match(f.library.hints(defaults),/运行成本/)
+  await f.library.memory({action:'forget',version:3,topic:'运行成本'})
+  assert.deepEqual(f.read(f.attempt()).evidence,[])
+})
+
+test('修改或忘记同题材的未归纳观察不影响另一项已归纳兴趣',async()=>{
+  for(const action of ['forget','correct']) {
+    const f=fixture()
+    await f.ask(0)
+    await f.ask(1)
+    await f.create()
+    await f.ask(2)
+    await f.library.memory({action,version:0,topic:'科技',...(action==='correct' && {replacement:'游戏'})})
+    const interest=f.library.snapshot().interests.find(i=>i.topic===topic)
+    assert(interest?.eligible)
+    assert(!interest.corrected)
+    assert.equal(interest.reasons.length,2)
+    assert.equal(f.read(f.attempt()).interests.length,1)
+  }
+})
+
+test('不复用已分配的证据，跨语言合并先核对 ID 和版本，反例削弱且不为旧支持续期',async()=>{
+  const f=fixture()
+  await f.ask(0)
+  await f.ask(1)
+  await f.submit(({evidence})=>evidence.map(({id},n)=>({action:'create',topic:n?topic:'Local inference requirements',evidence:[id]})))
+  assert.equal(f.library.hints(defaults),'')
+  const earlier=f.stored()
+  const review=f.attempt()
+  const {interests,evidence,history,guidance}=f.read(review)
+  assert.deepEqual(evidence,[])
+  assert.match(guidance,/Skip reporting/)
+  assert.throws(()=>f.library.report(review,[{action:'confirm',id:interests[0].id,version:1,evidence:[history[0].id]}]),/unassigned/)
+  assert.deepEqual(f.stored(),earlier)
+  await f.ask(2)
+  await f.submit(({interests:[a,b],evidence:[s]})=>[{action:'revise',id:a.id,version:a.version,topic,
+    mergeId:b.id,mergeVersion:b.version,evidence:[s.id]}])
+  assert.match(f.library.hints(defaults),/硬件门槛/)
+  assert.equal(f.library.snapshot().interests.length,1)
+  f.clock.at+=day
+  await f.ask(3)
+  await f.submit(({interests:[a],evidence:[s]})=>[{action:'confirm',id:a.id,version:a.version,evidence:[s.id]}])
+  const strong=f.library.snapshot().interests[0]
+  assert.equal(strong.confidence,'较高')
+  f.clock.at+=day
+  await f.library.action({action:'signal',kind:'skip',storyIds:['s4'],version:0})
+  await f.submit(({interests:[a],evidence:[s]})=>[{action:'weaken',id:a.id,version:a.version,evidence:[s.id]}])
+  assert.equal(f.library.snapshot().interests[0].expiresAt,strong.expiresAt)
+  assert.equal(f.library.hints(defaults),'')
+  f.clock.at+=30*day
+  assert.deepEqual(f.library.snapshot().interests,[])
+})
+
+test('在途报告遇到清空、关闭后重开、修正或证据过期均不能落盘',async()=>{
+  for(const action of ['clear','update','correct','expire']){
+    const f=fixture()
+    await f.ask(0)
+    await f.ask(1)
+    const review=f.attempt()
+    const {evidence}=f.read(review)
+    f.library.report(review,[{action:'create',topic,evidence:evidence.map(s=>s.id)}])
+    if(action==='expire') {
+      f.clock.at+=day*30
+      await assert.rejects(f.library.commitReview(review))
+    } else {
+      if(action==='update') {
+        await f.library.memory({action,version:0,enabled:false})
+        await f.library.memory({action,version:1,enabled:true})
+      } else if(action==='clear') await f.library.memory({action,version:0})
+      else await f.library.memory({action,version:0,topic:'科技',replacement:'航天'})
+      await f.library.commitReview(review)
+    }
+    assert(!f.library.hints(defaults).includes(topic))
+  }
+})
+
+test('一次最多 32 条，旧版本和批内冲突整批拒绝，300 条裁剪后不保留空引用',async()=>{
+  const f=fixture(302)
+  await f.ask(0)
+  await f.ask(1)
+  await f.create()
+  for(let n=2;n<301;n++)await f.ask(n)
+  const review=f.attempt()
+  const first=f.read(review)
+  assert.equal(first.evidence.length,32)
+  assert.equal(first.nextOffset,32)
+  const latest=f.read(review,32)
+  assert(!latest.evidence.some(item=>first.evidence.some(other=>other.id===item.id)))
+  const a=first.interests[0]
+  const confirm:Change={action:'confirm',id:a.id,version:a.version,evidence:[first.evidence[0].id]}
+  const before=f.stored()
+  assert.throws(()=>f.library.report(review,[{...confirm,version:a.version-1}]),/stale/)
+  assert.throws(()=>f.library.report(review,[confirm,{...confirm,evidence:[latest.evidence[0].id]}]),/stale/)
+  assert.deepEqual(f.stored(),before)
+  await f.ask(301)
+  const raw=f.stored()
+  assert(raw && !Array.isArray(raw))
+  assert.equal(raw.signals.length,300)
+  assert.equal(raw.items.length,0)
+})

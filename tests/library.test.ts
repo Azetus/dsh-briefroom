@@ -265,7 +265,7 @@ test('收藏只在两个开关均开启时提供近期次级线索，跳过无�
   days[0].stories[1].eventId=days[0].stories[0].eventId
   delete days[0].stories[2].eventId
   await enable(host)
-  for(const storyId of ['0-0','0-1','0-2','0-3'])await host.action({action:'save',storyId,value:true})
+  for(const storyId of ['0-0','0-1','0-2','0-3'])await host.action({action:'save',storyId,value:true,version:1})
   assert.equal(host.hints(defaults),'')
   await host.memory({action:'update',version:1,followSaved:true})
   const hints=host.hints(defaults,['0-event-3'])

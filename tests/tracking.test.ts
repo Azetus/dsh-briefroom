@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Context } from '@deepseek-ai/cordis'
 import { EventService } from '../src/host/events.ts'
+import { readerLibrary } from './personalization-fixtures.ts'
 import { registerTracking } from '../src/host/tracking.ts'
 import { Newsroom } from '../src/host/newsroom.ts'
 import { editorPrompt,registerEditor } from '../src/host/editor.ts'
@@ -27,6 +28,8 @@ test('跨会话零期刊追踪、首报、同一主编取页证明及事件与�
     ensure:async()=>'editor',cancel:()=>false,recover:async()=>undefined,
     run:async(_sid,_id,_prompt,progress,edition)=>{
       progress({fetched:source.href})
+      edition?.observe?.({attemptId:_id,sessionId:_sid,activationId:_id,at:1,callSeq:1,
+        tool:'web_search',outcome:'success',hits:[{url:source.href,position:1}]})
       resolve(edition!.render({provider:'test',model:'mock',delegate:false,board:false}))
       return new Promise<string>(done=>{finish=done})
     },
@@ -35,7 +38,9 @@ test('跨会话零期刊追踪、首报、同一主编取页证明及事件与�
   const paused=await events.action({action:'add',name:'乙计划',condition:'上线时报道'})
   const pausedEvent=paused.event!
   await events.action({action:'pause',eventId:pausedEvent.id,followId:pausedEvent.follows[0].id})
-  room.attachLibrary({ticket:()=>0,answered:async()=>{},hints:(_fields,ignored)=>'忽略收藏 '+JSON.stringify(ignored)})
+  const {library}=readerLibrary()
+  library.hints=(_fields,ignored)=>'忽略收藏 '+JSON.stringify(ignored)
+  room.attachLibrary(library)
   assert.equal(room.snapshot().edition,undefined)
   const tools=new Map<string,{execute(args:unknown,call:object):Promise<unknown>}>()
   const ctx={get:()=>({register(tool:{name:string;execute(args:unknown,call:object):Promise<unknown>}){tools.set(tool.name,tool)}})}
@@ -45,7 +50,9 @@ test('跨会话零期刊追踪、首报、同一主编取页证明及事件与�
   const prompt=await started
   assert.match(prompt,/甲计划/)
   assert.match(prompt,/briefroom_check/)
-  assert.match(prompt,new RegExp('忽略收藏 .*'+pausedEvent.id))
+  assert.doesNotMatch(prompt,/忽略收藏/)
+  const hints=room.personalize('editor',{runId:run,action:'review'})
+  assert.match(JSON.stringify(hints),new RegExp('忽略收藏 .*'+pausedEvent.id))
   assert.doesNotMatch(prompt,/乙计划/)
   const progress={eventId,kind:'met',summary:'开源了',sources:[source.href]}
   await assert.rejects(room.checkEvent('other',run,progress,signal),/主编/)

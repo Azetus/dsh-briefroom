@@ -14,6 +14,7 @@ import { registerResearch } from '../src/host/source-query.ts'
 import type { Storage, Table } from '../src/host/storage.ts'
 import { resolveSettings } from '../src/settings.ts'
 import { clock, FixtureTable } from './source-fixtures.ts'
+import { readerLibrary } from './personalization-fixtures.ts'
 
 const href='https://news.example/release'
 const channel={name:'Release Desk',canonicalUrl:'https://news.example/desk'}
@@ -129,12 +130,12 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
         data:{turn,step:1,message:{toolCallId:callId,source:{kind:'tool',callId},isError:false},
           meta:search?{sources:[{url:href}]}:{url:href,statusCode:200}}})
     }
-    function memberFetch() {
+    function memberFetch(search=false) {
       const child=create()
       const activation={id:child.id,runId:'child-run',parentSessionId:session.id,local:true}
       bus.emit('subagent/start',activation)
       bus.emit('session/event',child.session,{type:'turn/start',data:{turn}})
-      web(false,child.session)
+      web(search,child.session)
       bus.emit('subagent/end',activation)
     }
     async function finish(status='completed') {
@@ -275,18 +276,60 @@ test('个性化提示与来源学习独立开关，四种组合都能核实、�
   await first.publish()
   await first.finish()
   for(const personalized of [true,false]) for(const enabled of [true,false]) {
-    f.room.attachLibrary({ticket:()=>personalized?0:undefined,answered:async()=>{},hints:()=>personalized?'READER_INTEREST':''})
+    const {library}=readerLibrary()
+    library.ticket=()=>personalized?0:undefined
+    library.hints=()=>'READER_INTEREST'
+    f.room.attachLibrary(library)
     await f.store.update(s=>manageSources(s,{action:'update',enabled,version:s.version}))
     const before=f.store.state.version
     const next=await f.start()
-    assert.equal(next.prompt.includes('READER_INTEREST'),personalized)
+    assert(!next.prompt.includes('READER_INTEREST'))
+    const review=()=>f.room.personalize(next.session,{runId:next.runId,action:'review'})
+    assert.deepEqual(review(),{status:personalized?'discover_first':'unavailable'})
     assert.equal(next.prompt.includes('Past investigation techniques'),enabled)
     next.web()
+    assert.deepEqual(review(),{status:personalized?'discover_first':'unavailable'})
+    next.web(true)
+    assert.deepEqual(review(),personalized?{status:'ok',hints:'READER_INTEREST'}:{status:'unavailable'})
     assert.equal((await next.research() as {status:string}).status,enabled?'ok':'unavailable')
     await next.publish()
     await next.finish()
     assert.equal(f.store.state.version,before+Number(enabled))
     assert.equal(f.storage.issues.get(first.runId)?.stories[0].sources[0].href,href)
+  }
+})
+
+test('受托、定时与团队只在当次有效搜索后向主编提供兴趣，不能借另一会话回查或越过重试',async t=>{
+  for(const mode of ['manual','delegated','scheduled'] as const) {
+    const f=await setup(t,mode==='delegated'?'team':'solo')
+    const {library}=readerLibrary()
+    library.hints=()=>'Private reminder'
+    f.room.attachLibrary(library)
+    const next=await f.start(mode)
+    const input={runId:next.runId,action:'review' as const}
+    assert(!next.prompt.includes('Private reminder'))
+    assert.deepEqual(f.room.personalize(next.session,input),{status:'discover_first'})
+    if(mode==='delegated') next.memberFetch(true)
+    else next.web(true)
+    assert.throws(()=>f.room.personalize('other',input))
+    assert.throws(()=>f.room.personalize(next.session,{...input,runId:'old'}))
+    assert.deepEqual(f.room.personalize(next.session,input),{status:'ok',hints:'Private reminder'})
+    if(mode==='manual') {
+      await next.finish('failed')
+      const retry=await f.start('retry')
+      assert.notEqual(retry.session,next.session)
+      assert(!retry.prompt.includes('Private reminder'))
+      assert.deepEqual(f.room.personalize(retry.session,input),{status:'discover_first'})
+      assert.throws(()=>f.room.personalize(next.session,input))
+      retry.web()
+      await retry.publish()
+      await retry.finish()
+    } else {
+      next.web()
+      await next.publish()
+      assert.throws(()=>f.room.personalize(next.session,input))
+      await next.finish()
+    }
   }
 })
 

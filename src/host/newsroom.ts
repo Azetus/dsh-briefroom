@@ -10,7 +10,8 @@ import { eventCheckSchema, type EventService } from './events.ts'
 import { checkOutcomes } from './event-plan.ts'
 import { trackingPrompt } from './tracking-prompt.ts'
 import type { LibraryService } from './library.ts'
-import { observePrompt } from './personalization.ts'
+import { observePrompt,reviewPrompt,type PersonalizationInput } from './personalization.ts'
+import { InterestReview } from './interest-review.ts'
 import type { SourceStore } from './source-store.ts'
 import { SourceAttempt } from './source-attempt.ts'
 import type { Contribution } from './source-notes.ts'
@@ -87,7 +88,8 @@ export class Newsroom {
   private readonly instance = randomUUID()
   private closed = false
   private events?:EventService
-  private library?:Pick<LibraryService,'hints'|'ticket'|'answered'>
+  private library?:Pick<LibraryService,'hints'|'ticket'|'answered'|'review'|'report'|'commitReview'>
+  private interestReview?:InterestReview
   private readonly questions=new Map<string,{task:Exchange;version:number;note?:{storyId:string;observation:string}}>()
   private sources?:SourceStore
   private sourceAttempt?:SourceAttempt
@@ -116,6 +118,21 @@ export class Newsroom {
   }
 
   attachLibrary(library:NonNullable<Newsroom['library']>) { this.library=library }
+
+  personalize(sessionId:string,input:PersonalizationInput) {
+    const {runId,action,purpose,offset,changes}=input
+    if(!sessionId || !runId || this.current(sessionId)!==runId || this.publishing.has(runId) ||
+      this.issues.some(i=>i.runId===runId)) throw new Error('Only the assigned lead before publication.')
+    const review=this.interestReview
+    const fields=this.edition?.configuration?.fields
+    if(!review || !this.library || review.version!==this.library.ticket() || !fields) return {status:'unavailable'}
+    if(!review.ready) return {status:'discover_first'}
+    if(action==='report' && changes) return this.library.report(review,changes)
+    if(action!=='review') throw new Error('Use review or report.')
+    const tracked=this.events?.followedIds() ?? []
+    if(purpose==='learn') return this.library.review(review,offset ?? 0,fields,tracked)
+    return {status:'ok',hints:this.library.hints(fields,tracked)}
+  }
 
   isLearningQuestion(sessionId:string,requestId:string) {
     const pending=this.questions.get(requestId)
@@ -327,7 +344,9 @@ export class Newsroom {
     // root prevents it from waking a later attempt of this same publication.
     // After a crash we may have a persisted configuration but no final
     // environment record. Only the pre-collaboration format is safe by default.
-    const reusable=!prior.configuration?.coverage && prior.attemptId && !prior.tools.includes('subagent') &&
+    // Even a disabled library may have supplied private context to a prior
+    // attempt. An old or crashed host cannot prove that it did not.
+    const reusable=!this.library && !prior.configuration?.coverage && prior.attemptId && !prior.tools.includes('subagent') &&
       (!prior.configuration || (prior.environment?.delegate===false && prior.status==='failed'))
     return this.startEdition(prior.id, randomUUID(), prior.configuration ?? this.configuration(),
       reusable ? prior.sessionId : undefined, prior.instructions)
@@ -362,6 +381,8 @@ export class Newsroom {
       ...(instructions ? {instructions} : {})}
     this.edition = job
     this.plan=undefined
+    const version=this.library?.ticket()
+    this.interestReview=version===undefined ? undefined : new InterestReview(attemptId,version)
     this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId,this.hasEvidence,id=>this.eventFor(id))
     try { await this.save(job) }
     catch (error) { this.edition = previous; throw error }
@@ -405,6 +426,7 @@ export class Newsroom {
 
   private async execute(task: Task, title: string, prompt: string, incoming?:ScheduledInput) {
     const attempt=isQuestion(task) ? undefined : this.sourceAttempt
+    const review=isQuestion(task) ? undefined : this.interestReview
     try {
       if (!incoming || !task.sessionId) task.sessionId = await this.sessions.ensure(task.sessionId, title)
       if (!active(task) || this.closed) return
@@ -417,9 +439,8 @@ export class Newsroom {
         const configuration=task.configuration!
         const plan=this.events?.plan(task.id,configuration.coverage?.map(c=>c.slotId) ?? configuration.slotId,configuration.fields)
         if(this.edition===task) this.plan=plan
-        const tracked=this.events?.followedIds()
         return [this.prompt(task.id,task.instructions,configuration.fields,environment,configuration.coverage),
-          trackingPrompt(plan),this.library?.hints(configuration.fields,tracked),attempt?.prompt()].filter(Boolean).join('\n')
+          trackingPrompt(plan),review && reviewPrompt,attempt?.prompt()].filter(Boolean).join('\n')
       }
       const result = await this.sessions.run(task.sessionId,task.attemptId ?? task.id,prompt, progress => {
         if (!active(task) || this.closed || (!isQuestion(task) && task!==this.edition)) return
@@ -447,7 +468,10 @@ export class Newsroom {
         if (!isQuestion(task) && !progress.status && !progress.tool && !progress.environment && !progress.fetched) return
         this.notify()
       }, fields && !isQuestion(task) ? {
-        fields, incoming, render, observe:attempt?.enabled ? attempt.observe : undefined,
+        fields, incoming, render, observe:attempt?.enabled || review ? observation=>{
+          review?.observe(observation)
+          if(attempt?.enabled) attempt.observe(observation)
+        } : undefined,
       } : undefined)
       if (!isQuestion(task)) await this.publishing.get(task.id)
       if (!active(task)) return
@@ -472,12 +496,19 @@ export class Newsroom {
       // next editor can replace this terminal job during the asynchronous flush.
       const saved=this.save(task)
       let learning:Promise<void>|undefined
+      let interests:Promise<void>|undefined
+      if(review && this.interestReview===review) {
+        this.interestReview=undefined
+        if(review.pending && task.status==='completed' && this.issues.some(i=>i.runId===task.id)) {
+          interests=this.library?.commitReview(review).catch(()=>{})
+        }
+      }
       if(attempt && this.sourceAttempt===attempt) {
         this.sourceAttempt=undefined
         if(task.status!=='cancelled') learning=attempt.finish().catch(()=>{})
       }
       this.notify()
-      try { await Promise.all([saved,learning]) }
+      try { await Promise.all([saved,learning,interests]) }
       catch(error) { if(isQuestion(task)) this.questions.delete(task.id); throw error }
       if(isQuestion(task)) await this.finishQuestion(task).catch(()=>{})
     }
