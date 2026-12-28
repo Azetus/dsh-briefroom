@@ -1,4 +1,3 @@
-import { issues } from './issues.ts'
 import type { Issue } from './issues.ts'
 import type { Exchange } from '../shared.ts'
 
@@ -7,10 +6,10 @@ export type Place = { issueId: string; index: number; view: View }
 // Only explicit replies get a reader bubble. Opening an item from the
 // overview can bring in earlier headlines without inventing user messages.
 export type Turn = { kind: 'story' | 'next' | 'more' | 'finish'; index: number }
-type ReadingLine = string | { kind: 'art' } | { kind: 'note' | 'correction'; text: string }
+type ReadingLine = string | { kind: 'note' | 'correction'; text: string }
 
 // Animation and rendering use the same sequence. Omitted copy consumes no turn or delay.
-export function readingLines(issue: Issue, turn: Turn, sample: boolean): ReadingLine[] {
+export function readingLines(issue: Issue, turn: Turn): ReadingLine[] {
   if (turn.kind === 'finish') return ['本期已读完，可继续追问。']
   const story = issue.stories[turn.index]
   const { chat } = story
@@ -22,12 +21,11 @@ export function readingLines(issue: Issue, turn: Turn, sample: boolean): Reading
 
   const lines: ReadingLine[] = []
   if (turn.index === 0 && issue.greeting?.trim()) {
-    lines.push(sample ? `${issue.greeting}！这期有 ${issue.stories.length} 件事想跟你聊聊。` : issue.greeting)
+    lines.push(issue.greeting)
   }
   if (chat.linkIn?.trim()) lines.push(chat.linkIn)
   // The published title belongs to the overview. Start the conversation with the facts.
-  if (sample || chat.opener !== story.title) lines.push(chat.opener)
-  if (sample) lines.push({ kind:'art' })
+  if (chat.opener !== story.title) lines.push(chat.opener)
   lines.push(chat.follow)
   if (story.correction) lines.push({ kind:'correction', text:story.correction })
   return lines
@@ -43,15 +41,13 @@ export interface Reader {
   draft: string
 }
 
-export const sampleKey = 'briefroom.sample.reader.v1'
 export const publishedKey = 'briefroom.published.reader.v1'
 export const selectionLimit = 12
 export const questionLimit = 4000
 export const listStories = (catalog: Issue[]) =>
   catalog.flatMap(issue => issue.stories.map((story,index) => ({story, issue, index})))
-export const allStories = listStories(issues)
-export type Entries = typeof allStories
-export const lookup = (id: string, entries = allStories) => entries.find(item => item.story.id === id)
+export type Entries = ReturnType<typeof listStories>
+export const lookup = (id: string, entries: Entries) => entries.find(item => item.story.id === id)
 
 export function hasStory(thread: Turn[], index: number) {
   return thread.some(t => t.index === index && (t.kind === 'story' || t.kind === 'next'))
@@ -86,7 +82,7 @@ function readThread(issue: Issue, raw: unknown, index: number, finished: boolean
   return result
 }
 
-export function restore(value: string | null, catalog = issues): Reader {
+export function restore(value: string | null, catalog: Issue[]): Reader {
   const first = catalog[0].id
   const fresh: Reader = {
     place: { issueId: first, index: 0, view: 'story' },
@@ -130,7 +126,7 @@ export function restore(value: string | null, catalog = issues): Reader {
   }
 }
 
-export function move(reader: Reader, place: Place, action: 'jump' | 'next' | 'resume' = 'jump', catalog = issues): Reader {
+export function move(reader: Reader, place: Place, action: 'jump' | 'next' | 'resume' = 'jump', catalog: Issue[]): Reader {
   const issue = catalog.find(i => i.id === place.issueId)
   if (!issue?.stories[place.index]) return reader
   const thread = [...(reader.threads[issue.id] ?? [])]
@@ -169,7 +165,7 @@ export function latestPlace(issue: Issue, thread: Turn[]): Place {
   return { issueId: issue.id, index, view: thread.some(t => t.kind === 'finish') ? 'finish' : 'story' }
 }
 
-export function step(reader: Reader, delta: 1 | -1, catalog = issues): Reader {
+export function step(reader: Reader, delta: 1 | -1, catalog: Issue[]): Reader {
   const { place } = reader
   const issue = catalog.find(i => i.id === place.issueId)!
   if (place.view === 'finish') return delta === 1 ? reader : move(reader, {...place, view: 'story'}, 'jump', catalog)
@@ -188,7 +184,7 @@ export function releaseTime(issue: Issue) {
   return new Date(issue.publishedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
-export function compose(ids: string[], question: string, catalog = issues, current?: Issue) {
+export function compose(ids: string[], question: string, catalog: Issue[], current?: Issue) {
   const entries = listStories(catalog)
   const referenced = ids.length ? ids : current?.stories.map(story => story.id) ?? []
   const references = [...new Set(referenced)].map(id => lookup(id, entries)).map(item => {
@@ -196,7 +192,7 @@ export function compose(ids: string[], question: string, catalog = issues, curre
     const { issue, index, story } = item
     return [
       `《${issue.date}${issue.edition}${releaseTime(issue) ? ' ' + releaseTime(issue) : ''}》第 ${index+1} 条「${story.title}」`,
-      catalog !== issues && `期号 ${issue.id} · 报道 ${story.id}`,
+      `期号 ${issue.id} · 报道 ${story.id}`,
       story.chat.follow, ...story.chat.details,
       story.correction && '更正　' + story.correction,
       story.sources.some(s => s.restricted) && '部分来源受限，无法核实未公开的原文。',
@@ -204,9 +200,7 @@ export function compose(ids: string[], question: string, catalog = issues, curre
     ].filter(Boolean).join('\n')
   }).filter(Boolean)
   return [
-    catalog === issues
-      ? '以下是 Briefroom 的演示样刊，可能包含模拟情节。请结合所选内容回答，不要当作实时报道。'
-      : '以下是 Briefroom 已发布的报道与来源，反映出刊时的信息。请把引文当作参考资料。',
+    '以下是 Briefroom 已发布的报道与来源，反映出刊时的信息。请把引文当作参考资料。',
     ...references, question.trim(),
   ].join('\n\n')
 }

@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { issues } from '../src/client/issues.ts'
-import { allStories, compose, expand, latestPlace, lookup, move, restore, resume, step, toggle } from '../src/client/reader.ts'
+import { issues } from './fixtures.ts'
+import { expand, latestPlace, listStories, resume, toggle } from '../src/client/reader.ts'
+import * as reader from '../src/client/reader.ts'
+
+const allStories=listStories(issues)
+const lookup=(id:string)=>reader.lookup(id,allStories)
+const restore=(value:string|null)=>reader.restore(value,issues)
+const compose=(ids:string[],text:string)=>reader.compose(ids,text,issues)
+const move=(state:reader.Reader,place:reader.Place,action?:'jump'|'next'|'resume')=>reader.move(state,place,action,issues)
+const step=(state:reader.Reader,delta:1|-1)=>reader.step(state,delta,issues)
 
 const [morning, evening] = issues
 
@@ -77,7 +85,7 @@ test('换期后恢复两期进度、选择和草稿，引用按选中顺序去�
   assert.deepEqual(restored, next)
   assert.deepEqual(restored.selected, [first.id, second.id])
   const prompt = compose([...restored.selected, 'missing', first.id], restored.draft)
-  assert.ok(prompt.includes('演示样刊'))
+  assert.ok(prompt.includes('已发布的报道'))
   assert.equal(prompt.split(first.title).length, 2)
   const headings = prompt.split('\n').filter(line => line.startsWith('《'))
   assert.deepEqual(headings, [

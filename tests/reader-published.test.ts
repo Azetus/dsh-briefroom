@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Exchange } from '../src/shared.ts'
-import { issues } from '../src/client/issues.ts'
+import { issues } from './fixtures.ts'
 import {
   compose, expand, listStories, lookup, move, publishedKey, readingLines, replyBlocks, restore, resume,
-  sampleKey, selectionLimit, step, timeline, webLink,
+  selectionLimit, step, timeline, webLink,
 } from '../src/client/reader.ts'
 
 const catalog = issues.map((issue,i) => ({
@@ -22,17 +22,17 @@ test('同一篇报道按刊出内容显示可选文案，省略时直接读正�
   const first = { kind:'story', index:0 } as const
   const next = { kind:'next', index:1 } as const
   const more = { kind:'more', index:0 } as const
-  assert.deepEqual(readingLines(issue,first,false), [issue.greeting, story.chat.linkIn, story.chat.follow])
-  assert.deepEqual(readingLines(issue,next,false), [story.chat.linkIn, story.chat.follow])
-  assert.deepEqual(readingLines(issue,more,false), [...story.chat.details, {kind:'note', text:story.note}])
+  assert.deepEqual(readingLines(issue,first), [issue.greeting, story.chat.linkIn, story.chat.follow])
+  assert.deepEqual(readingLines(issue,next), [story.chat.linkIn, story.chat.follow])
+  assert.deepEqual(readingLines(issue,more), [...story.chat.details, {kind:'note', text:story.note}])
 
   delete issue.greeting
   delete story.chat.linkIn
   delete story.note
-  assert.deepEqual(readingLines(issue,first,false), [story.chat.follow])
-  assert.deepEqual(readingLines(issue,next,false), [story.chat.follow])
-  assert.deepEqual(readingLines(issue,more,false), story.chat.details)
-  assert.deepEqual(readingLines(issue,{kind:'finish', index:1},false), ['本期已读完，可继续追问。'])
+  assert.deepEqual(readingLines(issue,first), [story.chat.follow])
+  assert.deepEqual(readingLines(issue,next), [story.chat.follow])
+  assert.deepEqual(readingLines(issue,more), story.chat.details)
+  assert.deepEqual(readingLines(issue,{kind:'finish', index:1}), ['本期已读完，可继续追问。'])
 })
 
 test('无开场、空白转场不留占位，同时保留旧版独立开头与更正', () => {
@@ -40,14 +40,14 @@ test('无开场、空白转场不留占位，同时保留旧版独立开头与�
   const issue = { ...previous, greeting:' ', stories:[
     { ...story, chat:{ ...story.chat, linkIn:'\n' }, note:'  ' },
   ] }
-  assert.deepEqual(readingLines(issue,{kind:'story',index:0},false), [
+  assert.deepEqual(readingLines(issue,{kind:'story',index:0}), [
     story.chat.opener, story.chat.follow, {kind:'correction',text:story.correction},
   ])
-  assert.deepEqual(readingLines(issue,{kind:'more',index:0},false), story.chat.details)
+  assert.deepEqual(readingLines(issue,{kind:'more',index:0}), story.chat.details)
 })
 
 test('真实期与样刊分别存储和查找，换期可恢复阅读、选中和草稿', () => {
-  assert.notEqual(publishedKey, sampleKey)
+  assert.notEqual(publishedKey, 'briefroom.sample.reader.v1')
   const entries = listStories(catalog)
   assert.equal(lookup(issues[0].stories[0].id, entries), undefined)
   assert.equal(lookup(previous.stories[0].id, entries)?.issue, previous)

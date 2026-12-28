@@ -12,13 +12,11 @@ import {
 } from 'lucide-react'
 import { active } from '../shared.ts'
 import type { BriefroomProps, Exchange } from '../shared.ts'
-import { Cover } from './Cover.tsx'
 import { statusLabel } from './Question.tsx'
-import { issues } from './issues.ts'
 import type { Issue, Story } from './issues.ts'
 import {
   compose, expand, hasStory, latestPlace, listStories, lookup, move, publishedKey, questionLimit,
-  releaseTime, restore, resume, sampleKey, selectionLimit, step, toggle, webLink,
+  releaseTime, restore, resume, selectionLimit, step, toggle, webLink,
 } from './reader.ts'
 import type { Entries, Place, Reader } from './reader.ts'
 import './app.css'
@@ -29,7 +27,7 @@ import type { Target } from './Thread.tsx'
 type Overlay = 'issues' | 'choose' | null
 const number = (i: number) => String(i+1).padStart(2, '0')
 
-function Wordmark({ sample }: { sample: boolean }) {
+function Wordmark() {
   return <div className="br-wordmark">
     <svg width="31" height="30" viewBox="0 0 32 30" aria-hidden="true">
       <path d="M3 7L23 1L28 22L8 28Z" fill="var(--br-mark)"/>
@@ -37,7 +35,7 @@ function Wordmark({ sample }: { sample: boolean }) {
       <path d="M27 10H30V23Q30 25 28.6 25T27 23Z" fill="var(--br-ink)"/>
       <path d="M7 11H21M7 15H21M7 19H15" stroke="var(--br-top)" strokeWidth="2"/>
     </svg>
-    <span>Briefroom</span>{sample && <small>样刊</small>}
+    <span>Briefroom</span>
   </div>
 }
 
@@ -60,8 +58,8 @@ function Sheet({ title, close, children }: { title: string; close: () => void; c
   </dialog>
 }
 
-function Sources({ story, sample }: { story: Story; sample: boolean }) {
-  return <>{sample && <p className="br-help">样刊用于体验阅读。链接提供背景资料，模拟情节不代表实时报道。</p>}
+function Sources({ story }: { story: Story }) {
+  return <>
     {story.sources.map((s,i) => {
       const href = webLink(s.href)
       const info = <><span><small>{s.publisher}</small><strong>{s.title}</strong></span>
@@ -69,7 +67,7 @@ function Sources({ story, sample }: { story: Story; sample: boolean }) {
       return href ? <a className="br-line" key={i} href={href} target="_blank" rel="noopener noreferrer">{info}<ArrowUpRight size={18}/></a>
         : <div className="br-line" key={i}>{info}</div>
     })}
-    {!sample && story.sources.some(s => s.restricted) &&
+    {story.sources.some(s => s.restricted) &&
       <p className="br-help">标记为受限的来源可能需要登录或订阅，编辑未能核对完整原文。</p>}
   </>
 }
@@ -172,7 +170,36 @@ function stored(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
 }
 
-const shelfKey = 'briefroom.shelf.v1'
+interface RoomMode { hidden:boolean; configure:(button:HTMLButtonElement)=>void }
+
+function FirstIssue({onGenerate,onCancel,onOpen,snapshot,error,hidden,configure}:BriefroomProps & RoomMode) {
+  const {edition}=snapshot
+  const editing=useAction()
+  const running=active(edition)
+  const attempt=edition?.attemptId ?? edition?.id
+  return <div className="br-room" lang="zh-CN" inert={hidden}>
+    <header className="br-mast">
+      <Wordmark/>
+      <nav><button className="br-icon" aria-label="简报室设置" title="简报室设置" onClick={e=>configure(e.currentTarget)}><SettingsIcon size={17}/></button></nav>
+    </header>
+    <main className="br-welcome">
+      <div className="br-welcome-icon">{running?<LoaderCircle className="br-spinner" size={29}/>:<Newspaper size={29}/>}</div>
+      <h1>{running?'正在准备第一期简报':'从第一期简报开始'}</h1>
+      <p role="status">{running && edition ? statusLabel(edition,true) + (edition.pageCount?' · 已读取 '+edition.pageCount+' 个网页':'')
+        : '直接生成一期，或先选好感兴趣的主题和出刊时间。'}</p>
+      {(editing.error || error || edition?.error) && <p role="alert">{editing.error || error || edition?.error}</p>}
+      <div>
+        {running && attempt ? <button onClick={()=>editing.run(()=>onCancel(attempt))} disabled={editing.waiting}>停止采编</button>
+          : <button className="br-main" disabled={editing.waiting} onClick={()=>editing.run(()=>onGenerate())}>生成一期<ArrowRight size={16}/></button>}
+        {!running && attempt && <button disabled={editing.waiting} onClick={()=>editing.run(()=>onGenerate(attempt))}>重试采编</button>}
+        {edition?.sessionId && <button onClick={()=>onOpen(edition.approvalSessionId ?? edition.sessionId!)}>
+          {edition.status==='approval'?'处理确认':'查看采编'}<ArrowUpRight size={15}/></button>}
+        {!edition && <button onClick={e=>configure(e.currentTarget)}>设置偏好</button>}
+      </div>
+    </main>
+  </div>
+}
+
 export function BriefroomApp(props: BriefroomProps) {
   const [settings,setSettings] = useState(() => ['#briefroom/settings','#briefroom/settings/slots'].includes(location.hash))
   const opener = useRef<HTMLButtonElement | null>(null)
@@ -182,18 +209,10 @@ export function BriefroomApp(props: BriefroomProps) {
     requestAnimationFrame(() => opener.current?.focus({preventScroll:true}))
   }
   const published = props.snapshot.issues
-  const [shelf, setShelf] = useState(() => ({ sample: stored(shelfKey) === 'sample', initial: '' }))
-  const sample = !published.length || shelf.sample
-  const catalog = sample ? issues : published
-  const switchShelf = (next: Issue) => {
-    const demo = issues.some(it => it.id === next.id)
-    try { localStorage.setItem(shelfKey, demo ? 'sample' : 'published') } catch { /* Optional preference. */ }
-    setShelf({ sample: demo, initial: next.id })
-  }
+  const mode={hidden:settings,configure:(button:HTMLButtonElement)=>{opener.current=button;setSettings(true)}}
   return <div className="br-frame">
-    <ReadingRoom key={sample ? sampleKey : publishedKey} {...props} hidden={settings}
-      configure={button=>{opener.current=button;setSettings(true)}}
-      catalog={catalog} initial={shelf.initial} switchShelf={switchShelf}/>
+    {published.length ? <ReadingRoom {...props} {...mode} catalog={published}/> : <FirstIssue {...props} {...mode}/>}
+
     {settings && <Settings onBack={back} onGenerate={props.onGenerate} generating={active(props.snapshot.edition)}/>}
   </div>
 }
@@ -202,16 +221,10 @@ function EditionIcon({ issue }: { issue: Issue }) {
   return issue.edition === '晨报' ? <Sunrise size={25}/> : issue.edition === '午报' ? <Sun size={24}/> : <MoonStar size={24}/>
 }
 
-function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, error, snapshot, catalog, initial, switchShelf, hidden, configure}:
-  BriefroomProps & { catalog: Issue[]; initial: string; switchShelf: (it: Issue) => void
-    hidden:boolean; configure:(button:HTMLButtonElement)=>void }) {
-  const sample = catalog === issues
-  const key = sample ? sampleKey : publishedKey
-  const [reader, setReader] = useState(() => {
-    const saved = restore(stored(key), catalog)
-    const target = catalog.find(it => it.id === initial)
-    return target ? move(saved, resume(saved, target), 'resume', catalog) : saved
-  })
+function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, error, snapshot, catalog, hidden, configure}:
+  BriefroomProps & RoomMode & {catalog: Issue[]}) {
+  const key = publishedKey
+  const [reader, setReader] = useState(() => restore(stored(key),catalog))
   const editing = useAction()
   const asking = useAction()
   const [overlay, setOverlay] = useState<Overlay>(null)
@@ -290,8 +303,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
   }
   const switchIssue = (it: Issue) => {
     asking.setError('')
-    if (catalog.some(item => item.id === it.id)) go(resume(reader, it))
-    else switchShelf(it)
+    go(resume(reader,it))
   }
   useEffect(() => {
     try { localStorage.setItem(key, JSON.stringify(reader)) }
@@ -345,7 +357,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
 
   return <div className={chat ? 'br-room br-chat' : 'br-room'} lang="zh-CN" ref={scroll} inert={hidden}>
     <header className="br-mast">
-      <Wordmark sample={sample}/>
+      <Wordmark/>
       <nav>
         <button className="br-generate" aria-label="生成一期" title="按全局默认生成一期" disabled={generating} onClick={generate}>
           {generating ? <LoaderCircle size={16} className="br-spinner"/> : <Newspaper size={16}/>}{generating ? '采编中' : '生成一期'}
@@ -393,9 +405,9 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
         <div>
           <h1>{library ? <><BookmarkCheck/>我的收藏</> : <>
             <EditionIcon issue={issue}/>
-            {!chat && sample && issue.greeting?.trim() && <>{issue.greeting}<span className="br-head-divider"/></>} {issue.date} · {issue.edition}
+            {issue.date} · {issue.edition}
           </>}</h1>
-          <div className="br-meta">{library ? `已收藏 ${saved.length} 条${sample ? '样刊' : ''}报道` :
+          <div className="br-meta">{library ? `已收藏 ${saved.length} 条报道` :
             <>{issue.day} {releaseTime(issue)}<b/> {issue.stories.length} 条新闻 <b/> 约 {issue.minutes} 分钟</>}
           </div>
           {!library && publication?.coverage?.map((c,i,windows)=>{
@@ -416,7 +428,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
         <span aria-live="polite">{number(index)} <em>/ {number(issue.stories.length-1)}</em></span>
       </div>}
       {chat && <Thread key={issue.id} issue={issue} thread={thread} index={index} done={done}
-        sample={sample} exchanges={exchanges} actions={{ entries: allStories, onOpen, retry: submit, transfer, busy: !!pending || asking.waiting }}
+        exchanges={exchanges} actions={{ entries: allStories, onOpen, retry: submit, transfer, busy: !!pending || asking.waiting }}
         target={target} jump={jump} source={setSource} more={more} next={() => navigate(1)} latest={latest}
         bookmark={item => saveButton(item, saved, onSave)}
         select={item => toggleId(item.id)} selected={selected}
@@ -424,14 +436,13 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
         reread={() => go({...place, index:0, view:'story'}, false, 0)}>
         {draft}
       </Thread>}
-      {!sample && over && issue.greeting?.trim() && <p className="br-overview-intro">{issue.greeting}</p>}
+      {over && issue.greeting?.trim() && <p className="br-overview-intro">{issue.greeting}</p>}
       {(over || library) && <section className="br-paper br-stack">
         {!items.length && <div className="br-empty"><Bookmark size={36}/><h2>还没有收藏</h2>
           <p>点一下新闻标题旁的书签，就能在这里找到它。</p>
           <button className="br-main" onClick={returnTo}>继续阅读 <ArrowRight size={16}/></button></div>}
         {items.map(({story:entry, index:i, issue:edition}) => <div key={entry.id} className="br-preview">
           <button className="br-preview-link" onClick={() => jump(entry.id)}>
-            {sample && <span className="br-thumb"><Cover scene={entry.cover} thumbnail/></span>}
             <span><small>{library ? edition.date+' '+edition.edition : number(i)} · {entry.topic}
               {entry.correction ? ' · 已更正' : entry.update ? ' · 后续' : ''}</small>
               <strong>{entry.title}</strong><span>{entry.intro}</span>
@@ -443,12 +454,12 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
       {(over || (library && items.length > 0)) && draft}
     </main>
     {overlay === 'issues' && <Sheet title="切换简报" close={close}>
-      {[...snapshot.issues,...issues].map(it => {
+      {snapshot.issues.map(it => {
         const sessionId = 'sessionId' in it && it.sessionId
         return <div key={it.id} className="br-issue-row">
           <button className="br-line" onClick={() => switchIssue(it)}>
             <EditionIcon issue={it}/>
-            <span><strong>{issues.includes(it) && '样刊 · '}{it.date} · {it.edition} {releaseTime(it)}</strong>
+            <span><strong>{it.date} · {it.edition} {releaseTime(it)}</strong>
               <small>{it.day} · {it.stories.length} 条新闻 · 约 {it.minutes} 分钟</small></span>
             {it.id === issue.id && <Check size={19}/>}
           </button>
@@ -457,13 +468,12 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
             onClick={() => { close(); onOpen(sessionId) }}><ArrowUpRight size={17}/></button>}
         </div>
       })}
-      <p className="br-help">样刊与正式简报分开阅读，进度保存在本浏览器。</p>
     </Sheet>}
-    {source && <Sheet title="来源与背景资料" close={close}><Sources story={source} sample={sample}/></Sheet>}
+    {source && <Sheet title="来源与背景资料" close={close}><Sources story={source}/></Sheet>}
     {overlay === 'choose' && <Sheet title="选择要追问的新闻" close={close}>
       {allStories.map(({story: item, issue: it, index:i}) => <label className="br-pick" key={item.id}>
         <input type="checkbox" checked={selected.includes(item.id)} disabled={selected.length >= selectionLimit && !selected.includes(item.id)} onChange={() => toggleId(item.id)}/>
-        <small>{!sample && <>{it.date} {releaseTime(it)}<br/></>}{it.edition} {number(i)}</small><span>{item.title}</span>
+        <small>{it.date} {releaseTime(it)}<br/>{it.edition} {number(i)}</small><span>{item.title}</span>
       </label>)}
       {selected.length >= selectionLimit && <p className="br-help">一次最多选择 {selectionLimit} 条报道。</p>}
       <div className="br-row br-sheet-foot"><button onClick={() => change({selected:[]})}>清空选择</button>

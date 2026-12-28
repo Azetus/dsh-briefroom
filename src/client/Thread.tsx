@@ -5,12 +5,11 @@ import {
   IconChevronRightOutlineRegular as ChevronRight, IconClockOutlineRegular as History,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ArrowDown, ArrowRight, MessageCirclePlus, RotateCcw } from 'lucide-react'
-import { Cover } from './Cover.tsx'
 import type { Story, Issue } from './issues.ts'
 import type { Exchange } from '../shared.ts'
 import { Formatted, Question } from './Question.tsx'
 import type { QuestionActions } from './Question.tsx'
-import { hasDetails, publishedKey, readingLines, sampleKey, timeline } from './reader.ts'
+import { hasDetails, publishedKey, readingLines, timeline } from './reader.ts'
 import type { Turn } from './reader.ts'
 import './thread.css'
 
@@ -18,7 +17,7 @@ export type Target = { at: number | 'reply' | 'restore' | 'bottom' }
 
 type Props = {
   issue: Issue; thread: Turn[]; index: number; done: boolean; target: Target
-  sample: boolean; exchanges: Exchange[]; actions: QuestionActions
+  exchanges: Exchange[]; actions: QuestionActions
   jump: (id: string) => void; source: (story: Story) => void
   bookmark: (story: Story) => ReactNode; select: (story: Story) => void; selected: string[]
   more: (index: number) => void; next: () => void; review: () => void; reread: () => void; latest: () => void
@@ -30,7 +29,7 @@ function TranscriptItem({ props, turn, previous, visible, skip }: {
 }) {
   const { issue, thread, index, done, more, source, selected, select, bookmark, jump } = props
   const story = issue.stories[turn.index]
-  const lines = readingLines(issue, turn, props.sample)
+  const lines = readingLines(issue, turn)
   const typing = visible < lines.length
   const overview = turn.kind === 'next' || turn.kind === 'story'
   const historical = done || index !== turn.index
@@ -48,11 +47,9 @@ function TranscriptItem({ props, turn, previous, visible, skip }: {
         {turn.kind !== 'more' && (story.correction ? ' · 已更正' : story.update ? ' · 后续' : '')}
       </div>}
       {lines.slice(0,visible).map((line,i) => typeof line === 'string'
-        ? <div key={i} className="br-bubble">{props.sample ? line : <Formatted text={line}/>}</div>
+        ? <div key={i} className="br-bubble"><Formatted text={line}/></div>
         : <div key={i} className="br-attachment">
-          {line.kind === 'art' ? <div className="br-inline-art" role="img" aria-label={story.label + ' · 插画示意'}>
-            <Cover scene={story.cover}/><span className="br-caption">插画示意</span>
-          </div> : <span className="br-aside"><strong>{line.kind === 'note' ? '编辑手记' : '更正'}</strong>{line.text}</span>}
+          <span className="br-aside"><strong>{line.kind === 'note' ? '编辑手记' : '更正'}</strong>{line.text}</span>
         </div>)}
       {typing && <button className="br-typing" onClick={skip} aria-label="立即显示全部回复" title="立即显示全部回复">
         <i/><i/><i/>
@@ -135,12 +132,12 @@ function useTranscript(key: string, target: Target, visible: number, exchanges: 
 }
 
 export function Thread(props: Props) {
-  const { issue, thread, index, done, target, more, next, reread, review, children, sample, exchanges, actions } = props
+  const { issue, thread, index, done, target, more, next, reread, review, children, exchanges, actions } = props
   const last = thread.length-1
-  const count = readingLines(issue,thread[last],sample).length
+  const count = readingLines(issue,thread[last]).length
   const rows = timeline(thread, exchanges)
   const [visible, setVisible] = useState(Infinity)
-  const { ref, away, track } = useTranscript((sample ? sampleKey : publishedKey) + '.scroll.' + issue.id, target, visible, exchanges)
+  const { ref, away, track } = useTranscript(publishedKey + '.scroll.' + issue.id, target, visible, exchanges)
   const atEnd = index === issue.stories.length-1
   // Persist the complete turn immediately. Only the presentation is timed.
   useLayoutEffect(() => {

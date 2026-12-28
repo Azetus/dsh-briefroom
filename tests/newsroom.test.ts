@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { issues } from '../src/client/issues.ts'
+import { issues } from './fixtures.ts'
 import { Newsroom, questionPrompt } from '../src/host/newsroom.ts'
 import { editorPrompt } from '../src/host/editor.ts'
 import { resolveSettings } from '../src/settings.ts'
@@ -17,6 +17,10 @@ function table<T>(): Table<T> {
     async put(key,value) { values.set(key,structuredClone(value)) } }
 }
 const storage = (): Storage => ({issues:table(), exchanges:table(), jobs:table()})
+async function seed(room:Newsroom,store:Storage) {
+  await store.issues.put(issues[0].id,{...issues[0],sessionId:'published',runId:issues[0].id,publishedAt:1})
+  await room.load()
+}
 const input = {issueId:issues[0].id,storyIds:[issues[0].stories[0].id],question:'为什么？',after:1}
 
 function deferred<T>() {
@@ -59,7 +63,9 @@ function fixture(store = storage()) {
 }
 
 test('页内设置只采信当前问题，排除提示词、报道、已结束的追问和错误请求号', async()=>{
-  const {room,sent,ready,finish}=fixture()
+  const {room,sent,ready,finish,store}=fixture()
+  await assert.rejects(room.ask(input,'unknown'),/找不到/)
+  await seed(room,store)
   const prompt=questionPrompt(issues,input)
   await room.ask(input,'reader')
   await ready
@@ -122,6 +128,7 @@ test('只允许指定采编轮次交稿，来源需要本轮读取，重复发�
 
 test('多页面提交不创建重复会话，用户重试可继续同一问答，取消不伪造回答',async()=>{
   const {room,sent,ready,store} = fixture()
+  await seed(room,store)
   const id = randomUUID()
   await Promise.all([room.ask(input,id),room.ask(input,id)])
   await ready

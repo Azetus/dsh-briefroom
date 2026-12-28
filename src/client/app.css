@@ -69,14 +69,6 @@
 .br-suggest, .br-suggest>span, .br-write, .br-chips { display:flex; align-items:center; }
 .br-wordmark { gap:9px; }
 .br-wordmark span { font:bold 25px/1.2 Georgia,'Times New Roman',serif; letter-spacing:-1.2px; }
-.br-wordmark small {
-  color:var(--br-accent);
-  background:var(--br-tint);
-  font-size:11px;
-  font-weight:600;
-  padding:2px 7px;
-  border-radius:5px;
-}
 .br-mast nav { gap:10px; }
 .br-mast nav button { padding:9px 10px; color:var(--br-copy); }
 .br-mast nav .br-generate { color:var(--br-accent); background:var(--br-tint); }
@@ -117,7 +109,6 @@
   gap:10px;
 }
 .br-heading h1 svg { color:var(--br-mark); }
-.br-head-divider { height:19px; width:1px; background:color-mix(in srgb, var(--br-dim) 35%, transparent); margin:0 4px; }
 .br-meta { margin-top:6px; color:var(--br-dim); font-size:13px; gap:9px; }
 .br-meta b { height:3px; width:3px; border-radius:100%; background:currentColor; opacity:.7; }
 .br-mode { border:1px solid var(--br-edge); background:color-mix(in srgb,var(--br-ink) 4%,var(--br-bg)); border-radius:11px; padding:3px; gap:2px; }
@@ -132,8 +123,6 @@
 .br-progress span { font:600 13px/20px "Segoe UI",sans-serif; font-variant-numeric:tabular-nums; }
 .br-progress em { font-style:normal; color:var(--br-dim); font-weight:400; }
 .br-paper,.br-dialog { background:var(--br-top); border:1px solid var(--br-edge); border-radius:19px; box-shadow:var(--br-shadow); overflow:hidden; }
-.br-cover { width:100%; height:100%; }
-.br-caption { position:absolute; bottom:9px; right:16px; font-size:10px; letter-spacing:1px; color:#ffffffb8; text-shadow:0 1px 2px #0008; }
 .br-bookmark[aria-pressed=true] { color:var(--br-mark); }
 .br-room h2 { font-size:25px; font-weight:680; letter-spacing:-.6px; line-height:1.45; margin:5px 0 10px; text-wrap:pretty; }
 .br-room .br-connection { color:var(--br-accent); margin-top:16px; padding:6px 10px; background:var(--br-tint); }
@@ -186,7 +175,6 @@
 .br-preview + .br-preview { border-top:1px solid var(--br-edge); }
 .br-preview .br-preview-link { flex:1; min-width:0; text-align:left; gap:18px; align-items:center; }
 .br-preview .br-preview-link:not(:disabled):hover { color:var(--br-accent); background:transparent; }
-.br-thumb { width:132px; height:94px; border-radius:10px; flex-shrink:0; overflow:hidden; }
 .br-preview small { color:var(--br-accent); font-size:12px; font-weight:600; }
 .br-preview strong { display:block; font-size:17px; font-weight:650; margin:4px 0 5px; }
 .br-preview-link>span:last-child { min-width:0; flex:1; overflow-wrap:anywhere; }
@@ -236,7 +224,6 @@
   .br-suggest>span { width:auto; order:-2; margin-right:auto; }
   .br-suggest button { max-width:100%; }
   .br-stack .br-preview { padding:16px 12px; gap:6px; }
-  .br-thumb { width:88px; height:80px; }
   .br-preview .br-preview-link { gap:12px; }
   .br-preview strong { font-size:15px; }
   .br-preview-link>span+span>span { display:none; }
@@ -247,10 +234,8 @@
   .br-mast nav button svg+svg { display:none; }
   .br-mast nav .br-generate { font-size:12px; width:auto; gap:5px; }
   .br-mast nav .br-generate svg { width:15px; }
-  .br-wordmark small { padding:2px 4px; }
   .br-fine { gap:5px; }
   .br-heading h1 { font-size:17px; gap:4px; }
-  .br-head-divider { margin:0 3px; height:14px; }
   .br-mode button { font-size:12px; gap:2px; padding:6px 8px; }
   .br-mode svg { display:none; }
   .br-meta { font-size:11px; gap:6px; }
@@ -263,7 +248,6 @@
   .br-box { padding:10px 10px 10px 13px; }
   .br-sheet { padding:18px 15px; }
   .br-pick { gap:7px; }
-  .br-thumb { width:64px; height:66px; }
   .br-room h2 { font-size:20px; }
   .br-dialog { border-radius:14px; }
 }
@@ -283,3 +267,10 @@
 @media (pointer:coarse) {
   .br-write textarea { font-size:max(16px,var(--dsh-content-font-size,14px)); }
 }
+.br-welcome { max-width:520px; padding:clamp(54px,18vh,210px) 24px 40px; text-align:center; margin:auto; }
+.br-welcome .br-welcome-icon { display:grid; place-items:center; width:64px; height:64px; margin:0 auto 22px; color:var(--br-accent); background:var(--br-tint); border-radius:20px; }
+.br-welcome h1 { font-size:clamp(21px,4cqw,26px); font-weight:600; }
+.br-welcome p { margin:12px 0; line-height:1.7; font-size:14px; color:var(--br-copy); overflow-wrap:anywhere; }
+.br-welcome > div:last-child { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin-top:26px; }
+.br-room .br-welcome button { padding:10px 17px; font-size:14px; }
+.br-room .br-welcome button:not(.br-main) { border:1px solid var(--br-edge); }
