@@ -1,4 +1,10 @@
 // Owner-facing projection. Raw tool events and visit identifiers stay on the host.
+export interface EvidenceNote {
+  reading?:'full'|'partial'|'title'|'blocked'
+  role?:'primary'|'independent'|'relay'|'commentary'
+  supports?:string
+  upstream?:string
+}
 export interface SourceEvidence {
   at:number
   host:string

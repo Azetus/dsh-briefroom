@@ -16,7 +16,7 @@ export interface Story {
   paragraphs: string[]
   note?: string
   cover: Cover
-  sources: { title: string; publisher: string; href?: string; restricted?: boolean }[]
+  sources: ({ title: string; publisher: string; href?: string; restricted?: boolean } & import('../sources.ts').EvidenceNote)[]
   questions: [string, string]
   link?: { id: string; label: string }
   update?: string

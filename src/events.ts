@@ -23,6 +23,7 @@ export interface EventCheck {
   kind:CheckKind
   summary:string
   sources:string[]
+  notes?:({href:string} & import('./sources.ts').EvidenceNote)[]
   /** Only a material change can be pending. */
   pending:boolean
   /** Original conditionIds stay immutable even if the reader changes a follow. */

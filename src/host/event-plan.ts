@@ -5,6 +5,7 @@ import type { EventCheck, EventPlan, EventSnapshot, Follow, NewsEvent } from '..
 import type { SettingsFields } from '../settings.ts'
 import { containsScope } from '../topics.ts'
 import { normalized } from './event-actions.ts'
+import { annotated,citationNote } from './source-notes.ts'
 
 const day=86_400_000
 const backoff=[1,3,7,14]
@@ -12,6 +13,7 @@ const checkLimit=3
 const conditionLimit=4
 const reference=z.string().trim().min(1).max(256)
 export const eventCheckSchema=z.strictObject({
+  notes:z.array(annotated).max(4).optional().describe('Optional channel and evidence notes for the same URLs as sources.'),
   eventId:reference,
   kind:z.enum(['baseline','unchanged','repost','progress','met','correction','failed'])
     .describe('Only progress, met (condition satisfied) and correction qualify as pending news. Distinguish a first baseline from unchanged facts, reposts or failed verification.'),
@@ -147,6 +149,9 @@ export class EventPlanner {
       return invalid('追踪条件已变化、过期或不在本期核查清单内，请勿继续记录。')
     }
     if (data.kind!=='failed' && !data.sources?.length) return invalid('核实结果需要公开来源。无法核实时请提交 failed。')
+    if(data.notes?.some(n=>!data.sources?.includes(n.href) || n.reading==='title' || n.reading==='blocked')) {
+      return invalid('只标注本次已核实的正文来源。')
+    }
     if (data.kind==='correction' && !event.stories.length) return invalid('此事件尚无可回链的旧报道。')
     const summary=evidenceKey(data.summary)
     const material=['progress','met','correction'].includes(data.kind)
@@ -155,6 +160,7 @@ export class EventPlanner {
     const check:EventCheck={
       id:randomUUID(),runId,checkedAt:now,conditionIds:ids,kind,summary:data.summary,
       sources:[...new Set(data.sources ?? [])],pending:material && !duplicate,
+      ...(data.notes?.length && {notes:data.notes.map(n=>citationNote.parse(n))}),
     }
     for (const f of conditions) advance(f,check)
     event.checks.unshift(check)

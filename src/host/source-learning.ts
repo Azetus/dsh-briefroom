@@ -1,0 +1,105 @@
+import { randomUUID } from 'node:crypto'
+import { ChannelIndex } from './source-identity.ts'
+import { tacticText,type Contribution } from './source-notes.ts'
+import { webKey,type Captured,type Insight,type SourceState,type Visit } from './source-store.ts'
+import { prune,type SourceStore } from './source-store.ts'
+import type { SourceData,SourceEvidence,SourceInsight } from '../sources.ts'
+
+function support(items:Insight[],text:string,visits:string[]) {
+  const item=items.find(i=>i.text===text)
+  if(item) item.visits.push(...visits)
+  else items.unshift({id:randomUUID(),text,visits})
+}
+
+export function learnBatch(state:SourceState,captured:Captured[],contributions:Contribution[],suggested:Set<string>) {
+  const index=new ChannelIndex(state.channels)
+  const byUrl=new Map<string,Visit[]>()
+  for(const {visit,lead} of captured) {
+    if(!lead) continue
+    const visits=byUrl.get(lead) ?? []
+    visits.push(visit)
+    byUrl.set(lead,visits)
+  }
+  const assigned=new Set<string>()
+  const seen=new Set<string>()
+  for(const note of contributions) {
+    const url=webKey(note.href)
+    if(!url) continue
+    const matches=byUrl.get(url)
+    if(!matches?.length) continue
+    const pages=matches.filter(v=>v.tool==='web_fetch')
+    const cited=!!(note.storyId || note.eventId)
+    if(cited && !pages.length) continue
+    const keys=JSON.stringify([note.storyId,note.eventId,url])
+    if(seen.has(keys)) continue
+    seen.add(keys)
+    // One adoption per article and URL. Multiple successful fetches are
+    // the candidate set; never attribute adoption to each contributor.
+    const basis=pages.length?pages:matches
+    const first=basis[0]
+    if(cited) {
+      const ref={runId:first.runId,...(note.storyId && {storyId:note.storyId}),
+        ...(note.eventId && {eventId:note.eventId}),...(note.title && {title:note.title.slice(0,160)}),
+        candidates:basis.map(v=>v.id).slice(0,24)}
+      first.refs.push(ref)
+    }
+    if(!note.channel) continue
+    const channel=index.resolve(state,note.channel,first.host,first.at)
+    if(!channel || matches.some(v=>assigned.has(v.id) && !channel.visits.includes(v))) continue
+    for(const v of matches) {
+      if(assigned.has(v.id)) continue
+      if(suggested.has(channel.id)) v.revisited=true
+      channel.visits.push(v)
+      assigned.add(v.id)
+    }
+    if(note.topic) channel.topics=Array.from(new Set([note.topic,...channel.topics])).slice(0,12)
+    const ids=basis.map(v=>v.id)
+    // Search hits alone can teach where to find a lead, not how a page reads.
+    if(note.insight && pages.length) support(channel.insights,note.insight,ids)
+    if(note.method && note.method.compare!==note.method.against && pages.length &&
+      note.reading!=='title' && note.reading!=='blocked') {
+      support(state.methods,tacticText(note.method),ids)
+    }
+  }
+  for(const {visit} of captured) if(!assigned.has(visit.id)) state.unassigned.push(visit)
+}
+
+export type Reference=Visit['refs'][number]
+export type CheckReference=(ref:Reference)=>boolean
+
+// Do not mutate durable snapshots when an old check disappears or ages out.
+export function currentSources(store:SourceStore,exists:CheckReference) {
+  const state=structuredClone(store.state)
+  for(const channel of state.channels) {
+    const missing=new Set<string>()
+    for(const v of channel.visits) {
+      if(v.refs.length) {
+        const original=v.refs
+        v.refs=original.filter(exists)
+        if(!v.refs.length) for(const r of original) for(const id of r.candidates) missing.add(id)
+      }
+    }
+    channel.visits=channel.visits.filter(v=>!missing.has(v.id) || v.refs.length>0)
+  }
+  return prune(state,store.now())
+}
+
+export function sourceView(store:SourceStore,exists:CheckReference):SourceData {
+  const state=currentSources(store,exists)
+  const evidence=(v:Visit):SourceEvidence=>({
+    at:v.at,host:v.host,tool:v.tool,...(v.refs[0]?.title && {title:v.refs[0].title}),
+    result:v.outcome!=='success'?'failure':v.tool==='web_search'?'hit':'success',
+  })
+  const records=new Map(state.channels.flatMap(c=>c.visits).map(v=>[v.id,evidence(v)]))
+  function insights(items:Insight[]):SourceInsight[] {
+    return items.flatMap(({id,text,visits})=>{
+      const matches=visits.flatMap(key=>records.get(key) ?? [])
+      return matches.length ? [{id,text,at:matches[0].at,evidence:matches}] : []
+    })
+  }
+  const channels=state.channels.map(c=>({
+    id:c.id,name:c.name,identifiers:c.identifiers,aliases:c.aliases,inactive:c.inactive,
+    ...(c.publisher && {publisher:c.publisher}),at:c.at,observations:c.visits.map(evidence),insights:insights(c.insights),
+  }))
+  return {enabled:state.enabled,version:state.version,channels,methods:insights(state.methods),unassigned:state.unassigned.length}
+}

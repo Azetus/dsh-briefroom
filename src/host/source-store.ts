@@ -7,7 +7,7 @@ const str=z.string()
 const int=z.number().int().nonnegative()
 const day=86_400_000
 export const limits={channels:120,visits:24,unassigned:180,methods:36,insights:12,bytes:1_500_000}
-const ref=z.object({runId:str,storyId:str.optional(),eventId:str.optional(),title:str.optional()})
+const ref=z.object({runId:str,storyId:str.optional(),eventId:str.optional(),title:str.optional(),candidates:z.array(str)})
 const visitSchema=z.object({
   id:str,runId:str,at:int,tool:z.enum(['web_search','web_fetch']),
   outcome:z.enum(['success','empty','http_error','tool_error']),

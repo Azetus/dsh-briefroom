@@ -11,6 +11,8 @@ import { trackingPrompt } from './tracking-prompt.ts'
 import type { LibraryService } from './library.ts'
 import type { SourceStore } from './source-store.ts'
 import { SourceAttempt } from './source-attempt.ts'
+import type { Contribution } from './source-notes.ts'
+import type { Reference } from './source-learning.ts'
 import { outputLanguage, writing, writingLanguage } from '../languages.ts'
 
 type SessionRunner = Pick<BriefroomSessions, 'ensure' | 'run' | 'cancel' | 'recover'>
@@ -83,6 +85,10 @@ export class Newsroom {
   private sourceAttempt?:SourceAttempt
 
   attachSources(store:SourceStore) { this.sources=store }
+  hasEvidence=(ref:Reference)=>{
+    if(ref.storyId) return !!this.issues.find(i=>i.runId===ref.runId)?.stories.some(s=>s.id===ref.storyId)
+    return !!ref.eventId && !!this.events?.hasCheck(ref.eventId,ref.runId)
+  }
 
   attachLibrary(library:Pick<LibraryService,'hints'>) { this.library=library }
 
@@ -97,7 +103,15 @@ export class Newsroom {
     if (check.sources?.some(href=>!this.fetched.has(evidenceKey(href)))) {
       throw new Error('查证只接受本期主编或成员用 web_fetch 成功读取的公开终址。')
     }
-    return this.events.check(runId,check,signal)
+    const attempt=this.sourceAttempt
+    const prior=this.events.hasCheck(check.eventId,runId)
+    const result=await this.events.check(runId,check,signal)
+    if(!prior && result.ok && check.kind!=='failed') {
+      attempt?.note((check.sources ?? []).map(href=>({
+        ...check.notes?.find(n=>n.href===href),href,eventId:check.eventId,title:check.summary,
+      })))
+    }
+    return result
   }
 
   constructor(storage: Storage, sessions: SessionRunner, prompt: EditorPrompt,
@@ -172,7 +186,7 @@ export class Newsroom {
     return this.storage.jobs.put('editor', structuredClone(task))
   }
 
-  async publish(sessionId: string, runId: string, issue: Issue): Promise<string> {
+  async publish(sessionId: string, runId: string, issue: Issue, notes:Contribution[]=[]): Promise<string> {
     const existing = this.issues.find(i => i.runId === runId && i.sessionId === sessionId)
     if (existing) return existing.id
     if (!sessionId || runId !== this.current(sessionId) || issue.id !== runId) throw new Error('请在当前采编会话内提交本次任务。')
@@ -201,8 +215,10 @@ export class Newsroom {
     if (!this.events && record.stories.some(s=>s.changeId || (s.eventId && s.eventId!==s.id && !s.link))) {
       throw new Error('事件索引暂不可用，无法确认关联。')
     }
+    const attempt=this.sourceAttempt
     const write = (this.events ? this.events.transactPublication(record,save) : save()).then(() => {
       this.issues.unshift(record)
+      attempt?.note(notes)
       this.notify()
       return record.id
     }).finally(() => this.publishing.delete(runId))

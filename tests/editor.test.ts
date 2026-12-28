@@ -13,6 +13,17 @@ const story = {
 }
 const draft = { runId: 'run-1', greeting: '今天聊一项观测。', stories: [story] }
 
+test('旧刊独立保留阅读范围与转述角色，渠道标识及可删经验不进入引用快照',async()=>{
+  const {call,issues}=setup()
+  const citation={...source,reading:'partial',role:'relay',supports:'time',upstream:'https://primary.example/doc'}
+  const submit=(reading:string)=>call('publish',{...draft,stories:[{...story,sources:[{
+    ...citation,reading,channel:{name:'Press',canonicalUrl:'https://example.org/'},insight:'useful',
+  }]}]})
+  await assert.rejects(submit('title'),/restricted/)
+  await submit('partial')
+  assert.deepEqual(issues[0].stories[0].sources,[citation])
+})
+
 interface TestTool {
   name: string
   parameters: {

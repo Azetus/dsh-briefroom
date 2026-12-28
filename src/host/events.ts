@@ -7,6 +7,7 @@ import type { SettingsFields } from '../settings.ts'
 import type { Published } from '../shared.ts'
 import { act, normalized } from './event-actions.ts'
 import { active, EventPlanner, type Slots } from './event-plan.ts'
+import { citationNote } from './source-notes.ts'
 
 export { eventActionSchema } from './event-actions.ts'
 export { eventCheckSchema } from './event-plan.ts'
@@ -22,6 +23,7 @@ const check=z.strictObject({
   id:str,runId:str,checkedAt:time,conditionIds:z.array(str),
   kind:z.enum(['baseline','unchanged','repost','progress','met','correction','failed']),
   summary:str,sources:z.array(str),pending:z.boolean(),pendingFor:z.array(str).optional(),reportedStoryId:str.optional(),
+  notes:z.array(citationNote).optional(),
 })
 const story=z.strictObject({
   storyId:str,issueId:str,title:str,topic:str,publishedAt:time,previousId:str.optional(),correction:str.optional(),
@@ -117,6 +119,9 @@ export class EventService {
   // Saved stories must not bypass explicit pauses, stops, scope or backoff.
   followedIds() { return this.state.events.filter(e=>e.follows.length).map(e=>e.id) }
   has(eventId:string) { return this.catalog.events.has(eventId) }
+  hasCheck(eventId:string,runId:string) {
+    return !!this.catalog.events.get(eventId)?.checks.some(c=>c.runId===runId)
+  }
 
   private serial<T>(fn:()=>Promise<T>) {
     const work=this.pending.then(fn)

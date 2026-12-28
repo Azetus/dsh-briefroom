@@ -1,4 +1,6 @@
 import type { SourceObservation } from './source-observations.ts'
+import type { Contribution } from './source-notes.ts'
+import { learnBatch } from './source-learning.ts'
 import { fingerprint,project,type Captured,type SourceStore } from './source-store.ts'
 
 // Never reuse evidence across attempts, even if a retry reuses the session.
@@ -8,6 +10,8 @@ export class SourceAttempt {
   readonly attemptId:string
   private readonly generation?:number
   private readonly entries=new Map<string,Captured>()
+  private readonly contributions:Contribution[]=[]
+  private readonly suggested=new Set<string>()
   private closed=false
   constructor(store:SourceStore,runId:string,attemptId:string) {
     this.store=store
@@ -24,12 +28,15 @@ export class SourceAttempt {
       if(!this.entries.has(item.visit.id)) this.entries.set(item.visit.id,item)
     }
   }
+  note(items:Contribution[]) {
+    if(this.enabled) this.contributions.push(...items)
+  }
   async finish() {
     const learn=this.enabled && this.entries.size>0
     this.closed=true
     if(!learn || this.generation===undefined) return
     await this.store.learn(this.generation,fingerprint(this.runId,this.attemptId),draft=>{
-      draft.unassigned.push(...Array.from(this.entries.values(),item=>item.visit))
+      learnBatch(draft,[...this.entries.values()],this.contributions,this.suggested)
     })
   }
 }

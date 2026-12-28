@@ -4,13 +4,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Issue, Story } from '../client/issues.ts'
 import { defaults, type SettingsFields } from '../settings.ts'
 import { editionAt, type Coverage, type EditionEnvironment, type Published } from '../shared.ts'
+import { note, noteProperties, type Contribution } from './source-notes.ts'
 
 export interface EditorApi {
   eventFor?(storyId:string):string|undefined
   getIssues(): Published[]
   current(sessionId: string): string | undefined
   limits?(sessionId: string): SettingsFields | undefined
-  publish(sessionId: string, runId: string, issue: Issue): Promise<string>
+  publish(sessionId: string, runId: string, issue: Issue, contributions?:Contribution[]): Promise<string>
   generate(requestId?: string, caller?: string, instructions?: string, slotId?: string, version?:number, once?:{language:string}): Promise<string>
 }
 
@@ -41,6 +42,7 @@ const bounded = (maxLength: number) => ({ type: 'string', maxLength })
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
   ({ type: 'object', additionalProperties: false, properties, required })
 const sourceSchema = object({
+  ...noteProperties,
   publisher: string, title: string, href: string, restricted: { type: 'boolean' },
 }, ['publisher', 'title', 'href'])
 const storySchema = object({
@@ -92,7 +94,7 @@ function list(value: unknown, path: string, min: number, max: number): unknown[]
   return value
 }
 
-function sources(value: unknown, path: string): Story['sources'] {
+function sources(value: unknown, path: string, notes:Contribution[],storyId:string,topic:string): Story['sources'] {
   const seen = new Set<string>()
   const result = list(value, path, 1, 4).map((item, index) => {
     const key = `${path}[${index}]`
@@ -107,7 +109,14 @@ function sources(value: unknown, path: string): Story['sources'] {
     if (source.restricted !== undefined && typeof source.restricted !== 'boolean') {
       throw new Error(`${key}.restricted 应为布尔值。`)
     }
+    const {channel,insight,method,...evidence}=note.parse(source)
+    if(!source.restricted && (evidence.reading==='blocked' || evidence.reading==='title')) {
+      throw new Error('仅标题或不可读的来源须标为 restricted，另附可核实的公开正文。')
+    }
+    if(!source.restricted) notes.push({href:url.href,storyId,topic,title:String(source.title),...evidence,
+      ...(channel && {channel}),...(insight && {insight}),...(method && {method})})
     return {
+      ...evidence,
       publisher: text(source.publisher, key + '.publisher', 100),
       title: text(source.title, key + '.title'), href: url.href,
       ...(source.restricted ? { restricted: true } : {}),
@@ -118,7 +127,7 @@ function sources(value: unknown, path: string): Story['sources'] {
 }
 
 /** Normalize once for both readers. IDs, dates, event links and reading time belong to the host. */
-function issueFrom(draft: Record<string, unknown>, runId: string, history: Published[], settings: SettingsFields,api:EditorApi): Issue {
+function issueFrom(draft: Record<string, unknown>, runId: string, history: Published[], settings: SettingsFields,api:EditorApi,notes:Contribution[]): Issue {
   const now = new Date()
   const greeting = optionalText(draft.greeting, 'greeting', prose.greeting)
   const stories = list(draft.stories, 'stories', 1, Math.min(storyLimit, settings.maxStories)).map((item, index): Story => {
@@ -150,7 +159,7 @@ function issueFrom(draft: Record<string, unknown>, runId: string, history: Publi
       topic: text(entry.topic, key + '.topic', prose.topic), label: text(entry.label, key + '.label', prose.label),
       chat: { ...(linkIn ? { linkIn } : {}), opener: title, follow: intro, details },
       paragraphs: details, ...(note ? { note } : {}), cover: 'city',
-      sources: sources(entry.sources, key + '.sources'), questions: [questions[0], questions[1]],
+      sources: sources(entry.sources, key + '.sources',notes,id,String(entry.topic)), questions: [questions[0], questions[1]],
       ...(previous ? { link: { id: previous.id, label: '回看前情 · ' + previous.label }, update: intro } : {}),
       ...(entry.correction !== undefined ? { correction: text(entry.correction, key + '.correction', prose.correction) } : {}),
     }
@@ -323,8 +332,12 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
       const existing = history.find(issue => issue.runId === runId && issue.sessionId === sessionId)
       if (existing) return { status: 'published', issueId: existing.id }
       if (api.current(sessionId) !== runId) throw new Error('此会话没有对应的采编任务，或任务已过期。')
-      const issue = issueFrom(draft, runId, history, api.limits?.(sessionId) ?? defaults,api)
-      return { status: 'published', issueId: await api.publish(sessionId, runId, issue) }
+      const notes:Contribution[]=[]
+      const issue = issueFrom(draft, runId, history, api.limits?.(sessionId) ?? defaults,api,notes)
+      const issueId=await api.publish(sessionId, runId, issue,notes)
+      const upstream=notes.map(n=>n.upstream ?? n.href)
+      return { status:'published',issueId,...(notes.some(n=>n.upstream) && new Set(upstream).size<upstream.length &&
+        {notice:'Shared upstream evidence. These references are not independent confirmations.'}) }
     },
   })
 }
