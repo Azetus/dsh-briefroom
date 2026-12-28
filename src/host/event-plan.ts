@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { EventCheck, EventPlan, EventSnapshot, Follow, NewsEvent } from '../events.ts'
 import type { SettingsFields } from '../settings.ts'
+import { containsScope } from '../topics.ts'
 import { normalized } from './event-actions.ts'
 
 const day=86_400_000
@@ -13,14 +14,14 @@ const reference=z.string().trim().min(1).max(256)
 export const eventCheckSchema=z.strictObject({
   eventId:reference,
   kind:z.enum(['baseline','unchanged','repost','progress','met','correction','failed'])
-    .describe('首次基线、无变化、转载、实质进展、达成条件、更正或无法核实。只有实质进展、达成条件、更正进入待刊。'),
-  summary:z.string().trim().min(1).max(600).describe('核实到的具体事实或无法核实的原因，不记录调查过程。'),
+    .describe('Only progress, met (condition satisfied) and correction qualify as pending news. Distinguish a first baseline from unchanged facts, reposts or failed verification.'),
+  summary:z.string().trim().min(1).max(600).describe('Verified facts, or why verification failed. Omit research steps.'),
   sources:z.array(z.url({protocol:/^https?$/}).max(4096).refine(href=>{
     const url=URL.parse(href)
     return url && /^https?:\/\//i.test(href) && !url.username && !url.password && !/[\s\\]/.test(href)
-  })).max(4).optional().describe('除 failed 外至少一条本期成功 web_fetch 的公开原文终址。'),
+  })).max(4).optional().describe('Include at least one final public URL successfully fetched via web_fetch this run unless kind is failed.'),
   conditionIds:z.array(reference).min(1).max(conditionLimit).optional()
-    .describe('本次实际核实的条件 ID。省略表示候选中的所有条件。一个事件只提交一次。'),
+    .describe('IDs of the conditions actually checked. Omit to cover all candidate conditions. Submit once per event.'),
 })
 
 export type Slots=string|readonly string[]|undefined
@@ -32,8 +33,9 @@ export function active(f:Follow,now:number,slotId:Slots) {
 function relevance(event:NewsEvent,fields:SettingsFields,now:number,slotId:Slots) {
   const text=normalized([event.name,...event.aliases,...event.stories.slice(0,3).map(s=>s.topic+' '+s.title),
     ...event.follows.filter(f=>active(f,now,slotId)).map(f=>f.condition)].join(' '))
-  const matches=(keys:string[])=>!keys.length || keys.some(k=>text.includes(normalized(k)))
-  return matches(fields.topics) && matches(fields.regions)
+  const matches=(dimension:'topics'|'regions')=>!fields[dimension].length ||
+    fields[dimension].some(k=>containsScope(text,normalized(k),dimension))
+  return matches('topics') && matches('regions')
 }
 
 function urgency(f:Follow,now:number) {

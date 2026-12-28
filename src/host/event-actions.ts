@@ -7,19 +7,19 @@ const name=z.string().trim().min(1).max(300)
 const date=z.iso.datetime({offset:true}).nullable().optional()
 export const eventActionSchema=z.strictObject({
   action:z.enum(['list','get','add','update','pause','resume','stop','split']),
-  version:z.number().int().nonnegative().optional().describe('先 list 或 get 查询版本。写入时回传 version。'),
-  eventId:id.optional().describe('事件 ID。没有报道时也可以按 name 添加。'),
-  storyId:id.optional().describe('简报室正式报道 ID。split 同时提供 storyId 和新事件名。'),
-  followId:id.optional().describe('单项追踪 ID。一个事件有多个条件时按此 ID 修改或暂停。'),
-  name:name.optional().describe('简短的事件名、项目名、描述或公开链接。'),
-  aliases:z.array(name).max(16).optional().describe('同一事件的其他名称或公开链接。'),
-  condition:z.string().trim().min(1).max(600).optional().describe('用户要等的具体进展。不得复制无关对话。'),
+  version:z.number().int().nonnegative().optional().describe('Read the version with list or get before writing. Return that version with the write.'),
+  eventId:id.optional().describe('Event ID. You may add an unreported event by name.'),
+  storyId:id.optional().describe('Published story ID. For split, include both storyId and the new event name.'),
+  followId:id.optional().describe('ID of the specific follow to update or pause when the event has multiple conditions.'),
+  name:name.optional().describe('Short event or project name, description or public URL.'),
+  aliases:z.array(name).max(16).optional().describe('Other names or public URLs for the same event.'),
+  condition:z.string().trim().min(1).max(600).optional().describe('Specific development requested by the reader. Exclude unrelated conversation.'),
   priority:z.enum(['normal','high']).optional(),
-  slotId:id.nullable().optional().describe('仅指定时段检查。null 恢复不限时段。'),
-  intervalDays:z.number().int().min(1).max(365).nullable().optional().describe('明确要求的核查间隔。null 自动调整。'),
-  milestone:date.describe('里程碑的 ISO 日期时间，带时区。null 移除。'),
-  until:date.describe('追踪截止的 ISO 日期时间，带时区。null 移除。'),
-  offset:z.number().int().nonnegative().optional().describe('仅 list 使用，跳过前几项事件。'),
+  slotId:id.nullable().optional().describe('Check only in this slot. Use null for any slot.'),
+  intervalDays:z.number().int().min(1).max(365).nullable().optional().describe('Explicit check interval. Use null for automatic backoff.'),
+  milestone:date.describe('Milestone as an ISO date-time with zone. Use null to remove.'),
+  until:date.describe('Follow until this ISO date-time with zone. Use null to remove.'),
+  offset:z.number().int().nonnegative().optional().describe('For list only. Skip this many events.'),
 })
 
 export function normalized(text:string):string {

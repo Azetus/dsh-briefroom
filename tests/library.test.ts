@@ -223,7 +223,7 @@ test('收藏只在两个开关均开启时提供近期次级线索，跳过无�
   assert.equal(host.hints(defaults),'')
   await host.memory({action:'update',version:1,followSaved:true})
   const hints=host.hints(defaults,['0-event-3'])
-  assert.match(hints,/低于显式追踪/)
+  assert.match(hints,/after explicit follows/)
   assert.match(hints,/0-event-0/)
   assert.doesNotMatch(hints,/0-event-3|电影/)
   assert.equal((hints.match(/0-event-0/g) ?? []).length,1)
