@@ -104,6 +104,9 @@ export function Slots({doc,homeZone,change,open,...service}:Props) {
       <p>可以先为晨报、晚报或周报分别设置内容和风格。</p>
       {add}
     </div> : <>
+      {doc.slots.some(s=>s.schedule?.enabled) && <p className="brs-note">
+        停用或卸载简报室前，请先暂停定时出刊。DSH 会保留已启用的自动化任务。
+      </p>}
       {doc.slots.map(s=>{
         const v=resolveSettings(doc.global,s.overrides)
         return <div className="brs-slot" key={s.id} role="group" aria-label={s.name+' · '+s.time}>
