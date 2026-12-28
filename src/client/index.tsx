@@ -30,6 +30,7 @@ function Summary() {
 
 export function apply(ctx: Context): void {
   const locale:LocaleService=ctx.get('locale')
+  const onOpen=(sessionId:string)=>ctx.uiWorkspace.openSession(sessionId as Parameters<typeof ctx.uiWorkspace.openSession>[0])
   ctx.effect(()=>locale.register(namespace,dictionaries))
   const hash = globalThis.location?.hash
   let openOnLoad = hash === '#briefroom' || !!settingsSection(hash)
@@ -37,7 +38,7 @@ export function apply(ctx: Context): void {
     const dispose = ctx.slots.register({
       name: 'main', key: panelId,
       inject: () => ({
-        onOpen: (sessionId: string) => ctx.uiWorkspace.openSession(sessionId as Parameters<typeof ctx.uiWorkspace.openSession>[0]),
+        onOpen,
         onAsk: (prompt: string) => ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' }),
       }),
     }, props=><Localization service={locale}><Connected {...props}/></Localization>)
@@ -52,5 +53,5 @@ export function apply(ctx: Context): void {
   }, BriefroomIcon))
   ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
     name: 'plugins.bundle.config', key: 'dsh-briefroom',
-  }, ({view})=><Localization service={locale}>{view==='page'?<Settings/>:<Summary/>}</Localization>))
+  }, ({view})=><Localization service={locale}>{view==='page'?<Settings onOpen={onOpen}/>:<Summary/>}</Localization>))
 }

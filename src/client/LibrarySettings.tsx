@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { X } from 'lucide-react'
+import { ArrowUpRight, X } from 'lucide-react'
 import type { MemoryCommand, MemoryData } from '../library.ts'
 import { useLocale } from './i18n.tsx'
-import { activityLabel, interestStatus } from './interest-text.ts'
+import { activityLabel, interestStatus, reviewerState } from './interest-text.ts'
 import { memoryChange, requestLibrary } from './use-library.ts'
 import './library.css'
 
-export function LibrarySettings() {
+export function LibrarySettings({onOpen}:{onOpen:(sessionId:string)=>void}) {
   const {locale,t,message}=useLocale()
   const date=useMemo(()=>new Intl.DateTimeFormat(locale,{dateStyle:'medium'}),[locale])
   const time=useMemo(()=>new Intl.DateTimeFormat(locale,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),[locale])
+  const reviewed=useMemo(()=>new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'short'}),[locale])
   const [data,setData]=useState<MemoryData>()
   const [excluded,setExcluded]=useState('')
   const [edit,setEdit]=useState<{topic:string;version:number}>()
@@ -27,7 +28,9 @@ export function LibrarySettings() {
     const n=++sequence.current
     try {
       const next=await requestLibrary()
-      if(sequence.current===n) setData(next)
+      if(sequence.current!==n) return
+      setData(next)
+      return next
     }catch {
       if(sequence.current===n) setError('settings.memoryError')
     }
@@ -84,8 +87,18 @@ export function LibrarySettings() {
       void refresh()
     }
   }
-  const errorText=error && (error.startsWith('settings.')?t(error):message(error))
+  async function openReviewer(id:string) {
+    // The session can be archived or replaced between settings refreshes.
+    const latest=await refresh()
+    if(!latest) return
+    if(latest.reviewer?.sessionId!==id) return setError('reader.sessionMissing')
+    try { onOpen(id) }
+    catch { setError('reader.sessionMissing') }
+  }
+  const errorText=error && (error.startsWith('settings.') || error==='reader.sessionMissing'?t(error):message(error))
   if(!data) return <p role="status">{errorText || t('settings.memoryLoading')}</p>
+  const {sessionId,canReplace,status}=reviewerState(data,t)
+  const lastReview=data.reviewer?.lastReviewedAt
   return <fieldset className="brs-memory" disabled={busy}>
     <div className="brs-between">
       <p>{t('settings.immediate')}</p>
@@ -99,10 +112,25 @@ export function LibrarySettings() {
           <summary>{t('settings.memoryPrivacy')}</summary>
           <p>{t('settings.memoryPrivacyHint')}</p>
           <p>{t('settings.memorySessions')}</p>
+          <p>{t('settings.memoryRetention')}</p>
         </details>
       </div>
       <Switch label={t('settings.personal')} checked={data.enabled} onChange={enabled=>void write({action:'update',enabled})}/>
     </div>
+    <section className="brs-reviewer" aria-label={t('settings.reviewer.title')}>
+      <div className="brs-between">
+        <strong>{t('settings.reviewer.title')}</strong>
+        <small role="status">{status}</small>
+      </div>
+      <p>{t('settings.reviewer.hint')}</p>
+      {lastReview!==undefined && <small>{t('settings.reviewer.last',{date:reviewed.format(lastReview)})}</small>}
+      <div className="brs-line">
+        <Button size="sm" variant="outline" icon={<ArrowUpRight size={14}/>} disabled={!sessionId}
+          onClick={()=>{if(sessionId) void openReviewer(sessionId)}}>{t('settings.reviewer.open')}</Button>
+        <Button size="sm" disabled={!canReplace}
+          onClick={()=>void write({action:'replaceSession',version:data.version})}>{t('settings.reviewer.replace')}</Button>
+      </div>
+    </section>
     <div className="brs-field">
       <div className="brs-caption"><strong>{t('settings.savedFollow')}</strong>
         <p>{t('settings.savedHint')}</p>

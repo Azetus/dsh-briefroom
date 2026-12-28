@@ -29,7 +29,8 @@ export function settingsSection(hash?:string):Section | undefined {
   if(hash==='#briefroom/settings/sources') return 'sources'
 }
 
-export function Settings({onBack,onGenerate,generating}: {
+export function Settings({onBack,onOpen,onGenerate,generating}: {
+  onOpen:BriefroomProps['onOpen']
   onBack?:()=>void; onGenerate?:BriefroomProps['onGenerate']; generating?:boolean
 }) {
   const {t,locale,message}=useLocale()
@@ -165,7 +166,7 @@ export function Settings({onBack,onGenerate,generating}: {
             : section==='style' ? <p>{t('settings.styleHint')}</p> : null}
           <fieldset disabled={saving} key={schedule || immediate ? section : slot?.id ?? 'global'}>
             {section==='general' && <General {...form}/>}
-            {section==='memory' && <LibrarySettings/>}
+            {section==='memory' && <LibrarySettings onOpen={onOpen}/>}
             {section==='sources' && <SourceSettings/>}
             {section==='topics' && <Preferences {...form}/>}
             {section==='style' && <Style {...form}/>}

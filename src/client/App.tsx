@@ -234,7 +234,7 @@ export function BriefroomApp(props: BriefroomProps) {
   return <div className="br-frame">
     {published.length ? <ReadingRoom {...props} {...mode} catalog={published}/> : <FirstIssue {...props} {...mode}/>}
 
-    {settings && <Settings onBack={back} onGenerate={props.onGenerate} generating={active(props.snapshot.edition)}/>}
+    {settings && <Settings onBack={back} onOpen={props.onOpen} onGenerate={props.onGenerate} generating={active(props.snapshot.edition)}/>}
   </div>
 }
 

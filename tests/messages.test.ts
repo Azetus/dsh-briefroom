@@ -47,3 +47,15 @@ test('memory and tracking approvals provide all UI languages, keep data unchange
     if(action==='clear') assert.match(reasons.en,/Clear inferred interests/)
   }
 })
+
+test('memory session replacement uses localized approval and missing-session messages',()=>{
+  const decision=reviewData(ctx,'memory',{action:'replaceSession',version:9,quote:'private request'})
+  if(decision.kind!=='ask')throw new Error('missing approval')
+  for(const [locale,dict] of Object.entries(messageDictionaries)){
+    const text=decision.displayReason![locale]
+    assert.ok(text.includes(dict['messages.approval.replaceSession']))
+    assert.ok(text.includes(dict['messages.approval.version']+' 9'))
+    assert.doesNotMatch(text,/private request|replaceSession/)
+    assert.equal(translateMessage('尚未创建记忆管理会话。',locale),dict['messages.memorySessionMissing'])
+  }
+})

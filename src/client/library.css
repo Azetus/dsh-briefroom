@@ -6,6 +6,10 @@
 .brs .brs-memory .brs-slot { margin:12px 0; }
 .brs .brs-memory .brs-slot p { margin-top:6px; }
 .brs .brs-memory .brs-field .brs-caption { max-width:85%; }
+.brs .brs-reviewer { border-block:1px solid var(--line); padding-block:15px; }
+.brs .brs-reviewer .brs-between { gap:2px 12px; }
+.brs .brs-reviewer p { margin-top:3px; font-size:12.5px; }
+.brs .brs-reviewer > small { display:block; margin-top:4px; }
 .brs .brs-memory details { margin-top:6px; font-size:12.5px; }
 .brs .brs-memory summary { color:var(--accent); width:fit-content; }
 .brs .brs-memory summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
@@ -17,6 +21,7 @@
 .brs .brs-memory .brs-interest-reasons p { margin-top:2px; }
 .brs .brs-interest-reasons span { color:var(--muted); }
 @container brs (max-width:565px) {
+  .brs .brs-reviewer .brs-line button { height:auto; min-height:32px; text-align:start; }
   .brs .brs-memory .brs-field { flex-wrap:nowrap; align-items:flex-start; }
   .brs .brs-memory .brs-field .brs-caption { min-width:0; }
   .brs .brs-interest-dates:not(:empty) { flex-direction:column; }
