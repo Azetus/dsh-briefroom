@@ -572,3 +572,123 @@ test('旧版的多条件共同结果作为整体读取，部分修改不会抹�
   assert.deepEqual(updated[0].conditionIds,[date])
   assert.equal(restart.snapshot().events[0].checks[0].conditionLabels,undefined)
 })
+
+test('待刊最多四条，先覆盖不同事件，轮换同一事件的多项达成，重取计划保留有效项',async()=>{
+  const db=host()
+  const s=db.create()
+  const {eventId,price,date,language,platform}=await game(s)
+  const other=await add(s,'另一事件')
+  s.plan('collect',undefined,defaults)
+  const first=await s.check('collect',{eventId,results:[price,date,language,platform].map(conditionId=>({
+    conditionId,kind:'met',summary:'条件达成',sources,
+  }))})
+  const second=await s.check('collect',{eventId:other.id,kind:'progress',summary:'另有进展',sources})
+  const [a,b,c,d]=first.results!.map(r=>r.changeId!)
+  const ids=(run:string)=>s.plan(run,undefined,defaults).pending.map(p=>p.changeId)
+  const one=ids('one')
+  assert.deepEqual(one,[a,second.changeId,b,c])
+  const writes=db.writes
+  db.advance(1/24)
+  assert.deepEqual(ids('one'),one)
+  assert.deepEqual(ids('two'),[d,second.changeId,a,b])
+  assert.deepEqual(ids('one'),one)
+  assert.equal(db.writes,writes)
+  await s.action({action:'pause',followId:price})
+  assert.deepEqual(ids('one'),[second.changeId,b,c,d])
+  assert.equal(s.snapshot().events.flatMap(e=>e.checks).filter(c=>c.pending).length,5)
+})
+
+test('长期搁置的高优先级待刊不会永久挡住普通进展，新更正仍可及时出现',async()=>{
+  const db=host()
+  const writer=db.create()
+  const low:string[]=[]
+  for(let i=0;i<8;i++) {
+    const event=await add(writer,'主题'+i)
+    writer.plan('run'+i,undefined,defaults)
+    const result=await writer.check('run'+i,{eventId:event.id,kind:i<4?'met':'progress',summary:'进展'+i,sources})
+    assert.ok(result.changeId)
+    if(i>=4) low.push(result.changeId)
+  }
+  await writer.reconcile([issue(story('original'))])
+  await writer.action({action:'add',storyId:'original'})
+  const s=db.create()
+  const first=s.plan('one',undefined,defaults)
+  assert.deepEqual(first.pending.map(c=>c.kind),['met','met','met','met'])
+  const correction=await s.check('one',{eventId:'original',kind:'correction',summary:'旧稿有误',sources})
+  assert.ok(correction.changeId)
+  const second=s.plan('two',undefined,defaults).pending
+  assert.equal(second.length,4)
+  assert.equal(second[0].changeId,correction.changeId)
+  const shown=new Set([...second,...s.plan('three',undefined,defaults).pending].map(c=>c.changeId))
+  assert.ok(low.every(id=>shown.has(id)))
+})
+
+test('同一分钟内过期的追踪条件不再保留待刊或核查资格',async()=>{
+  const db=host()
+  const s=db.create()
+  const until=new Date(start+30_000).toISOString()
+  const event=await add(s,'临时活动',{until})
+  s.plan('now',undefined,defaults)
+  await s.check('now',{eventId:event.id,kind:'met',summary:'活动开始',sources})
+  await add(s,'另一临时活动',{until})
+  const now=s.plan('next',undefined,defaults)
+  assert.equal(now.pending.length,1)
+  assert.equal(now.checks.length,1)
+  db.advance(31_000/day)
+  assert.deepEqual(s.plan('next',undefined,defaults),{pending:[],checks:[]})
+})
+
+test('普通会话能看到低频条件的末次结果和更早的待刊摘要，既不展开全部历史也不改持久化状态',async()=>{
+  const db=host()
+  const s=db.create()
+  const {eventId,price,date,language}=await game(s)
+  for(let i=0;i<12;i++) {
+    const run='round'+i
+    s.plan(run,undefined,defaults)
+    const result=await s.check(run,{eventId,results:[i<2
+      ? {conditionId:price,kind:'met',summary:'公布售价'+i+'🎮'.repeat(200),sources:['https://private.example/old']}
+      : {conditionId:i===2?price:date,kind:'failed',summary:i===2?'无法核实价格':'仍无法确认日期'+i},
+    ]})
+    assert(result.ok)
+    db.advance(1)
+  }
+  const saved=s.snapshot()
+  for(const response of [await s.action({action:'list'}),await s.action({action:'get',eventId})]) {
+    assert.deepEqual(JSON.parse(JSON.stringify(response)),response)
+    const item=response.event ?? response.events![0]
+    assert.ok(item.checks.length<=8)
+    const old=item.follows.find(f=>f.id===price)!
+    assert.equal(old.latestCheck?.kind,'failed')
+    assert.equal(old.latestCheck?.summary,'无法核实价格')
+    assert.equal(old.pendingCount,2)
+    assert.equal(old.latestPending?.kind,'met')
+    assert.match(old.latestPending!.summary,/^公布售价1🎮+…$/u)
+    assert.equal(Array.from(old.latestPending!.summary).length,140)
+    assert.equal(item.follows.find(f=>f.id===language)?.latestCheck,undefined)
+    assert.doesNotMatch(JSON.stringify(item),/private\.example|公布售价0/)
+  }
+  assert.deepEqual(s.snapshot(),saved)
+  await s.action({action:'update',followId:price,condition:'等打折'})
+  const updated=(await s.action({action:'get',eventId})).event!.follows[0]
+  assert.equal(updated.pendingCount,0)
+  assert.equal(updated.latestCheck,undefined)
+  assert.equal(updated.latestPending,undefined)
+})
+
+test('普通会话保留旧共同核查的范围，不将多项条件共用的结论拆成逐项判断',async()=>{
+  const db=host()
+  const s=db.create()
+  const {eventId,price,date}=await game(s)
+  s.plan('old',undefined,defaults)
+  const {changeId}=await s.check('old',{eventId,conditionIds:[price,date],kind:'progress',summary:'公告已发布',sources})
+  const legacy=s.snapshot()
+  delete legacy.events[0].checks[0].conditionLabels
+  const restart=new EventService({global:{get:()=>legacy,async set(){}},async close(){}},()=>start+day)
+  await restart.action({action:'update',followId:price,condition:'新的条件'})
+  const follows=(await restart.action({action:'list'})).events![0].follows
+  assert.equal(follows[0].latestCheck,undefined)
+  assert.equal(follows[1].latestCheck?.id,changeId)
+  assert.deepEqual(follows[1].latestCheck?.sharedConditionIds,[price,date])
+  assert.equal(follows[1].pendingCount,1)
+  assert.equal(follows[1].latestPending,undefined)
+})

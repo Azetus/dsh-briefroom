@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { appliesTo, type EventAction, type EventResult, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
+import { appliesTo, type CheckPreview, type EventAction, type EventCheck, type EventPreview, type EventResult, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
 
 const id=z.string().trim().min(1).max(256)
 const name=z.string().trim().min(1).max(300)
@@ -41,12 +41,39 @@ function empty(name:string,otherNames:string[]):NewsEvent {
   return {id:randomUUID(),name,aliases:aliases(otherNames,name),follows:[],stories:[],checks:[]}
 }
 
-function compact(event:NewsEvent,count:number) {
+function preview(check:EventCheck):CheckPreview {
+  const {id,kind,checkedAt,pending,conditionIds}=check
+  const chars=Array.from(check.summary)
+  const summary=chars.length>140 ? chars.slice(0,139).join('')+'…' : check.summary
+  return {id,kind,checkedAt,pending,summary,...(conditionIds.length>1 && {sharedConditionIds:[...conditionIds]})}
+}
+
+function compact(event:NewsEvent,count:number):EventPreview {
   // Keep all outcomes from a single submission together, including list's
   // one-round preview. Never infer one condition's status from another.
   let end=count
   while (end<event.checks.length && event.checks[end].runId===event.checks[end-1].runId) end++
-  return {...event,stories:event.stories.slice(0,count),checks:event.checks.slice(0,end)}
+  // A frequently checked condition must not hide another's latest result
+  // or an older deferred update. Keep at most two short summaries per follow.
+  const summaries=new Map<string,{latest:EventCheck;pendingCount:number;pending?:EventCheck}>()
+  for(const check of event.checks) {
+    for(const id of check.pendingFor ?? check.conditionIds) {
+      const item=summaries.get(id) ?? {latest:check,pendingCount:0}
+      if(check.pending) {
+        item.pendingCount++
+        item.pending ??= check
+      }
+      summaries.set(id,item)
+    }
+  }
+  const follows=event.follows.map(f=>{
+    const info=summaries.get(f.id)
+    return {...f,pendingCount:info?.pendingCount ?? 0,
+      ...(info && {latestCheck:preview(info.latest)}),
+      ...(info?.pending && info.pending!==info.latest && {latestPending:preview(info.pending)}),
+    }
+  })
+  return {...event,follows,stories:event.stories.slice(0,count),checks:event.checks.slice(0,end)}
 }
 
 function lookup(state:EventSnapshot,command:EventAction) {

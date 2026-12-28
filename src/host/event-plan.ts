@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { appliesTo, type EventCheck, type EventPlan, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
+import { appliesTo, type EventCheck, type EventPending, type EventPlan, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
 import type { SettingsFields } from '../settings.ts'
 import { containsScope } from '../topics.ts'
 import { normalized } from './event-actions.ts'
@@ -11,6 +11,7 @@ const day=86_400_000
 const backoff=[1,3,7,14]
 const checkLimit=3
 const conditionLimit=4
+const pendingLimit=4
 const reference=z.string().trim().min(1).max(256)
 const outcome=z.strictObject({
   notes:z.array(annotated).max(4).optional().describe('Optional channel and evidence notes for the same URLs as sources.'),
@@ -128,19 +129,59 @@ function receipt(checks:EventCheck[],duplicate=false):CheckResult {
 export class EventPlanner {
   private readonly recent=new Map<string,number>()
   private readonly selections=new Map<string,{key:string;plan:EventPlan;conditions:Map<string,Follow[]>}>()
+  private readonly queue=new Map<string,{turn:number;shown:boolean}>()
+  private round=0
   private order=0
 
+  // An offer affects rotation only, never the stored pending or reported state.
+  // Keep valid offers on retries. Across editions favour different events,
+  // reserve one place for a new correction and rotate the rest by waiting time.
+  private pendingWindow(items:Pending[],prior?:EventPending[]):Pending[] {
+    if(!prior) this.round++
+    const available=new Map(items.map(item=>[item.check.id,item]))
+    const selected:Pending[]=[]
+    const used=new Set<string>()
+    const pick=(item:Pending)=>{
+      selected.push(item)
+      used.add(item.event.id)
+      available.delete(item.check.id)
+    }
+    for(const previous of prior ?? []) {
+      const current=available.get(previous.changeId)
+      if(current) pick(current)
+    }
+    const retained=selected.length
+    for(const {check} of items) {
+      if(!this.queue.has(check.id)) this.queue.set(check.id,{turn:this.round,shown:false})
+    }
+    const waiting=(p:Pending)=>this.queue.get(p.check.id)!
+    items.sort((a,b)=>waiting(a).turn-waiting(b).turn || b.rank-a.rank || a.check.checkedAt-b.check.checkedAt)
+    if(!selected.length) {
+      const correction=items.find(item=>item.check.kind==='correction' && !waiting(item).shown)
+      if(correction) pick(correction)
+    }
+    while(selected.length<pendingLimit && available.size) {
+      const next=items.find(p=>available.has(p.check.id) && !used.has(p.event.id))
+        ?? items.find(p=>available.has(p.check.id))!
+      pick(next)
+    }
+    for(const {check} of selected.slice(retained)) this.queue.set(check.id,{turn:this.round+1,shown:true})
+    return selected
+  }
+
   choose(state:EventSnapshot,runId:string,slotId:Slots,fields:SettingsFields,now:number):EventPlan {
-    const key=JSON.stringify([state.version,Math.floor(now/60_000),slotId,fields.scope,fields.topics,fields.regions])
+    const key=JSON.stringify([state.version,now,slotId,fields.scope,fields.topics,fields.regions])
     const prior=this.selections.get(runId)
     if (prior?.key===key) return structuredClone(prior.plan)
     const candidates:Choice[]=[]
     const pending:Pending[]=[]
+    const live=new Set<string>()
     let spent=0
     for (const event of state.events) {
       if (!event.follows.length) continue
       const done=event.checks.some(c=>c.runId===runId)
       if (done) spent++
+      for(const check of event.checks) if(check.pending) live.add(check.id)
       const enabled=event.follows.filter(f=>active(f,now,slotId))
       if (!enabled.length) continue
       const related=relevance(event,fields,now,slotId)
@@ -157,13 +198,16 @@ export class EventPlanner {
       if (!conditions.length) continue
       candidates.push({event,conditions,score:urgency(conditions[0],now)+(related?1:0)})
     }
-    const slots=candidates.sort((a,b)=>b.score-a.score ||
+    for(const id of this.queue.keys()) if(!live.has(id)) this.queue.delete(id)
+    const pinned=new Map(prior?.plan.checks.map((check,index)=>[check.eventId,index]))
+    const slots=candidates.sort((a,b)=>(pinned.get(a.event.id) ?? checkLimit)-(pinned.get(b.event.id) ?? checkLimit) ||
+      b.score-a.score ||
       (this.recent.get(a.event.id) ?? 0)-(this.recent.get(b.event.id) ?? 0) ||
       a.conditions[0].nextAt-b.conditions[0].nextAt || a.event.id.localeCompare(b.event.id))
       .slice(0,Math.max(0,checkLimit-spent))
     const selected=new Map<string,Follow[]>()
     const checks=slots.map(({event,conditions})=>{
-      this.recent.set(event.id,++this.order)
+      if(!pinned.has(event.id)) this.recent.set(event.id,++this.order)
       selected.set(event.id,structuredClone(conditions))
       const latest=event.checks.find(c=>c.conditionIds.length>1 && conditions.some(f=>appliesTo(c,f.id))
         && ['baseline','progress','met','correction'].includes(c.kind))
@@ -175,8 +219,7 @@ export class EventPlanner {
         ...(last && {lastStoryId:last.storyId,lastTitle:last.title}),
       }
     })
-    const plan={checks,pending:pending.sort((a,b)=>b.rank-a.rank || a.check.checkedAt-b.check.checkedAt)
-      .slice(0,checkLimit+1).map(({event,check})=>{
+    const plan={checks,pending:this.pendingWindow(pending,prior?.plan.pending).map(({event,check})=>{
         const applicable=event.follows.filter(f=>appliesTo(check,f.id) && active(f,now,slotId))
         return {
           eventId:event.id,name:event.name,changeId:check.id,kind:check.kind,

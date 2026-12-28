@@ -70,13 +70,32 @@ export interface EventAction {
   milestone?:string|null
   until?:string|null
 }
+
+/** Owner-only summaries, computed on read. Shared outcomes keep their original
+ * condition IDs and are never reinterpreted as individual verdicts. */
+export interface CheckPreview {
+  id:string
+  checkedAt:number
+  kind:CheckKind
+  summary:string
+  pending:boolean
+  sharedConditionIds?:string[]
+}
+export interface EventPreview extends NewsEvent {
+  follows:(Follow & {
+    latestCheck?:CheckPreview
+    pendingCount?:number
+    /** Omitted when latestCheck is itself pending. */
+    latestPending?:CheckPreview
+  })[]
+}
 export interface EventResult {
   ok:boolean
   status:string
   version:number
   message:string
-  event?:NewsEvent
-  events?:NewsEvent[]
+  event?:EventPreview
+  events?:EventPreview[]
   matches?:{id:string;name:string}[]
 }
 
