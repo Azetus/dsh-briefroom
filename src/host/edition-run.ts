@@ -77,11 +77,16 @@ function activity(participants:Map<string,Participant>, editor:Participant):Sess
 export async function runEdition(
   ctx:Context, sessionId:string, requestId:string, text:string,
   progress:(p:SessionProgress)=>void, signal:AbortSignal,
+  incoming?:{messageId:string;ready:()=>void},
 ):Promise<string> {
   signal.throwIfAborted()
   const host=ctx as unknown as Host
   const root=host.agents.get(sessionId)
-  if (!root || root.status!=='idle' || root.inbox.nextTurn.length) throw new Error('采编会话未就绪，请稍后重试。')
+  const ownInput=(input:Input)=>incoming
+    ? input.source.kind==='schedule' && input.id===incoming.messageId
+    : input.source.kind==='user' && input.source.rpcId===requestId
+  if (!root || (incoming ? root.inbox.nextTurn.length!==1 || !ownInput(root.inbox.nextTurn[0])
+    : root.status!=='idle' || root.inbox.nextTurn.length)) throw new Error('采编会话未就绪，请稍后重试。')
   const tree=host.get('subagents')
   const editor=new Participant(root,requestId)
   const participants=new Map([[sessionId,editor]])
@@ -89,21 +94,22 @@ export async function runEdition(
   const members=new Set<string>()
   let claimed=false
   let foreign=false
-  let admitting=true
+  let admitting=!incoming
+  let onClaim:(()=>void)|undefined
   let offLateAdmission:(()=>void)|undefined
   const failure=new AbortController()
   const stop=AbortSignal.any([signal,failure.signal])
   const timer=setTimeout(()=>failure.abort(new Error('采编等待超时，请在原生会话检查成员、模型或审批。')),15*60*1000)
 
   const retract=()=>{
-    const pending=root.inbox.nextTurn.find(m=>m.source.rpcId===requestId)
+    const pending=root.inbox.nextTurn.find(ownInput)
     if (pending) root.inbox.remove(pending.id)
   }
 
   function checkInput(input:Input,turn?:number) {
     if (stop.aborted) return
-    const {kind,rpcId,senderSessionId}=input.source
-    const own=kind==='user' && rpcId===requestId
+    const {kind,senderSessionId}=input.source
+    const own=ownInput(input)
     const report=kind==='agent-message' || kind==='subagent-settled'
     if (!own && !report && !['user','retry','schedule','webhook'].includes(kind)) return
     if (!own && !(report && claimed && senderSessionId && members.has(senderSessionId))) {
@@ -113,6 +119,7 @@ export async function runEdition(
       failure.abort(new Error(message))
     } else if (turn!==undefined) {
       claimed=true
+      onClaim?.()
       editor.turn=turn
       progress(activity(participants,editor))
     }
@@ -211,7 +218,11 @@ export async function runEdition(
     }
   }
   const run=async()=>{
-    try {
+    if (incoming) {
+      const accepted=new Promise<void>(resolve=>{onClaim=resolve})
+      incoming.ready()
+      await accepted
+    } else try {
       await host.sessionController.prompt({
         sessionId,requestId,mode:'queue',content:[{type:'text',text}],
       },stop)

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ArrowLeft, CalendarClock, Check, Eye, Feather, Info, SlidersHorizontal, Tags } from 'lucide-react'
+import { ArrowLeft, CalendarClock, Check, Eye, Feather, Info, RefreshCw, SlidersHorizontal, Tags } from 'lucide-react'
 import type { SettingsFields } from '../settings.ts'
 import type { BriefroomProps } from '../shared.ts'
 import { General, Preferences, Preview, Select, Style } from './SettingsFields.tsx'
@@ -23,10 +23,11 @@ export function Settings({onBack,onGenerate,generating}: {
 }) {
   const service = useSettings(onBack ? 'reader' : 'plugin')
   const {doc,catalog,dirty,change,issue,conflict,save,saving,saved,offline,error} = service
-  const [section,setSection] = useState<Section>('general')
+  const [section,setSection] = useState<Section>(()=>onBack && location.hash==='#briefroom/settings/slots'?'slots':'general')
   const [id,setId] = useState('')
   const [confirm,setConfirm] = useState<Confirm>()
   const [starting,setStarting] = useState(false)
+  const [refreshing,setRefreshing] = useState(false)
   const [failure,setFailure] = useState('')
   const root = useRef<HTMLDivElement>(null)
   const slot = doc?.slots.find(s=>s.id===id)
@@ -51,9 +52,19 @@ export function Settings({onBack,onGenerate,generating}: {
   useEffect(()=>{
     if (standalone) root.current?.focus({preventScroll:true})
   },[standalone])
+  useEffect(()=>{
+    if (doc && id && !slot) setId('')
+  },[doc,id,slot])
+  async function refreshSlots() {
+    if (refreshing || saving) return
+    setRefreshing(true)
+    try { await service.reload() }
+    finally { setRefreshing(false) }
+  }
   function go(next:Section) {
     setSection(next)
     setConfirm(undefined)
+    if (next==='slots') void refreshSlots()
     if (onBack) root.current?.scrollTo(0,0)
   }
   function update(fields:Partial<SettingsFields>) {
@@ -78,10 +89,10 @@ export function Settings({onBack,onGenerate,generating}: {
           <strong>简报室设置</strong>
         </div>
         <div className="brs-line">
-          {saved && !dirty && <span className="brs-saved" role="status"><Check size={14}/>已保存</span>}
+          {saved && !dirty && <span className="brs-saved" role="status"><Check size={14}/>{saved}</span>}
           {dirty && <Button size="sm" disabled={saving} onClick={()=>setConfirm('discard')}>撤销更改</Button>}
           <Button variant="primary" disabled={!dirty || saving || !!issue || !!conflict || !doc || !catalog}
-            onClick={()=>{setConfirm(undefined);void save()}}>{saving?'保存中…':'保存'}</Button>
+            onClick={()=>{setConfirm(undefined);void save()}}>{saving ? dirty ? '保存中…' : '处理中…' : '保存'}</Button>
         </div>
       </div>
       {(offline || error || issue) && <div role="alert" className="brs-banner">
@@ -116,15 +127,20 @@ export function Settings({onBack,onGenerate,generating}: {
         <section className="brs-main">
           <div className="brs-between brs-heading">
             <h2>{sections[section].label}</h2>
+            {schedule && <Button icon={<RefreshCw size={14}/>} size="sm" disabled={saving || refreshing}
+              onClick={()=>void refreshSlots()}>{refreshing?'刷新中…':'刷新'}</Button>}
             {!schedule && form.doc.slots.length>0 && <Select label="设置范围" value={slot?.id ?? ''} onChange={setId}>
               <option value="">全局默认</option>
               {form.doc.slots.map(s=><option key={s.id} value={s.id}>{s.name || '未命名时段'} · {s.time}</option>)}
             </Select>}
           </div>
-          {schedule ? <p>时段草稿不会自动出刊。可在「配置预览」里选择时段，按保存的设置手动生成。</p>
+          {schedule ? <p>{!service.scheduleAvailable
+            ? 'DSH 定时服务暂不可用。仍可编辑草稿，或在简报室手动生成。'
+            : dirty ? '先保存修改，再操作定时任务。已关联的时段会同步到 DSH。'
+            : '保存草稿后可启用定时。到点时由 DSH 开始采编，期间需保持 DSH 运行。'}</p>
             : section==='preview' && onGenerate ? <>
               <div className="brs-between brs-trial">
-                <span>{dirty ? '请先保存更改，再生成简报。' : slot ? '仅本次使用这个时段，不会启用定时出刊。' : '使用全局默认设置。'}</span>
+                <span>{dirty ? '请先保存更改，再生成简报。' : slot ? '仅本次使用这个时段，不会改变定时任务。' : '使用全局默认设置。'}</span>
                 <Button size="sm" variant="primary" disabled={starting || generating || dirty || saving || !!offline || !!(id && !slot)}
                   onClick={()=>void generate()}>{generating || starting ? '采编中' : '按此配置生成一期'}</Button>
               </div>
@@ -139,6 +155,8 @@ export function Settings({onBack,onGenerate,generating}: {
             {section==='style' && <Style {...form}/>}
             {section==='preview' && <Preview {...form}/>}
             {schedule && <Slots doc={form.doc} homeZone={form.catalog.timeZone} change={change}
+              available={service.scheduleAvailable} deliveries={service.deliveries} command={service.command}
+              locked={dirty || !!offline || refreshing}
               open={next=>{setId(next);go('topics')}}/>}
           </fieldset>
           {!schedule && <p className="brs-note"><Info size={14}/>{slot ? '时段设置仅在按该时段生成时使用。' : '保存后，新一期简报会使用这些设置。正在采编的一期不受影响。'}</p>}

@@ -9,11 +9,14 @@ const environment = z.object({
   board:z.boolean(), delegate:z.boolean(), notice:str.optional(),
 })
 const version = z.number().int().nonnegative()
+const coverage=z.array(z.object({
+  slotId:str,taskId:str,scheduledAt:str,timeZone:str,scope:str,from:str,through:str,
+})).optional()
 const job = z.object({
   id: str, attemptId: str.optional(), sessionId: str.optional(), tools: z.array(str),
   instructions: str.optional(),
   configuration:z.object({
-    version,slotId:str.optional(),slotName:str.optional(),fields:settingsFieldsSchema.required(),
+    version,slotId:str.optional(),slotName:str.optional(),fields:settingsFieldsSchema.required(),coverage,
   }).optional(),
   environment:environment.optional(),
   memberCount:z.number().int().nonnegative().optional(),pageCount:z.number().int().nonnegative().optional(),
@@ -32,6 +35,7 @@ const story = z.object({
   link: z.object({id:str, label:str}).optional(), update: str.optional(), correction: str.optional(),
 })
 export const publicationSchema = z.object({
+  coverage,readAt:z.number().optional(),
   settingsVersion:version.optional(), slotId:str.optional(), environment:environment.optional(),
   id:str, runId:str, sessionId:str, publishedAt:z.number(), date:str, day:str, greeting:str.optional(),
   edition:str, minutes:z.number(), stories:z.array(story).min(1),

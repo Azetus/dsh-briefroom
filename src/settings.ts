@@ -31,7 +31,10 @@ export interface SettingsSlot {
   timeZone: string
   days: number[]
   overrides: Partial<SettingsFields>
-  schedule?: {id: string; enabled: boolean; nextAt?: string}
+  schedule?: {
+    id:string; enabled:boolean; nextAt?:string; updatedAt?:string
+    problem?:string; missing?:boolean; lastAt?:string; lastOccurrence?:string; deliveryError?:string
+  }
 }
 export interface SettingsDocument {
   version: number
@@ -44,7 +47,20 @@ export interface SettingsCatalog {
   current?: ModelRef & {effort?:string}
   timeZone: string
 }
-export interface SettingsData { document: SettingsDocument; catalog: SettingsCatalog }
+export interface DeliveryState {
+  unconfirmed?:boolean
+  status:'queued'|'running'|'published'|'failed'|'cancelled'
+  scheduledAt:string
+  error?:string
+  runId?:string
+  read?:boolean
+}
+export interface SettingsData {
+  document: SettingsDocument
+  catalog: SettingsCatalog
+  scheduleAvailable?:boolean
+  deliveries?:Record<string,DeliveryState>
+}
 
 export const defaults: SettingsFields = {
   model: {provider:'deepseek-official',model:'deepseek-flash'},

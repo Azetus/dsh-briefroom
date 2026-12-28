@@ -1,0 +1,164 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Deliveries,type Receipt } from '../src/host/deliveries.ts'
+import { Newsroom } from '../src/host/newsroom.ts'
+import { SettingsService } from '../src/host/settings.ts'
+import { editorPrompt } from '../src/host/editor.ts'
+import { issues } from '../src/client/issues.ts'
+import { active } from '../src/shared.ts'
+import type { SettingsDocument } from '../src/settings.ts'
+import type { Table,Storage } from '../src/host/storage.ts'
+import type { BriefroomSessions } from '../src/host/sessions.ts'
+
+function table<T>():Table<T> {
+  const map=new Map<string,T>()
+  return {entries:()=>map.entries(),get:id=>map.get(id),async put(id,row){map.set(id,structuredClone(row))}}
+}
+function persistence(){
+  const storage:Storage={issues:table(),jobs:table(),exchanges:table()}
+  return {storage,receipts:table<Receipt>()}
+}
+function delivery(slotId:string,minutes=0) {
+  return {slotId,taskId:'task-'+slotId,messageId:randomUUID(),sessionId:randomUUID(),manual:true,
+    scheduledAt:new Date(Date.now()-minutes*60_000).toISOString()}
+}
+const signal=new AbortController().signal
+async function until(ready:()=>boolean) {
+  for(let i=0;i<200;i++){ if(ready()) return; await delay(5) }
+  throw new Error('expected a state transition')
+}
+async function fixture(store=persistence()){
+  let doc:SettingsDocument={version:3,global:{},slots:['a','b'].map(id=>({
+    id,name:'报'+id,time:'07:00',timeZone:'Asia/Shanghai',days:[1,2,3,4,5],
+    overrides:{},schedule:{id:'task-'+id,enabled:true},
+  }))}
+  const settings=new SettingsService({global:{get:()=>doc,async set(next){doc=next}},async close(){}})
+  const requests:string[]=[]
+  let finish!:()=>void
+  let refused=false
+  const runner:Pick<BriefroomSessions,'run'|'ensure'|'recover'|'cancel'>={
+    async ensure(){return randomUUID()},
+    async run(session,_id,_text,progress,edition){
+      requests.push(session)
+      if (refused) throw new Error('当前模型不可用')
+      const environment={provider:'ds',model:'flash',delegate:false,board:false}
+      progress({environment})
+      for(const s of issues[0].stories[0].sources)progress({fetched:s.href})
+      edition?.incoming?.ready({environment,prompt:edition.render(environment)})
+      return new Promise<string>(resolve=>{finish=()=>resolve('')})
+    },
+    async recover(){return undefined},cancel(){finish();return true},
+  }
+  const room=new Newsroom(store.storage,runner,editorPrompt,()=>settings.read())
+  await room.load()
+  const queue=new Deliveries(room,settings,store.receipts)
+  const accept=(d:ReturnType<typeof delivery>)=>queue.accept(d,signal)
+  const idle=()=>until(()=>!active(room.snapshot().edition))
+  const publish=async()=>{
+    const {id,sessionId}=room.snapshot().edition!
+    await room.publish(sessionId!,id,{...issues[0],id,stories:[issues[0].stories[0]]})
+    finish()
+    return id
+  }
+  async function close(){await room.close();await queue.close()}
+  return {queue,room,settings,requests,accept,publish,idle,close,refuse:(v:boolean)=>{refused=v}}
+}
+
+test('一次投递只使用已有主编会话，发布与阅读分别持久化，重放和迟到交稿不会重复发布',async()=>{
+  const store=persistence()
+  const f=await fixture(store)
+  const d=delivery('a',5)
+  const first=f.accept(d)
+  assert.equal(await f.accept({...d,sessionId:randomUUID()}),undefined)
+  assert.match((await first)!.prompt,/覆盖窗口/)
+  assert.deepEqual(f.requests,[d.sessionId])
+  assert(f.queue.isCurrent(d))
+  const id=await f.publish()
+  await f.idle()
+  assert.equal(f.queue.summary().a.read,false)
+  assert.equal(await f.room.publish(d.sessionId,id,issues[0]),id)
+  await f.room.markRead(id)
+  await f.close()
+  const restored=await fixture(store)
+  assert.equal(await restored.accept(d),undefined)
+  assert.equal(restored.queue.summary().a.read,true)
+  const next=delivery('a')
+  await restored.accept(next)
+  assert.equal(restored.room.snapshot().edition?.configuration?.coverage?.[0].from,d.scheduledAt)
+  await restored.publish()
+  await restored.idle()
+  assert.equal(restored.room.getIssues().length,2)
+  await restored.close()
+})
+
+test('并发时段排队，按进场时最新设置分别选择，前次取消与迟到交稿不污染下一期',async()=>{
+  const f=await fixture()
+  const d=delivery('a'), other=delivery('b')
+  await f.accept(d)
+  const next=f.accept(other)
+  await until(()=>f.queue.summary().b?.status==='queued')
+  const old=f.room.snapshot().edition!
+  await f.settings.update({version:3,global:{topics:['新题材']}})
+  await f.room.cancel(old.id)
+  assert.match((await next)!.prompt,/新题材/)
+  assert.equal(f.queue.summary().a.status,'cancelled')
+  assert.notEqual(f.queue.summary().b.runId,old.id)
+  assert.deepEqual(f.requests,[d.sessionId,other.sessionId])
+  await assert.rejects(f.room.publish(d.sessionId,old.id,{...issues[0],id:old.id}),/当前采编/)
+  await f.publish()
+  await f.idle()
+  assert.equal(f.queue.summary().b.status,'published')
+  await f.close()
+})
+
+test('无效模型拒绝首步，重试保留运行号与覆盖窗口，换用新会话',async()=>{
+  const f=await fixture()
+  const d=delivery('b')
+  f.refuse(true)
+  assert.equal(await f.accept(d),undefined)
+  const old=f.room.snapshot().edition!
+  assert.match(f.queue.summary().b.error!,/模型不可用/)
+  assert.equal(f.room.getIssues().length,0)
+  f.refuse(false)
+  await f.room.retry(old.id)
+  await until(()=>f.requests.length===2)
+  assert.notEqual(f.requests[1],d.sessionId)
+  assert.deepEqual(f.room.snapshot().edition?.configuration,old.configuration)
+  assert.equal(await f.publish(),old.id)
+  await f.idle()
+  assert.equal(f.queue.summary().b.status,'published')
+  await f.close()
+})
+
+test('同目的离线补报仅生成一次，保留双方任务、时间范围与后续阅读关联',async()=>{
+  const f=await fixture()
+  const a={...delivery('a',130),manual:false}, b={...delivery('b',70),manual:false}
+  const [one,two]=await Promise.all([f.accept(a),f.accept(b)])
+  assert(one)
+  assert.equal(two,undefined)
+  assert.equal(f.requests.length,1)
+  const id=await f.publish()
+  await f.idle()
+  const {coverage}=f.room.getIssues()[0]
+  assert.deepEqual(coverage?.map(c=>c.taskId),['task-a','task-b'])
+  assert.deepEqual(coverage?.map(c=>c.scheduledAt),[a.scheduledAt,b.scheduledAt])
+  assert.equal(f.queue.summary().b.runId,id)
+  await f.room.markRead(id)
+  assert(f.queue.summary().a.read && f.queue.summary().b.read)
+  await f.close()
+})
+
+test('未确认的输入不会占用投递键，已确认首步异常后不出刊',async()=>{
+  const f=await fixture()
+  const d=delivery('a')
+  f.queue.fail({...d,messageId:'copy'},'无法确认回执')
+  assert(await f.accept(d))
+  f.queue.fail(d,'首步模型已变更')
+  await f.idle()
+  assert.equal(f.queue.summary().a.status,'failed')
+  assert.match(f.queue.summary().a.error!,/首步模型已变更/)
+  assert(!f.queue.isCurrent(d))
+  await f.close()
+})

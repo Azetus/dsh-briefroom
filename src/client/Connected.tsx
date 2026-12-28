@@ -60,6 +60,7 @@ export function Connected(props: Navigation) {
       throw err
     }
   },[receive])
+  const markRead=useCallback((id:string)=>send({action:'read',id}),[send])
   if (!snapshot && !error) return <div className="br-room" role="status">正在打开简报…</div>
   return <BriefroomApp {...props} snapshot={snapshot ?? {issues:[],exchanges:[]}} error={error ?? navigationError}
     onOpen={id => {
@@ -68,5 +69,5 @@ export function Connected(props: Navigation) {
     }}
     onGenerate={(attempt,selection) => send(attempt ? {action:'retry', id:attempt} : {action:'generate', id:crypto.randomUUID(), selection})}
     onQuestion={input => send({action:'ask',input,id:crypto.randomUUID()})}
-    onCancel={id => send({action:'cancel',id})}/>
+    onRead={markRead} onCancel={id => send({action:'cancel',id})}/>
 }

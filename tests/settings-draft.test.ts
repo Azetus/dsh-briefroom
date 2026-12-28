@@ -120,6 +120,34 @@ test('同时删除、删除与修改冲突、独立新增和相同 ID 的新增�
   assert.equal(result.slots.find(s=>s.id==='同 ID 新增')?.time,'10:00')
 })
 
+test('合并时仅保留 DSH 的有效关联，不会恢复已删除任务或移除新启用的任务', () => {
+  const schedule={id:'ds-1',enabled:true}
+  const base=document(slot('外部删除',{schedule}),slot('本地删除'),slot('外部解绑',{schedule:{...schedule,id:'ds-2'}}))
+  const mine=structuredClone(base)
+  mine.slots[0].time='10:00'
+  mine.slots[2].overrides.language='English'
+  mine.slots.splice(1,1)
+  const latest=document(slot('本地删除',{schedule:{...schedule,id:'ds-3'}}),slot('外部解绑'))
+  latest.version++
+  const {result,conflicts}=mergeDraft({base,mine},latest)
+  assert.equal(conflicts,2)
+  assert.deepEqual(result.slots[0],latest.slots[0])
+  assert.deepEqual(result.slots[1],slot('外部解绑',{overrides:{language:'English'}}))
+  assert.deepEqual(result.slots[2],slot('外部删除',{time:'10:00'}))
+  assert.deepEqual(mine.slots[0].schedule,schedule)
+})
+
+test('编辑时间时可合并原生暂停与星期调整，时间冲突仍需用户选择', () => {
+  const base=document(slot('晨报',{schedule:{id:'ds-1',enabled:true,nextAt:'2026-12-28T01:00:00Z'}}))
+  const mine=structuredClone(base)
+  mine.slots[0].time='08:00'
+  const latest=document(slot('晨报',{time:'07:00',days:[7],schedule:{id:'ds-1',enabled:false}}))
+  latest.version++
+  const {result,conflicts}=mergeDraft({base,mine},latest)
+  assert.equal(conflicts,1)
+  assert.deepEqual(result.slots,[{...latest.slots[0],time:'08:00'}])
+})
+
 test('全局和每个时段按实际继承值验证篇幅与语言，提示出错的时段', () => {
   const doc = document(slot('晨报'),slot('晚报',{overrides:{maxStories:4}}))
   doc.global = {minStories:4,maxStories:5}

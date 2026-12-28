@@ -9,7 +9,7 @@ import type { SettingsService } from './settings.ts'
 const persona = settingsFieldsSchema.shape.persona.unwrap().partial({text:true})
 const fields = settingsFieldsSchema.extend({persona:persona.optional()})
 const timing = settingsSlotSchema.pick({name:true,time:true,timeZone:true,days:true}).partial()
-const actions = ['list','get','update','create','pause','resume','delete','reset'] as const
+const actions = ['list','get','update','create','enable','pause','resume','run','unlink','delete','reset'] as const
 
 // One flat object for DSH's tool registry. The same validator enforces action-
 // specific requirements before any read/modify/write operation.
@@ -37,7 +37,7 @@ export const settingsActionSchema = z.strictObject({
   } else if (fields || slot) fail('只有 create 和 update 可提供 fields 或 slot。')
   if (fields?.persona?.preset==='custom' && fields.persona.text===undefined) fail('自定义风格需要 persona.text。')
   if ((action==='reset') !== !!reset) fail('请仅在 reset 时提供非空的 reset 字段列表。')
-  if (target==='global' && (action==='pause' || action==='resume' || action==='delete')) {
+  if (target==='global' && !['list','get','update','reset'].includes(action)) {
     fail('请选择具体时段。恢复全局默认请使用 reset 并列明字段。')
   }
 })
@@ -47,7 +47,11 @@ function summary(doc: SettingsDocument, slot: SettingsSlot) {
   const {regions,topics,scope} = resolveSettings(doc.global,slot.overrides)
   return {
     id,name,time,timeZone,days,regions,topics,scope,
-    state:!schedule ? 'draft' : schedule.enabled ? 'enabled' : 'paused',
+    state:!schedule ? 'draft' : schedule.missing ? 'missing' : schedule.problem ? 'problem' : schedule.enabled ? 'enabled' : 'paused',
+    // DSH validates lossless JSON, including the absence of undefined keys.
+    ...(schedule ? {taskId:schedule.id,lastAt:schedule.lastAt ?? null} : {}),
+    ...(schedule?.problem ? {problem:schedule.problem} : {}),
+    ...(schedule?.deliveryError ? {deliveryError:schedule.deliveryError} : {}),
     nextAt:schedule?.enabled ? schedule.nextAt ?? null : null,
   }
 }
@@ -113,7 +117,8 @@ export async function settingsAction(
   service:SettingsService, input:unknown, catalog:SettingsCatalog, signal:AbortSignal,
 ):Promise<Result> {
   signal.throwIfAborted()
-  const doc = service.read()
+  const doc = await service.sync()
+  signal.throwIfAborted()
   const {version} = doc
   const parsed = settingsActionSchema.safeParse(input)
   if (!parsed.success) {
@@ -134,9 +139,11 @@ export async function settingsAction(
     matches:matches.map(s=>summary(doc,s)),message:'有重名时段，请向读者核对时间和范围后按 id 操作。'}
   const current = matches[0]
   if (action==='get') return {ok:true,status:'ok',...readback(doc,catalog,current)}
-  if (action==='pause' || action==='resume' || (current?.schedule && (slot || action==='delete'))) {
+  const manage=action==='enable'||action==='pause'||action==='resume'||action==='run'||action==='unlink'||
+    (action==='delete' && !!current?.schedule)
+  if (!service.available && (manage || (current?.schedule && slot))) {
     return {ok:false,status:'unavailable',...readback(doc,catalog,current),
-      message:'尚未接入 DSH 定时调度。本次未修改出刊时间、启停状态或任务。'}
+      message:'DSH 定时服务不可用。本次未修改出刊时间、启停状态或任务。'}
   }
 
   const next = structuredClone(doc)
@@ -159,22 +166,24 @@ export async function settingsAction(
   }
   const check = fields && ('model' in fields || 'effort' in fields) ? modelCheck(next,id,catalog) : {}
   if (check.error) return {ok:false,status:'invalid',version,message:check.error,catalog}
-  if (isDeepStrictEqual(doc,next)) {
+  if (!manage && isDeepStrictEqual(doc,next)) {
     return {ok:true,status:'unchanged',...readback(doc,catalog,current),...(check.warning ? {message:check.warning} : {})}
   }
 
   signal.throwIfAborted()
   try {
-    const saved = await service.update(next,signal)
+    const saved = manage ? await service.manage({action,slotId:id,version},signal) : await service.update(next,signal)
     if (action==='delete') return {ok:true,status:'deleted',version:saved.version,target:id,
-      slots:saved.slots.map(s=>summary(saved,s)),message:'已删除时段草稿。'}
+      slots:saved.slots.map(s=>summary(saved,s)),message:current?.schedule?.problem ? '已移除本地时段。' : '已删除时段。'}
     const updated = saved.slots.find(s=>s.id===id)
-    const message = updated && !updated.schedule ? '已保存时段草稿，可按此时段手动生成，不会自动出刊。' : '设置已保存，从下一次新建采编任务起使用。'
+    const message = action==='run' ? '已请求 DSH 立即投递，出刊结果请在简报室查看。'
+      : updated && !updated.schedule ? '已保存时段草稿，可按此时段手动生成，不会自动出刊。'
+      : '设置已保存，从下一次新建采编任务起使用。'
     return {ok:true,status:'saved',...readback(saved,catalog,updated),message:message+(check.warning ?? '')}
   } catch (error) {
     signal.throwIfAborted()
     if (error instanceof SettingsError) {
-      if (error.status===409) return conflict(service.read(),catalog,target)
+      if (error.status===409) return conflict(await service.sync(),catalog,target)
       return {ok:false,status:'invalid',version,message:error.message}
     }
     return {ok:false,status:'failed',version,message:'未能确认保存结果，请先重新查询。'}

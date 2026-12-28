@@ -13,6 +13,16 @@ export interface EditionConfiguration {
   slotId?: string
   slotName?: string
   fields: SettingsFields
+  coverage?:Coverage[]
+}
+export interface Coverage {
+  slotId:string
+  taskId:string
+  scheduledAt:string
+  timeZone:string
+  scope:string
+  from:string
+  through:string
 }
 export interface Job {
   id: string
@@ -41,6 +51,8 @@ export interface Exchange extends Job {
   after: number
 }
 export interface Published extends Issue {
+  coverage?:Coverage[]
+  readAt?:number
   publishedAt: number
   runId: string
   sessionId: string
@@ -65,6 +77,7 @@ export interface BriefroomProps {
   onGenerate: (retryAttempt?: string, selection?: {version:number; slotId?:string}) => Promise<void>
   onQuestion: (input: AskInput) => Promise<void>
   onCancel: (jobId: string) => Promise<void>
+  onRead?: (id:string) => Promise<void>
   onOpen: (sessionId: string) => void
   onAsk: (prompt: string) => void
 }

@@ -174,11 +174,11 @@ function stored(key: string) {
 
 const shelfKey = 'briefroom.shelf.v1'
 export function BriefroomApp(props: BriefroomProps) {
-  const [settings,setSettings] = useState(() => location.hash === '#briefroom/settings')
+  const [settings,setSettings] = useState(() => ['#briefroom/settings','#briefroom/settings/slots'].includes(location.hash))
   const opener = useRef<HTMLButtonElement | null>(null)
   const back = () => {
     setSettings(false)
-    if (location.hash === '#briefroom/settings') history.replaceState(history.state,'','#briefroom')
+    if (location.hash.startsWith('#briefroom/settings')) history.replaceState(history.state,'','#briefroom')
     requestAnimationFrame(() => opener.current?.focus({preventScroll:true}))
   }
   const published = props.snapshot.issues
@@ -202,7 +202,7 @@ function EditionIcon({ issue }: { issue: Issue }) {
   return issue.edition === '晨报' ? <Sunrise size={25}/> : issue.edition === '午报' ? <Sun size={24}/> : <MoonStar size={24}/>
 }
 
-function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, error, snapshot, catalog, initial, switchShelf, hidden, configure}:
+function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, error, snapshot, catalog, initial, switchShelf, hidden, configure}:
   BriefroomProps & { catalog: Issue[]; initial: string; switchShelf: (it: Issue) => void
     hidden:boolean; configure:(button:HTMLButtonElement)=>void }) {
   const sample = catalog === issues
@@ -223,6 +223,19 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, error, sn
   const { place, saved, selected } = reader
   const { view, index } = place
   const issue = catalog.find(it => it.id === place.issueId)!
+  const publication=snapshot.issues.find(i=>i.id===issue.id)
+  const unread=!hidden && !overlay && !source && view!=='saved' && publication && !publication.readAt ? issue.id : undefined
+  useEffect(()=>{
+    if (!unread || !onRead) return
+    let timer:ReturnType<typeof setTimeout>
+    const visible=()=>{
+      clearTimeout(timer)
+      if (document.visibilityState==='visible') timer=setTimeout(()=>{void onRead(unread).catch(()=>{})},1000)
+    }
+    visible()
+    document.addEventListener('visibilitychange',visible)
+    return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',visible)}
+  },[unread,onRead])
   const allStories = useMemo(() => listStories(catalog), [catalog])
   const exchanges = useMemo(() => snapshot.exchanges.filter(it => it.issueId === issue.id), [snapshot.exchanges, issue.id])
   const pending = exchanges.find(active)
@@ -385,6 +398,11 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, error, sn
           <div className="br-meta">{library ? `已收藏 ${saved.length} 条${sample ? '样刊' : ''}报道` :
             <>{issue.day} {releaseTime(issue)}<b/> {issue.stories.length} 条新闻 <b/> 约 {issue.minutes} 分钟</>}
           </div>
+          {!library && publication?.coverage?.map((c,i,windows)=>{
+            if (windows.findIndex(w=>w.from===c.from && w.through===c.through && w.timeZone===c.timeZone)!==i) return null
+            const date=new Intl.DateTimeFormat('zh-CN',{timeZone:c.timeZone,month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+            return <div className="br-meta" key={c.taskId+c.scheduledAt}>覆盖 {date.formatRange(new Date(c.from),new Date(c.through))} · {c.timeZone}</div>
+          })}
         </div>
         {!library && <div className="br-mode" role="group" aria-label="阅读方式">
           <button aria-pressed={!over} onClick={() => { if (over) go(resume(reader, issue)) }}><Layers size={15}/>逐条</button>

@@ -119,6 +119,13 @@
 .brs .brs-slot { border:1px solid var(--line); border-radius:14px; margin:18px 0; padding:18px; }
 .brs .brs-slot p { margin-top:5px; }
 .brs .brs-slot .brs-between:last-child { margin-top:12px; }
+.brs .brs-slot .brs-line, .brs .brs-schedule .brs-line { flex-wrap:wrap; gap:6px; }
+.brs .brs-schedule, .brs .brs-remove { margin-top:14px; }
+.brs .brs-schedule { padding:12px 0; border-block:1px solid var(--line); }
+.brs .brs-remove span:first-child { flex-basis:100%; }
+.brs .brs-progress:not(:empty) { display:grid; gap:4px; margin-top:8px; }
+.brs .brs-progress p { margin:0; }
+.brs .brs-progress small { font-variant-numeric:tabular-nums; }
 .brs .brs-slot-edit { margin-top:20px; }
 .brs .brs-slot-edit .brs-input { width:220px; }
 .brs .brs-days button { justify-content:center; padding:6px; flex:1; }
@@ -152,6 +159,9 @@
   .brs .brs-field { flex-wrap:wrap; gap:10px; padding:16px 0; }
   .brs .brs-control:has(select) { min-width:100%; }
   .brs .brs-control .brs-select { width:100%; }
+  .brs .brs-slot { padding:14px; }
+  .brs .brs-slot .brs-line { gap:2px; }
+  .brs .brs-slot button { padding-inline:8px; }
   .brs .brs-slot-edit .brs-input { width:100%; }
   .brs .brs-caption { min-width:min(180px,70%); }
   .brs .brs-stack .brs-caption { min-width:0; }

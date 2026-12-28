@@ -116,7 +116,7 @@ async function configureTeam(host: Host, agent: Editor, enable: boolean, signal:
 }
 
 export async function prepareEdition(
-  ctx: Context, sessionId: string, fields: SettingsFields, signal: AbortSignal,
+  ctx: Context, sessionId: string, fields: SettingsFields, signal: AbortSignal, maintenance=false,
 ): Promise<EditionEnvironment> {
   signal.throwIfAborted()
   const host = ctx as unknown as Host
@@ -124,7 +124,7 @@ export async function prepareEdition(
   if (!agent || agent.session.header.origin === 'subagent') throw new Error('无法定位本期主编会话。')
   const selection = await checkedModel(host, fields, signal)
   signal.throwIfAborted()
-  if (agent !== host.agents.get(sessionId) || agent.status === 'running') throw new Error('主编会话已变更，请稍后再试。')
+  if (agent !== host.agents.get(sessionId) || (!maintenance && agent.status === 'running')) throw new Error('主编会话已变更，请稍后再试。')
   // sessionController.selectModel would also persist this selection as the
   // default for unrelated sessions. Only record it on this editor.
   agent.model.select(selection)

@@ -3,6 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import { resolveSettings } from '../settings.ts'
 import type { SettingsCatalog, SettingsDocument, SettingsFields, SettingsUpdate } from '../settings.ts'
+import type { ScheduleBridge } from './schedule-bridge.ts'
+import type { DeliveryState, SettingsSlot } from '../settings.ts'
 
 const short = z.string().trim().min(1).max(40)
 const identifier = z.string().trim().min(1).max(256)
@@ -27,7 +29,7 @@ const fields = z.strictObject({
 
 const slot = z.strictObject({
   id: identifier.max(128),
-  name: short,
+  name: identifier.max(120),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   timeZone: identifier.refine(timeZone => {
     // Schedule accepts UTC or an IANA Area/Location, not a numeric offset.
@@ -39,6 +41,8 @@ const slot = z.strictObject({
   overrides: fields,
   schedule: z.strictObject({
     id: identifier, enabled: z.boolean(), nextAt: z.iso.datetime({ offset: true }).optional(),
+    updatedAt: z.string().optional(), lastAt: z.string().optional(), lastOccurrence:z.string().optional(), problem: z.string().optional(),
+    missing: z.boolean().optional(), deliveryError: z.string().optional(),
   }).optional(),
 })
 
@@ -80,7 +84,7 @@ export class SettingsError extends Error {
   }
 }
 
-function nextDocument(current: SettingsDocument, update: SettingsUpdate): SettingsDocument {
+function nextDocument(current: SettingsDocument, update: SettingsUpdate, native:boolean): SettingsDocument {
   if (current.version !== update.version) {
     throw new SettingsError(409, '设置已在其他位置修改，请核对最新设置后再保存。')
   }
@@ -89,7 +93,8 @@ function nextDocument(current: SettingsDocument, update: SettingsUpdate): Settin
   // Schedule owns every bound slot's delivery metadata. The settings UI
   // may edit editorial overrides but cannot forge a link or remove a task.
   const bound = (items: SettingsDocument['slots']) => items
-    .filter(item => item.schedule).map(({ overrides, ...metadata }) => metadata)
+    .filter(item => item.schedule).map(({ overrides, ...metadata }) =>
+      native ? {id:metadata.id,schedule:metadata.schedule} : metadata)
     .sort((a,b) => a.id.localeCompare(b.id))
   if (!isDeepStrictEqual(bound(slots), bound(current.slots))) {
     throw new SettingsError(400, '已关联的定时任务只能通过 DSH 调度服务修改。')
@@ -103,28 +108,112 @@ function nextDocument(current: SettingsDocument, update: SettingsUpdate): Settin
   return { version: current.version + 1, global, slots }
 }
 
+const management = z.strictObject({
+  action:z.enum(['enable','pause','resume','delete','unlink','run']),
+  slotId:identifier.max(128),version:documentSchema.shape.version,
+})
+type Scheduling = Pick<ScheduleBridge,'available'|'apply'|'inspect'>
+function timing({name,time,timeZone,days}:SettingsSlot) { return {name,time,timeZone,days} }
+
 export class SettingsService {
   private readonly domain: SettingsDomain
   private pending = Promise.resolve()
+  private bridge?:Scheduling
+  deliveries:()=>Record<string,DeliveryState> = () => ({})
 
   constructor(domain: SettingsDomain) { this.domain = domain }
 
   get version() { return this.domain.global.get().version }
   read() { return structuredClone(this.domain.global.get()) }
+  get available() { return !!this.bridge?.available }
+  connect(bridge:Scheduling, deliveries:()=>Record<string,DeliveryState>) {
+    this.bridge=bridge
+    this.deliveries=deliveries
+    return () => {
+      if (this.bridge===bridge) { this.bridge=undefined; this.deliveries=()=>({}) }
+    }
+  }
+
+  private serial<T>(fn:()=>Promise<T>) {
+    const operation=this.pending.then(fn)
+    this.pending=operation.then(()=>{},()=>{})
+    return operation
+  }
+
+  private async refresh() {
+    const current=this.read()
+    const bridge=this.bridge
+    if (!bridge?.available || !current.slots.some(s=>s.schedule)) return current
+    const slots=await Promise.all(current.slots.map(s=>s.schedule ? bridge.inspect(s) : s))
+    if (isDeepStrictEqual(current.slots,slots)) return current
+    return this.commit({...current,slots,version:current.version+1})
+  }
+
+  sync() { return this.serial(()=>this.refresh()) }
+
+  private async commit(document:SettingsDocument) {
+    const checked=spec.global.schema.safeParse(document)
+    if (!checked.success) throw new SettingsError(400,'DSH 任务数据与时段格式不兼容，请核对原生任务。')
+    await this.domain.global.set(checked.data)
+    return structuredClone(checked.data)
+  }
+
+  async manage(input:unknown, signal=AbortSignal.timeout(30000)) {
+    const command=management.safeParse(input).data
+    if (!command) throw new SettingsError(400,'请检查时段、操作和设置版本。')
+    return this.serial(async()=>{
+      const bridge=this.bridge
+      if (!bridge?.available) throw new SettingsError(400,'DSH 定时服务不可用，请检查当前组合。')
+      const doc=await this.refresh()
+      if (command.version!==doc.version) throw new SettingsError(409,'时段已变化，请刷新核对后重试。')
+      const index=doc.slots.findIndex(s=>s.id===command.slotId)
+      const prior=doc.slots[index]
+      const action=command.action
+      if (!prior || !!prior.schedule===(action==='enable')) throw new SettingsError(400,'请核对时段是否已关联原生任务。')
+      signal.throwIfAborted()
+      const saved=await bridge.apply(prior,action==='unlink'?'delete':action,signal)
+      if (action==='delete') doc.slots.splice(index,1)
+      else doc.slots[index]=saved
+      doc.version++
+      try { return await this.commit(doc) }
+      catch (error) {
+        if (action==='enable' && saved.schedule) {
+          try { await bridge.apply(saved,'delete',AbortSignal.timeout(5000)) }
+          catch { throw new SettingsError(400,'绑定保存失败，请在 DSH 核对已创建的任务 '+saved.schedule.id+'。') }
+        }
+        throw error
+      }
+    })
+  }
 
   async update(input: unknown, signal?: AbortSignal) {
     const result = updateSchema.safeParse(input)
     if (!result.success) throw new SettingsError(400, '请检查设置字段、文本长度和时段格式。')
     // Serialize the revision check together with the durable write. The host
     // queues writes, but two independent reads can see the same old version.
-    const operation = this.pending.then(async () => {
+    return this.serial(async () => {
+      const current=await this.refresh()
       signal?.throwIfAborted()
-      const document = nextDocument(this.domain.global.get(), result.data)
-      await this.domain.global.set(document)
-      return structuredClone(document)
+      const document = nextDocument(current,result.data,this.available)
+      let changed=0
+      for (const [index,item] of document.slots.entries()) {
+        if (!item.schedule) continue
+        const prior=current.slots.find(s=>s.id===item.id)!
+        if (!isDeepStrictEqual(timing(item),timing(prior))) {
+          try {
+            document.slots[index]=await this.bridge!.apply(item,'update',signal ?? AbortSignal.timeout(15000))
+            changed++
+          } catch (error) {
+            if (!changed) throw error
+            // DSH commits each task separately. Never roll back over another
+            // user's concurrent changes or pretend the whole form was saved.
+            await this.refresh()
+            throw new SettingsError(409,'DSH 已修改部分时段，其他更改尚未保存。请核对最新时间后再提交。')
+          }
+        }
+      }
+      return this.commit(document)
     })
-    this.pending = operation.then(() => {}, () => {})
-    return operation
   }
 
   async close() {

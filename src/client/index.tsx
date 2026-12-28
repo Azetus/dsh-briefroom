@@ -24,7 +24,7 @@ function BriefroomIcon({ size }: SidebarPanelIconOwnerProps) {
 
 export function apply(ctx: Context): void {
   const hash = globalThis.location?.hash
-  let openOnLoad = hash === '#briefroom' || hash === '#briefroom/settings'
+  let openOnLoad = hash === '#briefroom' || hash === '#briefroom/settings' || hash === '#briefroom/settings/slots'
   ctx.slots.inject('main', () => {
     const dispose = ctx.slots.register({
       name: 'main', key: panelId,

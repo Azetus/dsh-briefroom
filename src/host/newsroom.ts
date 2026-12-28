@@ -4,13 +4,14 @@ import type { Issue } from '../client/issues.ts'
 import { active, editionAt } from '../shared.ts'
 import type { AskInput, EditionConfiguration, EditionEnvironment, Exchange, Job, Published, Snapshot } from '../shared.ts'
 import { resolveSettings, type SettingsDocument, type SettingsFields } from '../settings.ts'
-import type { BriefroomSessions } from './sessions.ts'
+import type { BriefroomSessions, ScheduledInput } from './sessions.ts'
 import { publicationSchema } from './storage.ts'
 import type { Storage } from './storage.ts'
 
 type SessionRunner = Pick<BriefroomSessions, 'ensure' | 'run' | 'cancel' | 'recover'>
 type Task = Exchange | Job
-type EditorPrompt = (id:string, instructions?:string, fields?:SettingsFields, environment?:EditionEnvironment)=>string
+type EditorPrompt = (id:string, instructions?:string, fields?:SettingsFields, environment?:EditionEnvironment,
+  coverage?:EditionConfiguration['coverage'])=>string
 function isQuestion(task: Task): task is Exchange { return 'issueId' in task }
 
 function evidenceKey(value: string) {
@@ -46,7 +47,7 @@ export function questionPrompt(issues: Issue[], input: AskInput): string {
   ].filter(Boolean).join('\n')
 }
 
-function describe(error: unknown) {
+export function describe(error: unknown) {
   const message = error instanceof Error ? error.message : ''
   return message.replace(/(?:Bearer\s+|sk-)[^\s"']+/ig, '***').replace(/https?:\/\/\S+/gi,'[链接]').slice(0,320)
     || 'DSH 未能完成请求，请打开关联会话查看。'
@@ -100,6 +101,14 @@ export class Newsroom {
     return {issues: this.issues, edition: this.edition, exchanges: this.exchanges}
   }
   getIssues() { return this.issues.slice() }
+  async markRead(id:string) {
+    const issue=this.issues.find(i=>i.id===id)
+    if (!issue || issue.readAt) return
+    const updated={...issue,readAt:Date.now()}
+    await this.storage.issues.put(id,updated)
+    this.issues=this.issues.map(i=>i.id===id ? updated : i)
+    this.notify()
+  }
   current(sessionId: string) {
     return !this.closed && this.edition?.sessionId === sessionId && active(this.edition) ? this.edition.id : undefined
   }
@@ -143,6 +152,7 @@ export class Newsroom {
     }
     const record = publicationSchema.parse({...issue, runId, sessionId, publishedAt: Date.now(),
       settingsVersion:configuration.version,
+      ...(configuration.coverage ? {coverage:configuration.coverage} : {}),
       ...(configuration.slotId ? {slotId:configuration.slotId,edition:configuration.slotName} : {}),
       ...(environment ? {environment} : {}),
     })
@@ -201,13 +211,29 @@ export class Newsroom {
     // root prevents it from waking a later attempt of this same publication.
     // After a crash we may have a persisted configuration but no final
     // environment record. Only the pre-collaboration format is safe by default.
-    const reusable=prior.attemptId && !prior.tools.includes('subagent') &&
+    const reusable=!prior.configuration?.coverage && prior.attemptId && !prior.tools.includes('subagent') &&
       (!prior.configuration || (prior.environment?.delegate===false && prior.status==='failed'))
     return this.startEdition(prior.id, randomUUID(), prior.configuration ?? this.configuration(),
       reusable ? prior.sessionId : undefined, prior.instructions)
   }
 
-  private async startEdition(runId: string, attemptId: string, configuration:EditionConfiguration, sessionId?: string, instructions?:string) {
+  async scheduled(runId:string, sessionId:string, configuration:EditionConfiguration, incoming:ScheduledInput) {
+    if (this.closed || active(this.edition) || !configuration.coverage?.length) throw new Error('无法开始定时采编。')
+    incoming.signal.throwIfAborted()
+    return this.startEdition(runId,runId,configuration,sessionId,undefined,incoming)
+  }
+
+  failScheduled(id:string, reason:string) {
+    const job=this.edition
+    if (!job || job.id!==id || !active(job) || this.publishing.has(id) || this.issues.some(i=>i.runId===id)) return
+    job.status='failed'
+    job.error=describe(new Error(reason))
+    if (job.sessionId) this.sessions.cancel(job.sessionId,job.attemptId ?? job.id)
+    this.notify()
+  }
+
+  private async startEdition(runId: string, attemptId: string, configuration:EditionConfiguration, sessionId?: string, instructions?:string,
+    incoming?:ScheduledInput) {
     const previous = this.edition
     this.fetched.clear()
     const job: Job = {id:runId, attemptId, configuration, status:'starting', tools:[], startedAt:Date.now(), sessionId,
@@ -218,7 +244,8 @@ export class Newsroom {
     const now = new Date(job.startedAt)
     const {date, edition} = editionAt(now)
     const time = now.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})
-    this.launch(job, `Briefroom · 采编 · ${date} ${configuration.slotName ?? edition} ${time}`, this.prompt(job.id,instructions,configuration.fields))
+    this.launch(job, `Briefroom · 采编 · ${date} ${configuration.slotName ?? edition} ${time}`,
+      this.prompt(job.id,instructions,configuration.fields,undefined,configuration.coverage),incoming)
     return job.id
   }
 
@@ -240,9 +267,9 @@ export class Newsroom {
     this.launch(task, 'Briefroom · ' + (samples.includes(current) ? '样刊 · ' : '') + current.date + ' ' + current.edition + time, text)
   }
 
-  private launch(task: Task, title: string, prompt: string) {
+  private launch(task: Task, title: string, prompt: string, incoming?:ScheduledInput) {
     this.notify()
-    const promise = this.execute(task, title, prompt).catch(() => {
+    const promise = this.execute(task, title, prompt,incoming).catch(() => {
       task.status = 'failed'
       task.error = '保存状态失败，请打开关联会话核对结果。'
       this.notify()
@@ -250,9 +277,9 @@ export class Newsroom {
     this.pending.add(promise)
   }
 
-  private async execute(task: Task, title: string, prompt: string) {
+  private async execute(task: Task, title: string, prompt: string, incoming?:ScheduledInput) {
     try {
-      task.sessionId = await this.sessions.ensure(task.sessionId, title)
+      if (!incoming || !task.sessionId) task.sessionId = await this.sessions.ensure(task.sessionId, title)
       if (!active(task) || this.closed) return
       task.status = 'running'
       await this.save(task)
@@ -285,7 +312,7 @@ export class Newsroom {
         if (!isQuestion(task) && !progress.status && !progress.tool && !progress.environment && !progress.fetched) return
         this.notify()
       }, fields && !isQuestion(task) ? {
-        fields, render:environment=>this.prompt(task.id,task.instructions,fields,environment),
+        fields, incoming, render:environment=>this.prompt(task.id,task.instructions,fields,environment,task.configuration?.coverage),
       } : undefined)
       if (!isQuestion(task)) await this.publishing.get(task.id)
       if (!active(task)) return
@@ -299,15 +326,18 @@ export class Newsroom {
     } catch (error) {
       if (!isQuestion(task)) await this.publishing.get(task.id)?.catch(()=>{})
       if (this.issues.some(i => i.runId === task.id)) task.status = 'completed'
-      else if (task.status !== 'cancelled') {
+      else if (task.status !== 'cancelled' && task.status !== 'failed') {
         task.status = 'failed'
         task.error = describe(error)
       }
     } finally {
       delete task.approvalSessionId
       task.endedAt = Date.now()
-      await this.save(task)
+      // Queue the write, then release any waiting native inbox before the
+      // next editor can replace this terminal job during the asynchronous flush.
+      const saved=this.save(task)
       this.notify()
+      await saved
     }
   }
 
@@ -323,8 +353,9 @@ export class Newsroom {
     if (!active(task)) return
     task.status = !isQuestion(task) && this.issues.some(i => i.runId === task.id) ? 'completed' : 'cancelled'
     task.endedAt = Date.now()
-    await this.save(task)
+    const saved=this.save(task)
     this.notify()
+    await saved
   }
 
   async close() {

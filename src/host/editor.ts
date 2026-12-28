@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Issue, Story } from '../client/issues.ts'
 import { defaults, type SettingsFields } from '../settings.ts'
-import { editionAt, type EditionEnvironment, type Published } from '../shared.ts'
+import { editionAt, type Coverage, type EditionEnvironment, type Published } from '../shared.ts'
 
 export interface EditorApi {
   getIssues(): Published[]
@@ -199,6 +199,7 @@ function collaboration(env?: EditionEnvironment) {
 
 export function editorPrompt(
   runId: string, instructions?: string, settings: SettingsFields = defaults, env?: EditionEnvironment,
+  coverage?:Coverage[],
 ): string {
   const { regions, topics, minStories, maxStories, scope, language, persona } = settings
   const range = minStories === maxStories ? String(maxStories) : `${minStories}–${maxStories}`
@@ -211,7 +212,9 @@ export function editorPrompt(
   return [
     `Briefroom 编辑部采编任务，runId=${runId}。DSH 本地时间 ${new Date().toString()}。`,
     '先调用 skill({name:"briefroom"})，再用 briefroom_search({}) 查近期摘要和更早标题。选题相似时按 storyId 回查。仅有转载或不同措辞的旧闻舍弃，跟进须填 previousId 并明确新增事实。',
-    `核实最近 24 小时的新增事实。目标 ${range} 条，最多 ${maxStories} 条。证据不足可少写，不凑数。`,
+    coverage?.length ? '按以下各时段的实际覆盖窗口核实新增事实，重叠报道合并，不遗漏较早的起点。'+
+      JSON.stringify(coverage.map(({from,through,timeZone})=>({from,through,timeZone}))) : '核实最近 24 小时的新增事实。',
+    `目标 ${range} 条，最多 ${maxStories} 条。证据不足可少写，不凑数。`,
     selection,
     '简报语言 ' + JSON.stringify(language),
     '编辑要求 ' + JSON.stringify(settings.instructions || '无'),

@@ -15,6 +15,7 @@ export const commandSchema = z.discriminatedUnion('action', [
     after:z.number().int().min(0).max(1000),
   })}),
   z.strictObject({action:z.literal('cancel'), id:z.uuid()}),
+  z.strictObject({action:z.literal('read'), id:z.uuid()}),
 ])
 
 interface Route {
@@ -71,6 +72,7 @@ export function registerHttp(ctx: Context, room: Newsroom) {
         const command = commandSchema.safeParse(await parseJson(req, 32000)).data
         if (!command) return reply(400,{error:'请检查提问内容和选择的报道。'})
         if (command.action === 'ask') await room.ask(command.input,command.id)
+        else if (command.action === 'read') await room.markRead(command.id)
         else if (command.action === 'cancel') await room.cancel(command.id)
         else if (command.action === 'retry') await room.retry(command.id)
         else await room.generate(command.id,undefined,undefined,command.selection?.slotId,command.selection?.version)
@@ -99,10 +101,14 @@ export function registerSettingsHttp(ctx: Context, settings?: SettingsService) {
   registerRoute(ctx, '/briefroom/settings', async (req, _res, reply) => {
     if (!settings) return reply(503, {error:'无法打开设置存储。请检查 DSH 的存储状态后重新加载插件。'})
     try {
-      if (req.method === 'GET' && since(req) === String(settings.version)) return reply(204)
-      const saved = req.method === 'POST' ? await settings.update(await parseJson(req, 512000)) : undefined
+      const save=async()=>{
+        const input=await parseJson(req,512000)
+        return input && typeof input==='object' && 'action' in input ? settings.manage(input) : settings.update(input)
+      }
+      const document = req.method==='POST' ? await save() : await settings.sync()
+      if (req.method==='GET' && since(req)===String(document.version) && !document.slots.some(s=>s.schedule)) return reply(204)
       const catalog = await settingsCatalog(ctx)
-      reply(200, { document: saved ?? settings.read(), catalog })
+      reply(200, { document,catalog,scheduleAvailable:settings.available,deliveries:settings.deliveries() })
     } catch (error) {
       if (error instanceof SettingsError) return reply(error.status, {error:error.message})
       reply(503, {error:'设置存储暂不可用，请重新连接并核对保存状态。'})

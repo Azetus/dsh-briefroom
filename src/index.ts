@@ -10,6 +10,9 @@ import { registerHttp, registerSettingsHttp } from './host/http.ts'
 import { openSettings } from './host/settings.ts'
 import type { SettingsService } from './host/settings.ts'
 import { registerSettingsTool } from './host/settings-tool.ts'
+import { ScheduleBridge } from './host/schedule-bridge.ts'
+import { Deliveries,openReceipts } from './host/deliveries.ts'
+import { registerScheduleGate } from './host/schedule-gate.ts'
 
 export const name = 'briefroom'
 export const inject = ['skills']
@@ -28,18 +31,50 @@ const skill: SkillSummary = {
 }
 
 async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<void> {
+  // Schedule can drive overdue tasks as soon as the controller starts. Hold
+  // the first turn even while the issue and receipt tables are still loading.
+  let ready!:(value:Deliveries|undefined)=>void
+  let queue:Deliveries|undefined
+  const startup=new Promise<Deliveries|undefined>(resolve=>{ready=resolve})
+  if (settings) ctx.effect(()=>{
+    const off=registerScheduleGate(ctx,{
+      identify:id=>settings.read().slots.find(s=>s.schedule?.id===id)?.id,
+      async accept(d,signal) { return (await startup)?.accept(d,signal) },
+      isCurrent:d=>!!queue?.isCurrent(d),
+      fail(d,reason) { void startup.then(queue=>queue?.fail(d,reason)) },
+    })
+    return ()=>{ready(undefined);off()}
+  })
   const storage = await openStorage(ctx)
-  const room = new Newsroom(storage, new BriefroomSessions(ctx), editorPrompt, () => {
+  const sessions=new BriefroomSessions(ctx)
+  const room = new Newsroom(storage, sessions, editorPrompt, () => {
     if (!settings) throw new Error('无法读取简报设置，请检查存储后再生成。')
     return settings.read()
   })
+  let stopSchedule:(()=>Promise<void>)|undefined
   ctx.effect(() => async () => {
     await room.close()
+    await stopSchedule?.()
     await storage.close()
   })
   await room.load()
   registerEditor(ctx,room)
-  if (settings) registerSettingsTool(ctx,settings,room)
+  if (settings) {
+    registerSettingsTool(ctx,settings,room)
+    const receipts=await openReceipts(ctx).catch(()=>undefined)
+    if (receipts) {
+      const deliveries=new Deliveries(room,settings,receipts.table)
+      const disconnect=settings.connect(new ScheduleBridge(ctx,()=>sessions.workspaceId()),deliveries.summary)
+      queue=deliveries
+      ready(deliveries)
+      stopSchedule=async()=>{
+        disconnect()
+        await deliveries.close()
+        await receipts.close()
+      }
+    }
+  }
+  ready(undefined)
   ctx.inject(['webServer'], scope => registerHttp(scope,room))
 }
 

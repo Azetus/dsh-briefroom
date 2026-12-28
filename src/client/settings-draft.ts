@@ -33,13 +33,20 @@ export function mergeDraft({base,mine}: Draft, latest: SettingsDocument) {
     if (same(old,a)) {
       if (b) slots.push(b)
     } else if (a && b && old) {
-      const {overrides: prior, ...original} = old
-      const {overrides: local, ...left} = a
+      // A local draft may change the timing, but only DSH can change the binding.
+      const {overrides: prior, schedule: _priorSchedule, ...original} = old
+      const {overrides: local, schedule: _localSchedule, ...left} = a
       const {overrides: remote, ...right} = b
       slots.push({...mergeKeys(original,left,right),overrides:mergeKeys(prior,local,remote)})
     } else {
       if (!same(b,old) && !same(a,b)) conflicts++
-      if (a) slots.push(a)
+      // A remote deletion can only be restored as a draft. Conversely, a
+      // draft removed locally might since have acquired a live task.
+      if (b?.schedule) slots.push(b)
+      else if (a) {
+        const {schedule, ...unbound} = a
+        slots.push(unbound)
+      }
     }
   }
   const result = {version:latest.version, global:mergeKeys(base.global,mine.global,latest.global), slots}

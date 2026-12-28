@@ -18,9 +18,15 @@ export interface SessionProgress {
   fetched?: string
 }
 
+export interface ScheduledInput {
+  messageId:string
+  signal:AbortSignal
+  ready:(setup:{prompt:string;environment:EditionEnvironment})=>void
+}
 interface EditionRequest {
   fields:SettingsFields
   render:(environment:EditionEnvironment)=>string
+  incoming?:ScheduledInput
 }
 
 // Only the host provides these services. Keep the adapter independent of the Web client.
@@ -78,7 +84,7 @@ interface Host {
   on(name: 'agent/assistant-stream', listener: (payload: { agent: Agent; frame: Frame }) => void): () => void
 }
 
-function workDirectory(): string {
+export function workDirectory(): string {
   const home = process.env.DSH_HOME
   const path = home?.trim() ? home : join(homedir(), '.dsh')
   return resolve(/^~([/\\]|$)/.test(path) ? join(homedir(), path.slice(1)) : path, 'Briefroom')
@@ -206,6 +212,12 @@ export class BriefroomSessions {
     }
   }
 
+  async workspaceId() {
+    const dir = workDirectory()
+    await mkdir(dir, { recursive: true })
+    return (await this.host.workspaceRegistry.create(dir, 'Briefroom')).id
+  }
+
   async ensure(existingId: string | undefined, title: string): Promise<string> {
     const dir = workDirectory()
     if (existingId) {
@@ -225,10 +237,8 @@ export class BriefroomSessions {
       return existingId
     }
     // Newsroom binds by issue ID. Two different issues may share a display title.
-    await mkdir(dir, { recursive: true })
-    const space = await this.host.workspaceRegistry.create(dir, 'Briefroom')
     const controller = this.host.sessionController
-    const { sessionId } = await controller.create({ workspaceId: space.id, agentPreset: 'standard' })
+    const { sessionId } = await controller.create({ workspaceId: await this.workspaceId(), agentPreset: 'standard' })
     await controller.rename({ sessionId, title })
     return sessionId
   }
@@ -270,6 +280,18 @@ export class BriefroomSessions {
     const stop = new AbortController()
     this.active.set(sessionId, { reply, stop, edition })
     try {
+      if (edition?.incoming) {
+        // Schedule has already created and woken the standard root. The gate
+        // holds its maintenance lock until the observer and model are ready.
+        const {messageId,signal,ready}=edition.incoming
+        const environment=await prepareEdition(this.ctx,sessionId,edition.fields,AbortSignal.any([signal,stop.signal]),true)
+        this.checkArchive(sessionId)
+        signal.throwIfAborted()
+        onProgress({environment})
+        const prompt=edition.render(environment)
+        return await runEdition(this.ctx,sessionId,requestId,prompt,onProgress,stop.signal,
+          {messageId,ready:()=>ready({prompt,environment})})
+      }
       // Resume first so a cold Session's pending native inbox is visible before admission.
       const resolved = await this.host.sessionController.resolveAgent(sessionId)
       if ('error' in resolved) throw resolved.error
