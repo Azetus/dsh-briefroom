@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { appliesTo, type EventAction, type EventCheck, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
 import type { SettingsSlot } from '../settings.ts'
-import { webLink } from './reader.ts'
+import { hasUpstream, webLink } from './reader.ts'
+import { Citation } from './Citation.tsx'
 import './tracker.css'
 
 interface State extends EventSnapshot {message?:string;eventId?:string}
@@ -185,7 +186,10 @@ export function Tracker({storyId,jump}:{storyId?:string;jump?:(id:string)=>void}
             <p>{item.summary}</p>
             {item.delta && item.delta!==item.summary && <p>{item.delta}</p>}
             {item.unresolved && <p>{t('reader.check.failed')} · {item.unresolved}</p>}
-            {item.sources.map((url,i)=>webLink(url)&&<a key={url+i} href={url} target="_blank" rel="noopener noreferrer">{t('reader.source',{n:i+1})}</a>)}
+            {item.sources.map((url,i)=>webLink(url)&&<Citation key={url} note={item.notes?.find(n=>n.href===url)}>
+              <a href={url} target="_blank" rel="noopener noreferrer">{t('reader.source',{n:i+1})}</a>
+            </Citation>)}
+            {item.notes && hasUpstream(item.notes) && <p className="br-help">{t('reader.upstreamHint')}</p>}
           </article>)}
       </> : <>
         <div className="br-t-actions">

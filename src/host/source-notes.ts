@@ -4,18 +4,28 @@ import { webKey } from './source-store.ts'
 
 export const publicUrl=z.string().max(4096).refine(url=>!!webKey(url))
 const evidenceType=z.enum(['original','filing','transcript','dataset','release','coverage','replication','archive'])
-// The agent composes a tactic from evidence types. No name or free text
-// from a web page can be rendered into another edition's discovery prompt.
+// Compatibility with comparison notes from earlier editions. New open
+// techniques go through briefroom_sources review and report.
 export const tactic=z.strictObject({
   when:z.enum(['claim','announcement','figures','research','rumor','restricted','update']),
   compare:evidenceType,against:evidenceType,
-}).describe('Reusable check learned here. Pick two distinct types of evidence worth comparing.')
+}).describe('Legacy comparison only. For new techniques use briefroom_sources review then report lessons.')
 export type Tactic=z.infer<typeof tactic>
+const role=z.enum(['primary','independent','relay','commentary'])
+const supports=z.string().trim().min(1).max(300).describe('Specific claim actually supported.')
+const upstream=publicUrl.describe('Upstream link if known, a lead only unless separately read.')
+const claim=z.strictObject({
+  supports,
+  roles:z.array(role).min(1).max(role.options.length).refine(values=>new Set(values).size===values.length,
+    'Use each role at most once per claim.').optional(),
+  upstream:upstream.optional(),
+})
 export const citation=z.object({
   reading:z.enum(['full','partial','title','blocked']).optional(),
-  role:z.enum(['primary','independent','relay','commentary']).optional(),
-  supports:z.string().trim().min(1).max(300).optional().describe('Specific claim actually supported.'),
-  upstream:publicUrl.optional().describe('Upstream link if known, a lead only unless separately read.'),
+  role:role.optional(),
+  supports:supports.optional(),
+  upstream:upstream.optional(),
+  claims:z.array(claim).min(1).max(8).optional().describe('For mixed evidence, list distinct claims actually read, with optional roles and upstream per claim. Cite each article only once.'),
 })
 export const note=z.object({
   ...citation.shape,
@@ -30,6 +40,22 @@ export type Annotation=z.infer<typeof annotated>
 export type Contribution=Annotation & {topic?:string;storyId?:string;eventId?:string;title?:string}
 export const citationNote=citation.extend({href:publicUrl})
 export const noteProperties=z.toJSONSchema(note,{io:'input',target:'draft-7'}).properties!
+
+// Only compare different citations in the same story. Two claims on one
+// page naming the same upstream do not create a second citation.
+export function hasSharedUpstream(notes:Contribution[]) {
+  const seen=new Map<string,Set<string>>()
+  for(const note of notes) {
+    if(!note.storyId) continue
+    const prior=seen.get(note.storyId) ?? new Set<string>()
+    const links=[note.href,note.upstream,...(note.claims ?? []).map(c=>c.upstream)]
+    const keys=links.flatMap(url=>url ? webKey(url) ?? [] : [])
+    if(keys.some(key=>prior.has(key))) return true
+    for(const key of keys) prior.add(key)
+    seen.set(note.storyId,prior)
+  }
+  return false
+}
 
 export function tacticText(value:Tactic) {
   const words={

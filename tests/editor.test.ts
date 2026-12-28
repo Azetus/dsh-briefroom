@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { editorPrompt, registerEditor } from '../src/host/editor.ts'
+import { questionPrompt } from '../src/host/newsroom.ts'
+import { publicationSchema } from '../src/host/storage.ts'
+import { compose } from '../src/client/reader.ts'
 import { defaults, resolveSettings, type SettingsFields } from '../src/settings.ts'
 import type { Published } from '../src/shared.ts'
 
@@ -22,6 +25,66 @@ test('旧刊独立保留阅读范围与转述角色，渠道标识及可删经�
   await assert.rejects(submit('title'),/restricted/)
   await submit('partial')
   assert.deepEqual(issues[0].stories[0].sources,[citation])
+})
+
+test('同一来源的采访、转述和评论仅列一次，快照、旧闻检索、追问及原生转交保留对应事实',async()=>{
+  const {call,issues}=setup()
+  const upstream='https://publisher.example/sales'
+  const claims=[
+    {supports:'制作人谈发售计划',roles:['primary','independent']},
+    {supports:'发行商披露首周销量',roles:['relay'],upstream},
+    {supports:'作者评价市场预期',roles:['commentary']},
+    {supports:'附录列出统计口径',upstream},
+  ]
+  const mixed={...source,reading:'partial',claims}
+  const value={...draft,stories:[{...story,sources:[{...mixed,insight:'temporary note'}]}]}
+  assert.deepEqual(await call('publish',value),{status:'published',issueId:draft.runId})
+  const restored=publicationSchema.parse(JSON.parse(JSON.stringify(issues[0])))
+  const [entry]=restored.stories
+  assert.deepEqual(entry.sources,[mixed])
+  const hit=await call('search',{storyId:entry.id}) as {results:{sources:unknown[]}[]}
+  assert.deepEqual(hit.results[0].sources,[mixed])
+  assert.doesNotMatch(JSON.stringify(await call('search',{})),/claims|publisher\.example/)
+  const input={issueId:restored.id,storyIds:[entry.id],question:'销量是谁公布的？',after:1}
+  const prompt=questionPrompt([restored],input)
+  assert.ok(prompt.includes(JSON.stringify(entry.sources)))
+  assert.match(prompt,/upstream link is only a lead/)
+  const handoff=compose(input.storyIds,input.question,[restored],restored)
+  for(const claim of claims) assert.ok(handoff.includes(claim.supports))
+  assert.match(handoff,/一手资料 · 独立报道 · 制作人谈发售计划/)
+  assert.match(handoff,/转述 · 发行商披露首周销量 · 上游出处/)
+  assert.match(handoff,/评论 · 作者评价市场预期/)
+  assert.ok(handoff.includes('未必已直接核实'))
+  assert.equal(handoff.split(source.href).length,2)
+})
+
+test('多家转述同一上游时给出提示，同一报道的多项证据不会被当成多份来源',async()=>{
+  const {call}=setup()
+  const upstream='https://publisher.example/announcement'
+  const sources=[0,1,2].map(i=>({...source,href:source.href+i,claims:[
+    {supports:'转载同一声明',upstream:upstream+'#'+i,roles:['relay']},
+  ]}))
+  const result=await call('publish',{...draft,stories:[{...story,sources}]}) as {notice:string}
+  assert.match(result.notice,/Shared upstream evidence/)
+})
+
+test('逐项标注不绕过阅读范围、来源去重或网址检查',async()=>{
+  const {call,issues}=setup()
+  const submit=(sources:unknown[])=>call('publish',{...draft,stories:[{...story,sources}]})
+  for(const claim of [
+    {},{supports:' '},{supports:'x',roles:['primary','primary']},{supports:'x',roles:['unknown']},
+    {supports:'x',upstream:'javascript:alert(1)'},{supports:'x',upstream:'https://user:pw@example.com/'},
+    {supports:'x',arbitrary:'unused'},
+  ]) await assert.rejects(submit([{...source,claims:[claim]}]))
+  const mixed={...source,claims:[{supports:'发行计划',roles:['primary']}]}
+  for(const reading of ['title','blocked']){
+    await assert.rejects(submit([{...mixed,reading}]),/restricted/)
+    await assert.rejects(submit([{...mixed,reading,restricted:true}]),/公开来源/)
+  }
+  await assert.rejects(submit([mixed,{...source,href:source.href+'#sales'}]),/重复/)
+  assert.equal(issues.length,0)
+  await submit([mixed,{...source,reading:'title',restricted:true,href:'https://paywall.example/report'}])
+  assert.equal(issues[0].stories[0].sources[1].restricted,true)
 })
 
 interface TestTool {

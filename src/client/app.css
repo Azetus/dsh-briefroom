@@ -201,6 +201,8 @@
 .br-line em { display:inline-flex; gap:6px; align-items:center; font-size:12px; font-style:normal; color:var(--br-accent); }
 .br-citation .br-line { padding-bottom:6px; }
 .br-citation-notes { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding:0 5px 14px; color:var(--br-copy); font-size:13px; overflow-wrap:anywhere; }
+.br-citation-claim { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; }
+.br-citation-claim + .br-citation-claim { border-top:1px dashed var(--br-edge); padding-top:8px; margin-top:2px; }
 .br-citation-meta { display:flex; flex-wrap:wrap; gap:4px 8px; font-size:12px; }
 .br-citation-meta span { padding:2px 7px; background:var(--br-tint); border-radius:5px; }
 .br-citation-notes b { font-weight:500; color:var(--br-ink); margin-inline-end:4px; }

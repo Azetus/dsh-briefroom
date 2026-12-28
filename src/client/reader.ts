@@ -1,6 +1,7 @@
 import { defaultT, type Translate } from './dictionaries.ts'
-import type { Issue } from './issues.ts'
+import type { Issue, Story } from './issues.ts'
 import type { Exchange } from '../shared.ts'
+import type { EvidenceClaim, EvidenceNote } from '../sources.ts'
 
 export type View = 'story' | 'overview' | 'finish' | 'saved'
 export type Place = { issueId: string; index: number; view: View }
@@ -207,6 +208,32 @@ export function issueLabels(issue: Issue, t: Translate, locale: string) {
   return {date:formats.date.format(at),day:formats.day.format(at),time:formats.time.format(at),edition}
 }
 
+// Keep article-wide notes distinct from a claim's own role and upstream.
+export function citationRows(source:EvidenceNote) {
+  const rows:Partial<EvidenceClaim>[]=[]
+  const upstream=webLink(source.upstream)
+  if(source.role || source.supports || upstream) {
+    rows.push({supports:source.supports,roles:source.role?[source.role]:undefined,upstream})
+  }
+  for(const claim of source.claims ?? []) rows.push({...claim,upstream:webLink(claim.upstream)})
+  return rows
+}
+
+export function hasUpstream(sources:EvidenceNote[]) {
+  return sources.some(source=>citationRows(source).some(row=>row.upstream))
+}
+
+function sourceLines(source:Story['sources'][number],t:Translate) {
+  return [
+    [source.publisher,source.title,source.restricted && t('reader.restricted'),
+      source.reading && t('reader.reading.'+source.reading),webLink(source.href)].filter(Boolean).join(' · '),
+    ...citationRows(source).map(row=>[
+      ...(row.roles ?? []).map(role=>t('reader.role.'+role)),row.supports,
+      row.upstream && t('reader.upstream',{host:new URL(row.upstream).host})+' '+row.upstream,
+    ].filter(Boolean).join(' · ')),
+  ]
+}
+
 export function compose(ids: string[], question: string, catalog: Issue[], current?: Issue, t: Translate = defaultT, locale = 'zh') {
   const entries = listStories(catalog)
   const referenced = ids.length ? ids : current?.stories.map(story => story.id) ?? []
@@ -221,7 +248,8 @@ export function compose(ids: string[], question: string, catalog: Issue[], curre
       story.chat.follow, ...story.chat.details,
       story.correction && t('reader.correction')+' · '+story.correction,
       story.sources.some(s => s.restricted) && t('reader.partial'),
-      ...story.sources.map(source => `${source.publisher} · ${source.title}${source.restricted ? ' ('+t('reader.restricted')+')' : ''} ${webLink(source.href) ?? ''}`.trim()),
+      ...story.sources.flatMap(source=>sourceLines(source,t)),
+      hasUpstream(story.sources) && t('reader.upstreamHint'),
     ].filter(Boolean).join('\n')
   }).filter(Boolean)
   return [

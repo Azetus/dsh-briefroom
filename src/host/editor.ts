@@ -5,7 +5,8 @@ import type { Issue, Story } from '../client/issues.ts'
 import { maxStoryChanges } from '../events.ts'
 import { defaults, type SettingsFields } from '../settings.ts'
 import { editionAt, type Coverage, type EditionEnvironment, type Published } from '../shared.ts'
-import { note, noteProperties, type Contribution } from './source-notes.ts'
+import { hasSharedUpstream, note, noteProperties, type Contribution } from './source-notes.ts'
+import { webKey } from './source-store.ts'
 
 export interface EditorApi {
   eventFor?(storyId:string):string|undefined
@@ -103,12 +104,13 @@ function sources(value: unknown, path: string, notes:Contribution[],storyId:stri
     const key = `${path}[${index}]`
     const source = fields(item, sourceSchema, key)
     const href = text(source.href, key + '.href', 4096)
-    const url = URL.parse(href)
-    if (!url || !/^https?:\/\//i.test(href) || url.username || url.password || /[\s\\]/.test(href)) {
+    const sourceKey=webKey(href)
+    if (!sourceKey) {
       throw new Error(`${key}.href 应为无凭据的 HTTP(S) 正文链接。`)
     }
-    if (seen.has(url.href)) throw new Error(`${key}.href 重复，请合并相同来源。`)
-    seen.add(url.href)
+    if (seen.has(sourceKey)) throw new Error(`${key}.href 重复，请合并相同来源。`)
+    seen.add(sourceKey)
+    const url=new URL(href)
     if (source.restricted !== undefined && typeof source.restricted !== 'boolean') {
       throw new Error(`${key}.restricted 应为布尔值。`)
     }
@@ -342,9 +344,8 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
       const notes:Contribution[]=[]
       const issue = issueFrom(draft, runId, history, api.limits?.(sessionId) ?? defaults,api,notes)
       const issueId=await api.publish(sessionId, runId, issue,notes)
-      const upstream=notes.map(n=>n.upstream ?? n.href)
-      return { status:'published',issueId,...(notes.some(n=>n.upstream) && new Set(upstream).size<upstream.length &&
-        {notice:'Shared upstream evidence. These references are not independent confirmations.'}) }
+      return { status:'published',issueId,...(hasSharedUpstream(notes) &&
+        {notice:'Shared upstream evidence. Do not count repeated claims from the same origin as independent confirmations.'}) }
     },
   })
 }
