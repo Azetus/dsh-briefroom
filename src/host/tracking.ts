@@ -4,7 +4,7 @@ import { eventActionSchema, eventCheckSchema, type EventService } from './events
 import { registerDataHttp } from './http.ts'
 import type { Newsroom } from './newsroom.ts'
 import { SettingsError, type SettingsService } from './settings.ts'
-import { registerUserTool } from './user-tool.ts'
+import { registerUserTool,reviewData } from './user-tool.ts'
 
 export function registerTracking(ctx:Context,events:EventService,room:Newsroom,settings?:SettingsService) {
   const apply=async(input:unknown,signal?:AbortSignal,verify?:()=>void)=>{
@@ -24,9 +24,9 @@ export function registerTracking(ctx:Context,events:EventService,room:Newsroom,s
 
   registerUserTool(ctx,room,{
     name:'briefroom_follow',schema:eventActionSchema,
-    description:'管理简报室的事件追踪和条件。先 list 或 get。写入需本轮用户原文 quote 和最新 version。明确要求追踪从未报道的项目或事件可直接 add，传 name 和 condition，无须先出刊或搜索。报道用 storyId。多项条件分别操作。update 修改、pause 暂停、resume 恢复、stop 停止，split 按 storyId 拆分误归报道。仅询问现状不添加追踪。禁止采编或代他人写入。',
+    description:'Manage Briefroom event tracking. Start with list or get. Writes require the latest version and this turn’s exact reader instruction as quote. On explicit request, add a previously unreported project or event by name and condition without generating or searching first. For a story use storyId. Handle each condition separately with update, pause, resume or stop. Use split with storyId to separate an incorrectly grouped story. A status question does not authorize tracking. Do not write during editing or on behalf of others.',
     confirm:args=>['split','stop'].includes(String(args.action)),
-    review:({quote:_,...args})=>({kind:'ask',reason:'确认修改简报室追踪？ '+JSON.stringify(args)}),
+    review:args=>reviewData(ctx,'follow',args),
     apply,
   })
 
@@ -40,7 +40,7 @@ export function registerTracking(ctx:Context,events:EventService,room:Newsroom,s
   const tools:{register(definition:unknown):void}=ctx.get('tools')
   tools.register({
     name:'briefroom_check',host:'independent',parameters,
-    description:'仅当期简报主编可记录追踪核查。每个到期事件仅提交一次，提供 runId、eventId、kind、summary 和来源终址 sources。未能核实填 failed。实质变化返回 changeId，可在本期或以后刊出。',
+    description:'Only the current lead editor may record tracking checks. Submit once per due event with runId, eventId, kind, summary and final source URLs in sources. Use failed for unsuccessful verification. A material change returns a changeId for this or a later edition.',
     output:{schema:{type:'object',additionalProperties:true},render:(_:unknown,value:unknown)=>[{type:'text',text:JSON.stringify(value)}]},
     execute(input:unknown,{agent,signal}:CheckCall){
       if (agent.session.header.origin==='subagent') throw new Error('仅允许当期主编提交查证。')

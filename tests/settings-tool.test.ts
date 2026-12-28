@@ -15,7 +15,7 @@ type Tool={
   execute:(args:unknown,exec:unknown)=>Promise<{status:string;version:number}>
 }
 
-function fixture() {
+function fixture(preference?:string) {
   let doc:SettingsDocument={version:0,global:{},slots:[]}
   const service=new SettingsService({
     global:{get:()=>doc,async set(value){doc=value}},async close(){},
@@ -26,7 +26,8 @@ function fixture() {
   let tool!:Tool
   const ctx={
     on:(key:string,fn:(...args:unknown[])=>Promise<Gate>)=>handlers.set(key,fn),
-    get:(key:string)=>key==='sessionProjections'?{getProjections:()=>({values:{plan}})}:undefined,
+    get:(key:string)=>key==='sessionProjections'?{getProjections:()=>({values:{plan}})}
+      :key==='settings'?{describe:()=>[{ns:'locale',value:{preference}}]}:undefined,
     tools:{register(t:Tool){tool=t}},
   }
   registerSettingsTool(ctx as unknown as Context,service,{
@@ -104,10 +105,14 @@ test('仅读者问题可提供写入原文，外部工具、部分摘录及删�
   const deletion=await call({action:'delete',target:'晚报',version:0,quote}).gate()
   assert.equal(deletion.kind,'ask')
   assert.match(deletion.displayReason!.zh,/删除.*晚报/)
+  assert.match(deletion.displayReason!.fr,/Supprimer.*晚报/)
+  assert.match(deletion.displayReason!.ja,/晚报.*削除/)
   result('web_fetch')
   const change=await call().gate()
   assert.equal(change.kind,'ask')
   assert.match(change.displayReason!.zh,/团队协作.*关/)
+  assert.match(change.displayReason!.en,/Agent teams Off/)
+  assert.match(change.displayReason!.pt,/Equipes de agentes Desativado/)
   assert.equal((await call(get).gate()).kind,'allow')
   assert.equal(service.version,0)
 })
@@ -132,4 +137,21 @@ test('遵守 DSH 宿主决策与计划模式，审批等待中换了用户指令
   assert.equal((await call(get).gate()).kind,'allow')
   await assert.rejects(writing.execute())
   assert.equal(service.version,0)
+})
+
+test('Host uses the DSH language for denial and fallback approval, while keeping user instructions literal',async()=>{
+  const {claim,call,result}=fixture('es-MX')
+  const denied=await call(get).gate()
+  assert.equal(denied.kind,'deny')
+  assert.match(denied.reason!,/propietario/)
+  claim()
+  result('web_fetch')
+  const text='只看旧刊 {target} $&'
+  const change=await call({...edit,fields:{instructions:text}}).gate()
+  assert.equal(change.kind,'ask')
+  assert.equal(change.reason,change.displayReason!.es)
+  for (const reason of Object.values(change.displayReason!)) {
+    assert.ok(reason.includes(text))
+    assert.ok(!reason.includes(quote))
+  }
 })
