@@ -14,7 +14,7 @@ function issue(id:string,topics:string[]):Published {
     stories:topics.map((topic,n)=>({...issues[0].stories[0],topic,id:id+'-'+n,eventId:id+'-event-'+n,
       title:'真实报道 '+topic+' '+n,correction:'更新 '+n}))}
 }
-function fixture(count=2) {
+function fixture(count=2,existing=true) {
   const days=Array.from({length:count},(_,i)=>issue(String(i),['航天','航天','电影','游戏']))
   const spec={initial:null as unknown}
   const progress=new Map<string,unknown>()
@@ -38,7 +38,8 @@ function fixture(count=2) {
   }
   const ctx={get:()=>({async open(schema:{global:{initial:unknown}}){
     spec.initial=schema.global.initial
-    prefs??=copy(spec.initial)
+    // Exercise the original off/off profile in the historical behavior tests.
+    prefs??=existing?{...copy(spec.initial),enabled:false,followSaved:false}:copy(spec.initial)
     return domain
   }})} as unknown as Context
   const create=()=>new LibraryService(domain as ConstructorParameters<typeof LibraryService>[0],()=>days,()=>clock.at)
@@ -48,6 +49,18 @@ function fixture(count=2) {
   }}
 }
 const enable=(service:LibraryService)=>service.memory({action:'update',enabled:true,version:0})
+
+test('首次启用记忆和收藏后续，保留旧配置以及明确关闭的选择',async()=>{
+  const fresh=fixture(2,false)
+  const host=await fresh.open()
+  assert.deepEqual([host.snapshot().enabled,host.snapshot().followSaved],[true,true])
+  await host.memory({action:'update',enabled:false,followSaved:false,version:0})
+  await host.close()
+  const reopened=await fresh.open()
+  assert.deepEqual([reopened.snapshot().enabled,reopened.snapshot().followSaved],[false,false])
+  const old=await fixture().open()
+  assert.deepEqual([old.snapshot().enabled,old.snapshot().followSaved],[false,false])
+})
 
 test('旧正式刊收藏和阅读游标只导入一次，不接收演示刊、草稿、选择或其他私有内容',async()=>{
   const {days,open,create}=fixture()

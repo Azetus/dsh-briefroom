@@ -25,7 +25,7 @@ const observation=z.strictObject({
 const spec={
   name:'briefroom_library',version:1,layout:'per-record',
   global:{schema:preferences,initial:{
-    version:0,enabled:false,followSaved:false,excluded:[],clearedAt:0,imported:[],saved:[],later:[],
+    version:0,enabled:true,followSaved:true,excluded:[],clearedAt:0,imported:[],saved:[],later:[],
   }},
   // Inferences are separate from reading history. No reads or writes of
   // this record while disabled, except an explicit request to erase it.
