@@ -63,11 +63,13 @@ Under **Schedule**, select **Enable schedule** beside a saved draft. Keep DSH ru
 
 These options are on by default.
 
-- **Personalized memory** infers interests from 30 days of reading activity and questions. Review, correct, or remove them anytime. **Next** has no effect on recommendations.
+- **Personalized memory** can pick up a short-term interest from one clear question. Starting with the next briefing, DSH can use it after finding candidate stories. You can review, correct, or forget interests. **Next** does not signal disinterest.
 - **Follow up on bookmarks** uses recent bookmarks as leads when personalization is on. Saving a story never starts tracking it automatically.
 - **Source memory** independently stores research methods and lets DSH consult familiar sources after finding a lead.
 
-DSH stores memory on its host and may send relevant content to your model provider. Disabling personalization stops learning and use of inferred interests. Clearing it preserves briefings, chats, bookmarks, and tracked events.
+DSH can ask a dedicated subagent to review recent activity and retire or keep interests. Briefroom uses up to 30 days of observations and can retain a short summary for longer-term interests.
+
+Briefroom stores memory on the DSH host. DSH may send relevant details to your model provider. Turning personalization off stops learning and use of inferred interests. Clearing it preserves briefings, bookmarks, tracked events, and DSH conversations, including subagent sessions.
 
 ## Development
 
