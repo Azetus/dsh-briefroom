@@ -75,8 +75,8 @@ interface Host {
   }
   sessionQuery: {
     observeSession(id: string): Promise<Disposable & {
-      header: { agentPreset?: string; cwd?: string }
-      projections?: { values: { agentPreset?: string } }
+      header: { agentPreset?: string; cwd?: string; origin?: string; isSeeded?: boolean; parentSession?: string }
+      projections?: { values: { agentPreset?: string; modelSelection?: { lastUsed?: { provider: string } | null } } }
       data: { readEvents(from?: number, to?: number): Promise<readonly Event[]> }
       cursor: number
     }>
@@ -208,8 +208,12 @@ export class BriefroomSessions {
     this.host = ctx as unknown as Host
   }
 
+  isArchived(sessionId: string) {
+    return this.host.workspaceRegistry.archivedSessionIds.includes(sessionId)
+  }
+
   private checkArchive(sessionId: string) {
-    if (this.host.workspaceRegistry.archivedSessionIds.includes(sessionId)) {
+    if (this.isArchived(sessionId)) {
       throw new Error('关联的 DSH 会话已归档，请在原生工作区恢复后重试。')
     }
   }
@@ -220,21 +224,31 @@ export class BriefroomSessions {
     return (await this.host.workspaceRegistry.create(dir, 'Briefroom')).id
   }
 
+  // An observation failure is not proof of deletion. Only a confirmed
+  // mismatch may release a binding and allow a replacement to be created.
+  async binding(sessionId: string, rootOnly = true, provider?: string): Promise<'archived' | 'missing' | 'changed' | 'ready'> {
+    if (this.isArchived(sessionId)) return 'archived'
+    const workspaces = await this.host.workspaceRegistry.findByMainDirectory(workDirectory())
+    if (!workspaces.some(workspace => workspace.sessionIds.includes(sessionId))) return 'missing'
+    const view = await this.host.sessionQuery.observeSession(sessionId)
+    try {
+      const { header } = view
+      const last = view.projections?.values.modelSelection?.lastUsed
+      if (provider && last && provider !== last.provider) return 'changed'
+      if (rootOnly && (header.origin || header.parentSession || header.isSeeded)) return 'changed'
+      if (!header.cwd || (view.projections?.values.agentPreset ?? header.agentPreset) !== 'standard') return 'changed'
+      return this.isArchived(sessionId) ? 'archived' : 'ready'
+    } finally {
+      view[Symbol.dispose]()
+    }
+  }
+
   async ensure(existingId: string | undefined, title: string): Promise<string> {
-    const dir = workDirectory()
     if (existingId) {
-      this.checkArchive(existingId)
-      const workspaces = await this.host.workspaceRegistry.findByMainDirectory(dir)
-      if (!workspaces.some(workspace => workspace.sessionIds.includes(existingId))) {
-        throw new Error('关联会话已删除或移出 Briefroom 工作区，请检查原生会话。')
-      }
-      const view = await this.host.sessionQuery.observeSession(existingId)
-      try {
-        if (!view.header.cwd || (view.projections?.values.agentPreset ?? view.header.agentPreset) !== 'standard') {
-          throw new Error('关联会话的目录或预设已变更，请检查原生会话的 standard 预设。')
-        }
-      } finally {
-        view[Symbol.dispose]()
+      switch (await this.binding(existingId, false)) {
+        case 'archived': throw new Error('关联的 DSH 会话已归档，请在原生工作区恢复后重试。')
+        case 'missing': throw new Error('关联会话已删除或移出 Briefroom 工作区，请检查原生会话。')
+        case 'changed': throw new Error('关联会话的目录或预设已变更，请检查原生会话的 standard 预设。')
       }
       return existingId
     }

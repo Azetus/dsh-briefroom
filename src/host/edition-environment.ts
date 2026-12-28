@@ -3,6 +3,7 @@ import type { ModelRef, SettingsFields } from '../settings.ts'
 import type { EditionEnvironment } from '../shared.ts'
 
 interface Selection extends ModelRef { reasoningEffort?: string }
+type ModelSettings = Pick<SettingsFields, 'model' | 'effort'>
 interface Editor {
   session: { header: { origin?: string } }
   status: string
@@ -36,7 +37,7 @@ interface Host {
 
 // Keep lookup separate from session mutations. In particular, listModels
 // cannot be cancelled, and must not change a session after a timeout.
-async function lookup(host: Host, fields: SettingsFields, signal: AbortSignal): Promise<Selection> {
+async function lookup(host: Host, fields: ModelSettings, signal: AbortSignal): Promise<Selection> {
   const llm = host.get('llm')
   if (!llm) throw new Error('DSH 模型服务不可用，请检查提供方。')
   const defaults = fields.model ? undefined : host.get('agentDefaultModel')?.currentSelection()
@@ -60,7 +61,7 @@ async function lookup(host: Host, fields: SettingsFields, signal: AbortSignal): 
   return choice
 }
 
-async function checkedModel(host: Host, fields: SettingsFields, signal: AbortSignal) {
+async function checkedModel(host: Host, fields: ModelSettings, signal: AbortSignal) {
   const limit = AbortSignal.any([signal, AbortSignal.timeout(15000)])
   let cancel!: () => void
   const cancelled = new Promise<never>((_, reject) => {
@@ -76,6 +77,13 @@ async function checkedModel(host: Host, fields: SettingsFields, signal: AbortSig
   } finally {
     limit.removeEventListener('abort', cancel)
   }
+}
+
+// A published edition carries a concrete route. Do not inherit new global
+// preferences, configure a team, or fall back to a different provider.
+export function reviewModel(ctx: Context, environment: EditionEnvironment, signal: AbortSignal) {
+  const { provider, model, effort } = environment
+  return checkedModel(ctx as unknown as Host, { model: { provider, model }, effort: effort ?? null }, signal)
 }
 
 function delegationLimit(host: Host, agent: Editor): string | undefined {
