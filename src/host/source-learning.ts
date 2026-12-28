@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { ChannelIndex } from './source-identity.ts'
 import { tacticText,type Contribution,type Tactic } from './source-notes.ts'
-import { prune,webKey,type Captured,type Insight,type SourceState,type Visit,type SourceStore } from './source-store.ts'
+import { addEvidence,evidenceGroups,prune,webKey,type Captured,type Insight,type SourceState,type Visit,type SourceStore } from './source-store.ts'
+import { researchText } from './source-experience.ts'
 import type { SourceData,SourceEvidence,SourceInsight } from '../sources.ts'
 
 function support(items:Insight[],text:string,visits:string[],method?:Tactic) {
   const item=items.find(i=>i.text===text)
   if(item) {
-    item.visits.push(...visits)
-    if(method) item.method=method
+    addEvidence(item,[visits])
   } else items.unshift({id:randomUUID(),text,visits,...(method && {method})})
 }
 
@@ -70,7 +70,7 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
     if(note.topic) channel.topics=Array.from(new Set([note.topic,...channel.topics])).slice(0,12)
     const ids=[first.id]
     // Search hits alone can teach where to find a lead, not how a page reads.
-    if(note.insight && pages.length) support(channel.insights,note.insight,ids)
+    if(note.insight && pages.length && researchText(260).safeParse(note.insight).success) support(channel.insights,note.insight,ids)
     if(note.method && note.method.compare!==note.method.against && pages.length &&
       note.reading!=='title' && note.reading!=='blocked') {
       support(state.methods,tacticText(note.method),ids,note.method)
@@ -85,31 +85,37 @@ export type CheckReference=(ref:Reference)=>boolean
 // Do not mutate durable snapshots when an old check disappears or ages out.
 export function currentSources(store:SourceStore,exists:CheckReference) {
   const state=structuredClone(store.state)
-  for(const channel of state.channels) {
+  function filterEvidence(visits:Visit[]) {
     const missing=new Set<string>()
-    for(const v of channel.visits) {
+    for(const v of visits) {
       if(v.refs.length) {
         const original=v.refs
         v.refs=original.filter(exists)
         if(!v.refs.length) for(const r of original) for(const id of r.candidates) missing.add(id)
       }
     }
-    channel.visits=channel.visits.filter(v=>!missing.has(v.id) || v.refs.length>0)
+    return visits.filter(v=>!missing.has(v.id) || v.refs.length>0)
   }
+  state.unassigned=filterEvidence(state.unassigned)
+  for(const channel of state.channels) channel.visits=filterEvidence(channel.visits)
   return prune(state,store.now())
 }
 
 export function sourceView(store:SourceStore,exists:CheckReference):SourceData {
   const state=currentSources(store,exists)
   const evidence=(v:Visit):SourceEvidence=>({
-    at:v.at,host:v.host,tool:v.tool,...(v.refs[0]?.title && {title:v.refs[0].title}),
+    at:v.at,host:v.host,tool:v.tool,outcome:v.outcome,...(v.refs[0]?.title && {title:v.refs[0].title}),
     result:v.outcome!=='success'?'failure':v.tool==='web_search'?'hit':'success',
   })
-  const records=new Map(state.channels.flatMap(c=>c.visits).map(v=>[v.id,evidence(v)]))
+  const records=new Map([...state.unassigned,...state.channels.flatMap(c=>c.visits)].map(v=>[v.id,evidence(v)]))
   function insights(items:Insight[]):SourceInsight[] {
-    return items.flatMap(({id,text,visits,method})=>{
-      const matches=visits.flatMap(key=>records.get(key) ?? [])
-      return matches.length ? [{id,text,at:matches[0].at,evidence:matches,...(method && {method})}] : []
+    return items.map(item=>{
+      const {id,text,visits,method,technique,reason,revision=1}=item
+      const resolve=(key:string)=>records.get(key)!
+      const matches=visits.map(resolve)
+      return {id,text,revision,at:matches[0].at,evidence:matches,
+        groups:evidenceGroups(item).map(group=>group.map(resolve)),
+        ...(method && {method}),...(technique && {technique}),...(reason && {reason})}
     })
   }
   const channels=state.channels.map(c=>({

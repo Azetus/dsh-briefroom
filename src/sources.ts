@@ -11,13 +11,18 @@ export interface SourceEvidence {
   title?:string
   tool:'web_search'|'web_fetch'
   result:'hit'|'success'|'failure'
+  outcome?:'success'|'empty'|'http_error'|'tool_error'
 }
 export interface SourceInsight {
   id:string
   text:string
   method?:{when:string;compare:string;against:string}
+  technique?:{when:string;approach:string;limitation?:string;tags?:string[]}
+  revision?:number
+  reason?:string
   at:number
   evidence:SourceEvidence[]
+  groups?:SourceEvidence[][]
 }
 export interface SourceChannel {
   id:string

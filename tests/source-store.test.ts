@@ -1,9 +1,50 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { limits,project,webKey } from '../src/host/source-store.ts'
+import { addEvidence,limits,project,webKey,type Insight } from '../src/host/source-store.ts'
+import { technique,techniqueText } from '../src/host/source-experience.ts'
+import { sourceView } from '../src/host/source-learning.ts'
 import { FixtureTable,sample } from './source-fixtures.ts'
 import { SourceAttempt } from '../src/host/source-attempt.ts'
 import { ChannelIndex } from '../src/host/source-identity.ts'
+
+test('新旧方法可混存，空搜索和命中组成的对照只能作为整体保留',async()=>{
+  const table=new FixtureTable(),store=await table.open()
+  const entry=technique.parse({when:'游戏消息',approach:'改用原文专名搜索',limitation:'注意不同地区译名',tags:['原文']})
+  const method:Insight={id:'m1',text:techniqueText(entry),visits:[],technique:entry}
+  const [empty,hit,other]=['empty','success','success'].map((outcome,i)=>project('run',
+    sample({callSeq:i,tool:'web_search',url:undefined,outcome:outcome==='empty'?'empty':'success',
+      hits:i?[{url:'https://press.example/'+i,position:1}]:[]}))[0].visit)
+  addEvidence(method,[[empty.id,hit.id],[other.id]])
+  await store.update(s=>{
+    s.unassigned.push(empty,hit,other)
+    s.methods.push(method,{id:'old',text:'legacy',visits:[hit.id]})
+  })
+  const view=sourceView(await table.open(),()=>true)
+  assert.equal(view.methods[0].revision,1)
+  assert.deepEqual(view.methods[0].technique,entry)
+  assert.deepEqual(view.methods[0].groups?.map(g=>g.length),[2,1])
+  assert.equal(view.methods[0].evidence[0].outcome,'empty')
+  table.now+=15*86400000
+  await store.update(()=>{})
+  assert.deepEqual(store.state.methods[0].visits,[other.id])
+  assert.equal(store.state.methods[1].id,'old')
+  await store.update(s=>{s.unassigned=s.unassigned.filter(v=>v.id!==other.id)})
+  assert.deepEqual(store.state.methods.map(m=>m.id),['old'])
+})
+
+test('裁剪未归属观察后同步剔除不完整经验，失效刊物引用不得继续作为依据',async()=>{
+  const store=await new FixtureTable().open()
+  const [a,b]=[1,2].map(callSeq=>project('r',sample({callSeq}))[0].visit)
+  a.refs=[{runId:'r',storyId:'story',candidates:[a.id]}]
+  await store.update(state=>{
+    state.unassigned.push(a,b)
+    state.methods.push({id:'m',text:'contrast',visits:[a.id,b.id],groups:[[a.id,b.id]]})
+  })
+  assert.deepEqual(sourceView(store,()=>false).methods,[])
+  assert.equal(store.state.methods.length,1)
+  await store.update(state=>{state.unassigned[1].url='x'.repeat(limits.bytes)})
+  assert.deepEqual(store.state.methods,[])
+})
 
 test('批次只记录当前尝试，迟到回执、重放和旧尝试不会重复入库',async()=>{
   const table=new FixtureTable(),store=await table.open()

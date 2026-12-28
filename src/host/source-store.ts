@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import type { SourceObservation } from './source-observations.ts'
+import { technique } from './source-experience.ts'
 
 const str=z.string()
 const int=z.number().int().nonnegative()
@@ -18,6 +19,8 @@ const visitSchema=z.object({
   revisited:z.boolean().optional(),
 })
 const insightSchema=z.object({id:str,text:str,visits:z.array(str),
+  revision:int.optional(),reason:str.optional(),technique:technique.optional(),
+  groups:z.array(z.array(str)).optional(),
   method:z.object({when:str,compare:str,against:str}).optional()})
 const channelSchema=z.object({
   id:str,name:str,publisher:str.optional(),kind:str.optional(),inactive:z.boolean(),at:int,
@@ -100,11 +103,33 @@ function recent(visits:Visit[],now:number,max:number) {
   return kept
 }
 
+// A legacy visit was sufficient on its own. In a comparison all observations
+// in one group are required. Independent repetitions are separate groups.
+export function evidenceGroups(item:Insight) {
+  return item.groups ?? item.visits.map(id=>[id])
+}
+
+export function addEvidence(item:Insight,groups:string[][]) {
+  item.groups=[...groups,...evidenceGroups(item)]
+  item.visits=[...new Set(item.groups.flat())]
+}
+
 export function supported(items:Insight[],evidence:Map<string,Visit>,max:number) {
   return items.flatMap(item=>{
-    const visits=Array.from(new Set(item.visits)).filter(id=>evidence.has(id))
-      .sort((a,b)=>evidence.get(b)!.at-evidence.get(a)!.at).slice(0,12)
-    return visits.length ? [{...item,visits}] : []
+    const newest=(a:string,b:string)=>evidence.get(b)!.at-evidence.get(a)!.at
+    const seen=new Set<string>()
+    const groups=evidenceGroups(item).filter(ids=>{
+      if(!ids.length || !ids.every(id=>evidence.has(id))) return false
+      const key=JSON.stringify(ids.toSorted())
+      if(seen.has(key)) return false
+      seen.add(key)
+      return true
+    }).map(ids=>ids.toSorted(newest)).sort((a,b)=>newest(a[0],b[0])).slice(0,12)
+    if(!groups.length) return []
+    const kept={...item,visits:[...new Set(groups.flat())].sort(newest)}
+    if(groups.some(ids=>ids.length>1)) kept.groups=groups
+    else delete kept.groups
+    return [kept]
   }).sort((a,b)=>evidence.get(b.visits[0])!.at-evidence.get(a.visits[0])!.at).slice(0,max)
 }
 
@@ -123,7 +148,7 @@ export function prune(state:SourceState,now:number) {
   // initial top window may still have evidence when earlier ones lose it.
   const candidates=state.methods
   const cleanMethods=()=>{
-    const all=new Map(state.channels.flatMap(c=>c.visits).map(v=>[v.id,v]))
+    const all=new Map([...state.unassigned,...state.channels.flatMap(c=>c.visits)].map(v=>[v.id,v]))
     state.methods=supported(candidates,all,limits.methods)
   }
   cleanMethods()
@@ -131,8 +156,8 @@ export function prune(state:SourceState,now:number) {
     if(state.unassigned.length) state.unassigned.splice(-32)
     else if(state.channels.length) {
       state.channels.splice(-Math.max(1,Math.ceil(state.channels.length/10)))
-      cleanMethods()
     } else throw new Error('Source memory is too large')
+    cleanMethods()
   }
   return state
 }

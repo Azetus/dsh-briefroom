@@ -32,10 +32,10 @@ function page(data:SourceData,id?:string,offset=0) {
     if ('text' in item) return {...summary,item}
     const {observations,insights,...identity}=item
     return {...summary,item:{...identity,observationCount:observations.length,observations:observations.slice(0,3),
-      insights:insights.map(({id,text,at})=>({id,text,at}))}}
+      insights:insights.map(({id,text,at,revision})=>({id,text,at,revision}))}}
   }
   const entries=[...channels,...methods].slice(offset,offset+8).map(item=>'text' in item
-    ? {type:'method',id:item.id,text:item.text,at:item.at}
+    ? {type:'method',id:item.id,text:item.text,at:item.at,revision:item.revision}
     : {type:'channel',id:item.id,name:item.name,at:item.at,inactive:item.inactive,
       ...(item.publisher && {publisher:item.publisher}),...(item.identifiers.length && {url:item.identifiers[0]}),
       insightCount:item.insights.length})
