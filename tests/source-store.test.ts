@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { limits,project,webKey } from '../src/host/source-store.ts'
 import { FixtureTable,sample } from './source-fixtures.ts'
 import { SourceAttempt } from '../src/host/source-attempt.ts'
+import { ChannelIndex } from '../src/host/source-identity.ts'
 
 test('批次只记录当前尝试，迟到回执、重放和旧尝试不会重复入库',async()=>{
   const table=new FixtureTable(),store=await table.open()
@@ -64,4 +65,26 @@ test('自动观察数量受限，失败先于成功过期',async()=>{
   await store.update(()=>{})
   assert.equal(store.state.unassigned.length,limits.unassigned/2)
   assert(store.state.unassigned.every(v=>v.outcome==='success'))
+})
+
+test('整体字节上限淘汰渠道后重建索引，通用方法没有失效依据',async()=>{
+  const table=new FixtureTable(),store=await table.open()
+  await store.learn(0,'large',s=>{
+    const index=new ChannelIndex([])
+    for(let i=0;i<limits.channels+1;i++) {
+      const c=index.resolve(s,{name:'News '+i,canonicalUrl:'https://news.example/'+i},'news.example',table.now+i)!
+      for(let j=0;j<limits.visits;j++){
+        const url='https://news.example/'+i+'/'+j+'a'.repeat(440)
+        const [{visit}]=project('run',sample({url,requestUrl:url,callSeq:i*100+j}))
+        c.visits.push(visit)
+      }
+      s.methods.push({id:'method'+i,text:'method',visits:[c.visits[0].id]})
+    }
+  })
+  const {state}=await table.open()
+  assert.ok(Buffer.byteLength(JSON.stringify(state))<=limits.bytes)
+  assert.ok(state.channels.length>0 && state.channels.length<limits.channels)
+  assert.equal(new ChannelIndex(state.channels).byId.size,state.channels.length)
+  const live=new Set(state.channels.flatMap(c=>c.visits.map(v=>v.id)))
+  assert.ok(state.methods.length>0 && state.methods.every(m=>m.visits.every(v=>live.has(v))))
 })

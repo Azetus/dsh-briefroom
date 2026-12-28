@@ -118,9 +118,12 @@ export function prune(state:SourceState,now:number) {
     const own=new Map(channel.visits.map(v=>[v.id,v]))
     channel.insights=supported(channel.insights,own,limits.insights)
   }
+  // Re-evaluate the full list after every eviction. A method outside the
+  // initial top window may still have evidence when earlier ones lose it.
+  const candidates=state.methods
   const cleanMethods=()=>{
     const all=new Map(state.channels.flatMap(c=>c.visits).map(v=>[v.id,v]))
-    state.methods=supported(state.methods,all,limits.methods)
+    state.methods=supported(candidates,all,limits.methods)
   }
   cleanMethods()
   while(Buffer.byteLength(JSON.stringify(state))>limits.bytes) {
