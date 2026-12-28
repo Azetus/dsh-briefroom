@@ -1,62 +1,82 @@
-# Briefroom 简报室
+# dsh-briefroom
 
-Briefroom 是 DeepSeek Harness（DSH）的私人新闻编辑插件。DSH 负责发现线索、查证和写作，简报室负责出刊、阅读、追问与跨期追踪。无需预先订阅网站或设置每日关键词。
+English | [中文](README.zh.md)
 
-## 本地使用
+dsh-briefroom is a personal news editor for [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/) (DSH). It searches the web, checks sources, and writes a briefing with 3–5 stories by default. No feed list or daily keywords required.
 
-需要 Node.js 和已安装的 DSH。版本要求见 [package.json](package.json)。本地验证使用 DSH `0.4.0-rc.1`。在项目目录运行以下命令，按使用的客户端选择对应的安装命令。
+- Read one story at a time in **Chat** or scan the whole briefing in **Overview**.
+- Compare stories across briefings and ask follow-up questions in the same thread.
+- Schedule morning and evening editions with different topics, languages, and writing styles.
+- Follow an event and tell DSH which developments are worth covering.
+
+## Install from source
+
+[Requirements](package.json) are Node.js 22.13+ and DSH 0.4.0-rc.1 or later. Build from the repository root.
 
 ```sh
 npm ci
 npm run build
+```
+
+Choose your client profile and check `DSH_HOME` if you use it.
+
+**Web**
+
+```sh
 dsh plugin --profile web add link:.
 dsh web
 ```
 
-Desktop 使用 `dsh plugin --profile desktop add link:.`，安装后重启对应客户端。`link:.` 引用当前项目目录。改动源码后重新构建并重启 DSH。安装前请确认使用了预期的 `DSH_HOME` 和客户端配置。仅测试时可使用独立的 `DSH_HOME`，并为它单独配置模型与搜索能力。
+**Desktop**
 
-## 第一次阅读
+```sh
+dsh plugin --profile desktop add link:.
+```
 
-1. 在侧栏打开 **Briefroom**，点击「生成一期」。也可以先在「追踪」里记下一件尚未报道的事。
-2. 逐条阅读时，「展开讲讲」和「下一条」会追加消息。切到「速览」可查看整期。点击来源查看公开链接与访问限制。
-3. 用输入框旁的加号选择一条或多条报道，可跨期。发送后回答直接追加在简报室里。想接着工作时，可打开原生会话或把内容带到 DSH 草稿。
-4. 「我的收藏」里可以切换收藏与稍后读。书签保存单条报道，时钟将它放进稍后读，雷达按钮用于追踪后续。
+Restart Desktop after linking. Keep this directory in place. After source changes, rebuild and restart DSH.
 
-每期采编使用独立的标准会话。第一次追问才为这一期创建问答会话，之后复用。会话留在 Briefroom 工作区，供读者回看。可用的工具和审批取决于 DSH 预设与权限。无法调用插件工具时，可以使用简报室页面或支持工具的所有者 standard 会话。
+## Read your first briefing
 
-## 编辑要求与定时出刊
+Configure a model and web access in DSH. Briefroom defaults to DeepSeek Flash with high reasoning effort.
 
-在齿轮中设置全局偏好，按需为某个时段单独覆盖。单次要求只影响当期。默认使用 Flash、高思考强度、3–5 条，允许团队协作。主编根据任务和宿主能力决定是否调用子代理和 Agent Teams。插件不会替用户启用宿主插件。
+> Briefroom uses your **Web search and fetch** providers without changing DSH settings. DeepSeek Search API and DeepSeek Fetch API may incur additional charges.
 
-在普通 DSH 会话里可以直接提出这些要求。
+1. Open **Briefroom** in the sidebar and select **Generate**.
+2. **Tell me more** and **Next** reveal existing content without calling the model. Open a source to check the reporting.
+3. Use **+** to select stories and ask “What changed since last week’s announcement, and who pays the extra cost?”
 
-- 「帮简报室建工作日 8 点的晨报，按上海时间，先保存草稿。」
-- 「把晚报改成只看游戏和电影，禁止剧透。其他时段不改。」
-- 「请简报室追踪星河模型，只在官方发布开放权重时报道。」
-- 「查一下简报室上期的新闻，按原编号列出摘要和来源。」
+Revisit each briefing’s editor chat and Q&A in the **Briefroom** workspace.
 
-时段保存后需明确启用。DSH 运行时由原生自动化任务触发，页面可以关闭。离线错过的任务依赖宿主补投，可能与其他重叠时段合并。到点开始采编，发布时间取决于搜索和核实进度。可在「简报时段」核对关联任务、最近投递和出刊状态。
+## Customize and schedule
 
-**停用或卸载前请先暂停各时段。** DSH 会保留原生任务，仍可能在到点时创建会话。要删除任务并保留时段配置，选择「编辑时段 → 删除时段 → 仅保留草稿」。已卸载时可在 DSH「自动化任务」处理剩余任务。卸载不会自动清除宿主存储或原生会话。
+The interface follows DSH’s language. Use the gear to set the briefing language, model, and writing style. You can also ask DSH in a chat with plugin access.
 
-## 界面语言与写作风格
+- “Draft a Briefroom schedule for 8 am on weekdays, Shanghai time. Cover AI and games.”
+- “Generate one briefing in Japanese. Avoid game spoilers.”
+- “Follow the next stable DSH release. Report it once the release notes are public.”
 
-- 界面和内置文风预览随 DSH 的语言设置切换，支持中文、英语、日语、德语、法语、西班牙语、俄语和葡萄牙语。切换界面不翻译旧刊、追问、收藏或自定义内容。
-- 「简报语言」默认跟随 DSH，也可以选择一种语言或自行填写。本次指定优先于时段设置，时段设置优先于全局设置。手动生成读取当前界面语言。定时出刊读取 DSH 保存的语言，若未明确设置，使用主机系统语言，超出上述八种时回退到英语。希望定时刊物固定使用某种语言时，可以直接指定。
-- 四个内置文风只读。出刊时使用简报语言对应的文风说明，没有对应译文时使用英文说明，仍按指定语言写作。选择「自定义」可直接编辑，也可从预设复制界面上看到的说明。切回预设会保留自定义草稿。旧版修改过的文风自动作为自定义保留。
-- 编辑要求、自定义文风按原文发送。比如在日文界面上用中文写「只报道已确认的变动」，简报语言选英语，成稿仍使用英语。
+Under **Schedule**, select **Enable schedule** beside a saved draft. Keep DSH running even if you close the panel. Research starts at the scheduled time and includes checks for events you follow.
 
-「这次用法语回答」只影响本次追问。「接下来用德语回答」限于本期问答。只有明确要求修改今后的简报，例如「以后晨报都用英语」，才应更新长期设置。还可以在 DSH 里说「现在生成一期日语简报」临时指定语言。
+**Pause schedules before disabling or uninstalling Briefroom.** DSH keeps its scheduled tasks. To remove a task and keep its settings, choose **Edit schedule → Delete schedule → Keep draft only**.
 
-## 追踪与记忆
+## Memory and privacy
 
-- **追踪**按用户条件和时段查证。每次采编最多核查三件到期事件。没有变化时逐步延长间隔，查证失败单独记录，有实质进展但本期版面不足时可留待以后刊出。暂停或停止后仍可回看历史。追踪不单独创建定时任务。
-- **个性化记忆**首次使用默认开启。参考最近 30 天的展开、追问和主动跳过记录，允许查看依据、修正、减少推荐或清空。普通「下一条」不会降低推荐。关闭后不再学习或使用推断兴趣。明确的编辑要求、写作风格和主动追踪始终独立生效。
-- **从收藏发现后续**首次使用默认开启，可单独关闭，仅在个性化开启时生效。近 14 天内至多选两条收藏作为低优先级线索，不自动建立追踪。清空记忆保留收藏，但旧收藏不再提供线索。升级保留两个开关已保存的值。
-- 正式刊的阅读进度、单条收藏与稍后读存放在当前 DSH 主机。旧版浏览器记录在原来源首次读取时迁移。未发送的草稿和勾选留在本机。清空个性化记忆不会删除简报、问答或 DSH 会话。
+These options are on by default.
 
-## 客户端与验证
+- **Personalized memory** infers interests from 30 days of reading activity and questions. Review, correct, or remove them anytime. **Next** has no effect on recommendations.
+- **Follow up on bookmarks** uses recent bookmarks as leads when personalization is on. Saving a story never starts tracking it automatically.
+- **Source memory** independently stores research methods and lets DSH consult familiar sources after finding a lead.
 
-Web 和 Desktop 使用同一个全局面板。dsh-Go 支持全局 Web 面板的主机可尝试「全部功能 → 插件」，实际可用性受连接方式和所有者权限影响。没有面板时，可让支持插件工具的 DSH 会话用 Markdown 按编号列出已刊报道，再按编号追问。尚未在 dsh-Go 真机上验证面板、原生卡片或后台通知。
+DSH stores memory on its host and may send relevant content to your model provider. Disabling personalization stops learning and use of inferred interests. Clearing it preserves briefings, chats, bookmarks, and tracked events.
 
-开发检查使用 `npm run typecheck`、`npm test` 和 `npm run build`。自动化测试使用固定资料与模拟服务，真实出刊另需可用的模型、搜索与网页读取能力。
+## Development
+
+Tested with DSH Web `0.4.0-rc.1`. Mobile testing with dsh-Go is pending.
+
+```sh
+npm run typecheck
+npm test
+npm run build
+```
+
+[Apache-2.0](LICENSE)
