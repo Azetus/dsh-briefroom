@@ -29,28 +29,35 @@ interface Tool {
 }
 
 const string = { type: 'string' }
-const strings = { type: 'array', items: string }
+// Keep the tool schema and validation in sync. A short paragraph in an
+// alphabetic language can easily exceed the original 300-character limit.
+const prose = {
+  topic: 40, label: 80, linkIn: 100, title: 160, intro: 600,
+  detail: 800, question: 160, note: 300, correction: 300, greeting: 160,
+}
+const bounded = (maxLength: number) => ({ type: 'string', maxLength })
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
   ({ type: 'object', additionalProperties: false, properties, required })
 const sourceSchema = object({
   publisher: string, title: string, href: string, restricted: { type: 'boolean' },
 }, ['publisher', 'title', 'href'])
 const storySchema = object({
-  topic: string, label: string, linkIn: string, title: string, intro: string,
-  details: { ...strings, minItems: 1, maxItems: 3 }, note: string,
-  questions: { ...strings, minItems: 2, maxItems: 2 },
+  topic: bounded(prose.topic), label: bounded(prose.label), linkIn: bounded(prose.linkIn),
+  title: bounded(prose.title), intro: bounded(prose.intro), note: bounded(prose.note),
+  details: { type: 'array', items: bounded(prose.detail), minItems: 1, maxItems: 3 },
+  questions: { type: 'array', items: bounded(prose.question), minItems: 2, maxItems: 2 },
   sources: { type: 'array', items: sourceSchema, minItems: 1, maxItems: 4 },
-  previousId: string, correction: string,
-  eventId:{...string,description:'关联已登记事件时填写。首报没有 previousId，不得虚构。'},
-  changeId:{...string,description:'本次核查或待刊变化给出的 changeId，必须同时提供 eventId。'},
+  previousId: string, correction: bounded(prose.correction),
+  eventId:{...string,description:'Use the registered event ID. Never invent previousId for a first report.'},
+  changeId:{...string,description:'Use the changeId from a check or pending update together with eventId.'},
 }, ['topic', 'label', 'title', 'intro', 'details', 'questions', 'sources'])
 // Tool schemas are shared by all sessions. Execution applies the narrower
 // snapshot of this particular issue, even if its settings have since changed.
 const storyLimit = 20
 const publishSchema = object({
-  runId: string, greeting: string,
+  runId: string, greeting: bounded(prose.greeting),
   stories: { type: 'array', items: storySchema, minItems: 1, maxItems: storyLimit,
-    description: '按本期采编任务规定的上限交稿，证据不足可少写。未核实任何一条时不要交稿。' },
+    description: 'Respect the issue limit. Submit fewer stories if necessary. Never submit an unverified issue.' },
 }, ['runId', 'stories'])
 
 function fields(value: unknown, schema: ReturnType<typeof object>, path: string) {
@@ -111,17 +118,17 @@ function sources(value: unknown, path: string): Story['sources'] {
 /** Normalize once for both readers. IDs, dates, event links and reading time belong to the host. */
 function issueFrom(draft: Record<string, unknown>, runId: string, history: Published[], settings: SettingsFields,api:EditorApi): Issue {
   const now = new Date()
-  const greeting = optionalText(draft.greeting, 'greeting', 160)
+  const greeting = optionalText(draft.greeting, 'greeting', prose.greeting)
   const stories = list(draft.stories, 'stories', 1, Math.min(storyLimit, settings.maxStories)).map((item, index): Story => {
     const key = `stories[${index}]`
     const entry = fields(item, storySchema, key)
     const id = `${runId}-${index + 1}`
-    const title = text(entry.title, key + '.title', 100)
-    const intro = text(entry.intro, key + '.intro')
-    const linkIn = optionalText(entry.linkIn, key + '.linkIn', 100)
-    const note = optionalText(entry.note, key + '.note')
-    const details = list(entry.details, key + '.details', 1, 3).map((v, i) => text(v, `${key}.details[${i}]`))
-    const questions = list(entry.questions, key + '.questions', 2, 2).map((v, i) => text(v, `${key}.questions[${i}]`, 100))
+    const title = text(entry.title, key + '.title', prose.title)
+    const intro = text(entry.intro, key + '.intro', prose.intro)
+    const linkIn = optionalText(entry.linkIn, key + '.linkIn', prose.linkIn)
+    const note = optionalText(entry.note, key + '.note', prose.note)
+    const details = list(entry.details, key + '.details', 1, 3).map((v, i) => text(v, `${key}.details[${i}]`, prose.detail))
+    const questions = list(entry.questions, key + '.questions', 2, 2).map((v, i) => text(v, `${key}.questions[${i}]`, prose.question))
     if (questions[0] === questions[1]) throw new Error(`${key}.questions 需要两个不同的追问。`)
     let previous: Story | undefined
     if (entry.previousId !== undefined) {
@@ -138,12 +145,12 @@ function issueFrom(draft: Record<string, unknown>, runId: string, history: Publi
     if (prior && eventId && prior!==eventId) throw new Error('事件与前情不一致，请重新核对。')
     return {
       id,eventId:eventId ?? prior ?? id,...(changeId?{changeId}:{}),title,intro,
-      topic: text(entry.topic, key + '.topic', 40), label: text(entry.label, key + '.label', 30),
+      topic: text(entry.topic, key + '.topic', prose.topic), label: text(entry.label, key + '.label', prose.label),
       chat: { ...(linkIn ? { linkIn } : {}), opener: title, follow: intro, details },
       paragraphs: details, ...(note ? { note } : {}), cover: 'city',
       sources: sources(entry.sources, key + '.sources'), questions: [questions[0], questions[1]],
       ...(previous ? { link: { id: previous.id, label: '回看前情 · ' + previous.label }, update: intro } : {}),
-      ...(entry.correction !== undefined ? { correction: text(entry.correction, key + '.correction') } : {}),
+      ...(entry.correction !== undefined ? { correction: text(entry.correction, key + '.correction', prose.correction) } : {}),
     }
   })
   if (new Set(stories.map(s => s.title)).size !== stories.length || new Set(stories.map(s => s.eventId)).size !== stories.length) {

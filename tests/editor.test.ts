@@ -101,6 +101,15 @@ test('整期发布后按会话和任务幂等，速览与逐条共用校验后�
   assert.equal(entry.sources[1].restricted, true)
 })
 
+test('英文成稿允许短段落超过 300 字符，仍校验各字段的独立上限', async () => {
+  const {call, issues} = setup(resolveSettings({language:'English'}))
+  const details = ['Measurements were collected at both sites. '.repeat(13).trim()]
+  const value = {...draft, stories: [{...story, details, intro:details[0]}]}
+  await assert.rejects(call('publish',{...draft,stories:[{...story,details:['a'.repeat(801)]}]}),/details.+800/)
+  await call('publish',value)
+  assert.deepEqual(issues[0].stories[0].paragraphs,details)
+})
+
 test('子代理只能提供采编材料，不能发起新刊或代替主编交稿',async()=>{
   const {tools,requests,issues}=setup()
   const exec={
