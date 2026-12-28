@@ -109,12 +109,13 @@ function sources(value: unknown, path: string, notes:Contribution[],storyId:stri
     if (source.restricted !== undefined && typeof source.restricted !== 'boolean') {
       throw new Error(`${key}.restricted 应为布尔值。`)
     }
-    const {channel,insight,method,...evidence}=note.parse(source)
+    const {channel,insight,method,language,region,...evidence}=note.parse(source)
     if(!source.restricted && (evidence.reading==='blocked' || evidence.reading==='title')) {
       throw new Error('仅标题或不可读的来源须标为 restricted，另附可核实的公开正文。')
     }
     if(!source.restricted) notes.push({href:url.href,storyId,topic,title:String(source.title),...evidence,
-      ...(channel && {channel}),...(insight && {insight}),...(method && {method})})
+      ...(channel && {channel}),...(insight && {insight}),...(method && {method}),
+      ...(language && {language}),...(region && {region})})
     return {
       ...evidence,
       publisher: text(source.publisher, key + '.publisher', 100),

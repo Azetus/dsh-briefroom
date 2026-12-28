@@ -91,3 +91,23 @@ test('外语分站与主站共同出现在当期线索时可提示候选，但�
   await b.finish()
   assert.equal(store.state.channels[0].visits.length,1)
 })
+
+test('先按题材召回，再按报道地区和语言排序，AI 不匹配 claim，工具成功与编辑判断分开',async()=>{
+  const store=await new FixtureTable().open()
+  const first=new SourceAttempt(store,'one','attempt')
+  for(const [i,language,region] of [[1,'en','US'],[2,'ja','JP']] as const) {
+    const url='https://press'+i+'.example/'
+    first.observe(sample({url:url+'story',callSeq:i}))
+    first.note([{href:url+'story',topic:'AI',language,region,reading:'partial',
+      channel:{name:'Media '+i,canonicalUrl:url}}])
+  }
+  await first.finish()
+  const next=new SourceAttempt(store,'two','next')
+  next.observe(sample({attemptId:'next',url:href}))
+  const request={...lookup,event:'rail',language:'ja',region:'JP',purpose:'check a claim'}
+  assert.deepEqual(next.research(request).results,[])
+  const channels=next.research({...request,event:'AI infrastructure'}).results!
+  assert.equal(channels[0].name,'Media 2')
+  assert.equal(channels[0].observations[0].editorReading,'partial')
+  assert.equal(channels[0].observations[0].outcome,'success')
+})

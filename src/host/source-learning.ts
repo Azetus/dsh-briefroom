@@ -57,6 +57,9 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
     const channel=index.resolve(state,hint,first.host,first.at)
     if(!channel) continue
     owners.set(url,channel.id)
+    if(note.language) first.language=note.language
+    if(note.region) first.region=note.region
+    if(note.reading && pages.length) first.reading=note.reading
     for(const v of matches) {
       if(assigned.has(v.id)) continue
       const previous=suggested.get(channel.id)

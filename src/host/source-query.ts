@@ -4,6 +4,7 @@ import type { Newsroom } from './newsroom.ts'
 import { ChannelIndex,channelHint,identifier } from './source-identity.ts'
 import { annotated,publicUrl } from './source-notes.ts'
 import type { SourceState } from './source-store.ts'
+import { matchesTopic } from '../topics.ts'
 
 const text=z.string().trim().min(1).max(300)
 export const researchSchema=z.strictObject({
@@ -29,18 +30,16 @@ export function registerResearch(ctx:Context,room:Newsroom) {
   })
 }
 
-const words=(value:string)=>value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []
-function overlap(query:string,label:string) {
-  const haystack=query.normalize('NFKC').toLowerCase()
-  return words(label).some(word=>haystack.includes(word))
-}
+const normalize=(value:string)=>value.normalize('NFKC').toLowerCase()
 
 export function lookup(state:SourceState,input:ResearchInput,host:string|undefined,topic:string,now:number,
   eventFor:(id:string)=>string|undefined,observedHosts:Set<string>) {
   const index=new ChannelIndex(state.channels)
   const candidates=new Set(input.sourceHint ? index.candidates(input.sourceHint) : [])
   const supplied=input.sourceHint?.canonicalUrl && identifier(input.sourceHint.canonicalUrl)
-  const query=[topic,input.purpose,input.region,input.language].join(' ')
+  const query=normalize([topic,input.purpose].join(' '))
+  const language=input.language && normalize(input.language)
+  const region=input.region && normalize(input.region)
   const ranked=state.channels.flatMap(c=>{
     if(c.inactive || !c.visits.length) return []
     const matchingHost=host && c.identifiers.some(url=>new URL(url).host===host)
@@ -53,7 +52,7 @@ export function lookup(state:SourceState,input:ResearchInput,host:string|undefin
       && observedHosts.has(new URL(supplied).host)
     const tracked=!!input.eventId && c.visits.some(v=>v.refs.some(r=>
       (r.storyId ? eventFor(r.storyId) : r.eventId)===input.eventId))
-    const related=c.topics.some(t=>overlap(query,t))
+    const related=c.topics.some(t=>matchesTopic(query,normalize(t)))
     if(!direct && !same && !tracked && !related && !matchingHost && !alternate) return []
     // A platform host on its own is not evidence for an arbitrary account.
     const broad=(!c.kind || c.kind==='site') && !c.account && c.identifiers.some(value=>{
@@ -63,7 +62,12 @@ export function lookup(state:SourceState,input:ResearchInput,host:string|undefin
     if(!direct && !same && !tracked && !related && !broad && !alternate) return []
     const age=(now-c.at)/86_400_000
     const penalty=c.lastSuggested && now-c.lastSuggested<3*86_400_000 ? 2 : 0
-    const score=(direct?12:same?8:tracked?6:alternate?5:related?4:2)-Math.min(3,age/30)-penalty
+    // Language and region can refine an existing match, never unlock a list
+    // of channels by themselves. A multilingual channel has no fixed locale.
+    const localLanguage=language && c.visits.some(v=>v.language && normalize(v.language)===language)
+    const localRegion=region && c.visits.some(v=>v.region && normalize(v.region)===region)
+    const score=(direct?12:same?8:tracked?6:alternate?5:related?4:2)
+      +(localLanguage?0.75:0)+(localRegion?0.75:0)-Math.min(3,age/30)-penalty
     const reason=direct?'channel identifier':same?'possible identity':tracked?'previous event check':
       alternate?'other observed host, verify identity separately':related?'topic overlap':'same host'
     return [{c,score,reason}]
@@ -71,6 +75,7 @@ export function lookup(state:SourceState,input:ResearchInput,host:string|undefin
   return ranked.slice(0,3).map(({c,reason})=>({
     sourceId:c.id,name:c.name,reason,identifiers:c.identifiers.slice(0,2),lastVerifiedAt:c.at,
     observations:c.visits.slice(0,4).map(v=>({at:v.at,tool:v.tool,outcome:v.outcome,
+      ...(v.reading && {editorReading:v.reading}),...(v.language && {language:v.language}),...(v.region && {region:v.region}),
       ...(v.truncated!==undefined && {truncated:v.truncated})})),
     insights:c.insights.slice(0,2).map(i=>i.text),
   }))

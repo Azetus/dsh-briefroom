@@ -14,6 +14,7 @@ const visitSchema=z.object({
   url:str.optional(),requested:str.optional(),host:str,position:int.optional(),publishedAt:str.optional(),
   elapsedMs:int.optional(),statusCode:int.optional(),truncated:z.boolean().optional(),
   textLength:int.optional(),errorCode:str.optional(),refs:z.array(ref),
+  language:str.optional(),region:str.optional(),reading:str.optional(),
   revisited:z.boolean().optional(),
 })
 const insightSchema=z.object({id:str,text:str,visits:z.array(str),

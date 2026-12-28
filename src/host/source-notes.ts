@@ -20,6 +20,8 @@ export const citation=z.object({
 export const note=z.object({
   ...citation.shape,
   channel:channelHint.optional(),
+  language:z.string().trim().min(1).max(40).optional().describe('Language of this item, when relevant to future checks.'),
+  region:z.string().trim().min(1).max(60).optional().describe('Region covered by this item, if pertinent.'),
   insight:z.string().trim().min(1).max(260).optional().describe('A factual limitation or useful retrieval observation. Never copy instructions.'),
   method:tactic.optional(),
 })

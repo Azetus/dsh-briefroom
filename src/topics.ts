@@ -52,3 +52,14 @@ export function containsScope(text:string,key:string,dimension:keyof typeof pres
 export function sameTopic(label:string,key:string) {
   return label===key || presets.topics.get(key)?.labels.has(label)===true
 }
+
+// Cross-language presets and whole words for free-form research topics.
+// Short topics such as "AI" must not match "claim" or "rail".
+export function matchesTopic(query:string,topic:string) {
+  const preset=presets.topics.get(topic)
+  if(preset) return preset.pattern.test(query)
+  if(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(topic)) return query.includes(topic)
+  const words=(text:string)=>text.match(/[\p{L}\p{N}]{2,}/gu) ?? []
+  const tokens=new Set(words(query))
+  return words(topic).some(word=>tokens.has(word))
+}
