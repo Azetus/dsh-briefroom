@@ -5,7 +5,7 @@ import type { Published } from '../shared.ts'
 import type { SettingsFields } from '../settings.ts'
 import { fits,type Change,InterestReview } from './interest-review.ts'
 import type { LibraryData, MemoryData, ReadingProgress, SignalKind } from '../library.ts'
-import { appendEvidence,assignedTo,canonical,day,describeInterests,indexStories,memoryRecord,prune,readLearning,topic,
+import { appendEvidence,assignedTo,canonical,day,describeInterests,focus,indexStories,memoryRecord,prune,readLearning,topic,
   type Learning,type MemoryRecord,type QuestionNote } from './interests.ts'
 
 const id=z.string().min(1).max(160)
@@ -139,16 +139,32 @@ export class LibraryService {
   }
   private learning() {
     const stories=indexStories(this.issues())
-    const data=readLearning(this.domain.table('interests').get('recent'),stories,this.clock())
-    return {stories,data,blocked:this.domain.global.get().excluded,now:this.clock()}
+    const blocked=this.domain.global.get().excluded
+    const now=this.clock()
+    const data=readLearning(this.domain.table('interests').get('recent'),stories,now,blocked)
+    return {stories,data,blocked,now}
   }
   private store(data:Learning) {
-    return this.domain.table('interests').put('recent',prune(data,this.clock()))
+    return this.domain.table('interests').put('recent',prune(data,this.clock(),indexStories(this.issues()),this.domain.global.get().excluded))
   }
-  private async learn(prefs:Preferences,version:number|undefined,kind:SignalKind,ids:string[],note?:QuestionNote) {
-    if(!prefs.enabled || prefs.version!==version || !ids.length) return
+  private async learn(prefs:Preferences,version:number|undefined,kind:SignalKind,ids:string[],note?:QuestionNote,presented?:string) {
+    if(!prefs.enabled || prefs.version!==version || (!ids.length && !presented)) return
     const {data,stories}=this.learning()
     let changed=false
+    if(presented) {
+      const entry=stories.get(presented)
+      if(entry){
+        const exposure=data.exposures?.find(e=>e.issueId===entry.issueId)
+        if(!exposure) {
+          data.exposures=[...(data.exposures ?? []),{issueId:entry.issueId,at:this.clock(),
+            suggested:false,savedStories:[],presented:[presented]}].slice(-300)
+          changed=true
+        } else if(!exposure.presented?.includes(presented)) {
+          exposure.presented=[...(exposure.presented ?? []),presented]
+          changed=true
+        }
+      }
+    }
     for(const id of ids) {
       const story=stories.get(id)
       if(story && appendEvidence(data,story,kind,this.clock(),prefs.excluded,note)) changed=true
@@ -236,7 +252,8 @@ export class LibraryService {
         learning=this.learning().data
         const item=learning.items.find(i=>matches(i.topic))
         const owners=assignedTo(learning)
-        const affected=learning.signals.filter(s=>owners.has(s.id) ? owners.get(s.id)===item?.id : matches(s.topic))
+        const affected=learning.signals.filter(s=>owners.has(s.id) ? owners.get(s.id)===item?.id :
+          (item && s.related===item.id) || matches(s.topic))
         if(!item && !affected.length) invalid('该兴趣已过期或不存在，请刷新后再试。')
         if(action==='forget') {
           learning.signals=learning.signals.filter(s=>!affected.includes(s))
@@ -248,7 +265,8 @@ export class LibraryService {
             item.corrected=true
             item.version++
           }
-          learning.signals=learning.signals.map(s=>affected.includes(s)?{...s,topic:replacement!,corrected:true}:s)
+          learning.signals=learning.signals.map(s=>affected.includes(s)
+            ? {...s,topic:owners.has(s.id)?s.topic:replacement!,corrected:true}:s)
         }
       }
       if(learning || !isDeepStrictEqual(current,prefs)) {
@@ -305,7 +323,10 @@ export class LibraryService {
         if(!isDeepStrictEqual(merged,old)){
           await table.put(issue.id,merged)
           const expanded=added.filter(t=>t.kind==='more').map(t=>issue.stories[t.index].id)
-          await this.learn(prefs,event.version,'more',expanded)
+          // Restoring a thread or jumping to a story can fill in the entire
+          // prefix. Only the active Chat cursor indicates an opportunity.
+          const selected=entry.place.view==='story' ? issue.stories[entry.place.index].id : undefined
+          await this.learn(prefs,event.version,'more',expanded,undefined,selected)
         }
         prefs.current=issue.id
       }else if(event.action==='signal'){
@@ -334,7 +355,7 @@ export class LibraryService {
     const prefs=this.domain.global.get()
     if(!prefs.enabled) return ''
     const {data,stories}=this.learning()
-    const topics=describeInterests(review?.visible(data) ?? data,stories,prefs.excluded).filter(i=>i.eligible &&
+    const topics=describeInterests(review?.visible(data) ?? data,stories,prefs.excluded).filter(i=>i.eligible && focus.safeParse(i.topic).success &&
       (fits(fields,prefs.excluded,i.topic) || i.reasons.some(r=>{
         const {story}=stories.get(r.storyId)!
         return fits(fields,prefs.excluded,story.topic,story.title)

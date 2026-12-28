@@ -14,13 +14,15 @@ const id=z.string().min(1).max(200)
 export const plain=(max:number)=>z.string().trim().min(1).max(max)
   .refine(s=>!/(?:https?:|www\.|@|[\p{Cc}]|\b[\w-]+\.(?:com|org|net|io|cn)\b)/iu.test(s),
     'Use a short, plain focus without URLs, accounts or control characters.')
+export const focus=plain(64)
+export const angle=plain(120)
 const legacy=z.strictObject({
   kind:z.enum(['more','question','skip']),storyId:id,topic,at:z.number(),corrected:z.boolean(),
 })
 const evidence=legacy.extend({
-  id,issueId:id,exchangeId:id.optional(),observation:plain(120).optional(),
+  id,issueId:id,exchangeId:id.optional(),observation:angle.optional(),
   origin:z.enum(['manual','edited','suggestion','unknown']).optional(),
-  reviewedAt:z.number().optional(),
+  reviewedAt:z.number().optional(),related:id.optional(),
   context:z.enum(['tracked','saved_lead','suggestions_seen']).optional(),
 })
 const inference=z.strictObject({
@@ -28,13 +30,17 @@ const inference=z.strictObject({
   stage:z.enum(['observation','short','long']).optional(),
   corrected:z.boolean().optional(),reviewedAt:z.number().optional(),migratedUntil:z.number().optional(),
   // A bounded explanation survives the raw window. No article, exchange or source IDs.
-  archive:z.strictObject({at:z.number(),angle:z.string().max(120),topics:z.array(topic).max(16)}).optional(),
+  archive:z.strictObject({at:z.number(),angle:z.string().max(120),topics:z.array(topic).max(16),
+    exclusions:z.array(topic).max(50).optional()}).optional(),
 })
 // A single record keeps references and evidence consistent across crashes.
 // V1 arrays are projected on read, then upgraded on the first actual write.
-// A suggestion was shown to the editor. This does not imply why a story
-// was selected. No interest text, URL or search term belongs in this log.
-const exposure=z.strictObject({issueId:id,at:z.number(),savedStories:z.array(id)})
+// The editor saw a hint, or the reader selected a story in Chat. Neither
+// event establishes why a story was chosen or whether it was read.
+const exposure=z.strictObject({
+  issueId:id,at:z.number(),savedStories:z.array(id),
+  suggested:z.boolean().optional(),presented:z.array(id).optional(),
+})
 const current=z.strictObject({
   signals:z.array(evidence).max(300),items:z.array(inference).max(60),
   exposures:z.array(exposure).max(300).optional(),
@@ -55,10 +61,10 @@ function expiry(item:Inference,last:number) {
   return Math.max(item.migratedUntil ?? 0,last+retention[item.stage ?? 'observation'])
 }
 
-export function prune(data:Learning,now?:number) {
+export function prune(data:Learning,now?:number,stories?:Catalog,blocked:string[]=[]) {
   const original=new Map(data.signals.map(s=>[s.id,s]))
   data.signals=data.signals.filter(s=>now===undefined || s.at>now-lifetime).slice(-300)
-  const ids=new Set(data.signals.map(s=>s.id))
+  const ids=new Map(data.signals.map(s=>[s.id,s]))
   const retired=new Set<string>()
   data.items=data.items.filter(item=>{
     const refs=item.refs.filter(id=>ids.has(id))
@@ -66,13 +72,22 @@ export function prune(data:Learning,now?:number) {
     const removed=item.refs.length+item.against.length-refs.length-against.length
     if(item.stage==='long' && removed){
       const lost=item.refs.flatMap(id=>!ids.has(id) && original.has(id)?[original.get(id)!]:[])
+        .filter(s=>supportsRecord(item,s))
       const last=lost.sort((a,b)=>b.at-a.at)[0]
-      if(last && (!item.archive || item.archive.at<=last.at)){
-        item.archive={at:last.at,angle:last.observation ?? last.topic,
-          topics:[...new Set([...lost.map(s=>s.topic),...item.archive?.topics ?? []])].slice(0,16)}
+      if(last){
+        const earlier=item.archive
+        const topics=lost.map(s=>stories?.get(s.storyId)?.story.topic ?? s.topic)
+        const exclusions=blocked.filter(t=>earlier?.exclusions?.includes(t) || lost.some(s=>{
+          const story=stories?.get(s.storyId)?.story
+          return excluded([t],[story?.topic,story?.title,s.observation,s.topic].join(' '))
+        }))
+        item.archive={at:Math.max(earlier?.at ?? 0,last.at),
+          angle:earlier && earlier.at>last.at ? earlier.angle : last.observation ?? last.topic,
+          topics:[...new Set([...topics,...(earlier?.topics ?? [])])].slice(0,16),
+          ...(exclusions.length && {exclusions})}
       }
     }
-    const last=Math.max(item.archive?.at ?? -Infinity,...refs.map(id=>original.get(id)!.at))
+    const last=lastSupport(item,ids)
     if(last===-Infinity || (now!==undefined && expiry(item,last)<=now)){
       for(const id of [...refs,...against]) retired.add(id)
       return false
@@ -83,16 +98,17 @@ export function prune(data:Learning,now?:number) {
     return true
   })
   // An expired hypothesis must not turn back into fresh positive evidence.
-  if(retired.size) data.signals=data.signals.filter(s=>!retired.has(s.id))
+  const kept=new Set(data.items.map(i=>i.id))
+  data.signals=data.signals.filter(s=>!retired.has(s.id) && (!s.related || kept.has(s.related)))
   return data
 }
 
-export function readLearning(raw:MemoryRecord|undefined,stories:Catalog,now:number):Learning {
+export function readLearning(raw:MemoryRecord|undefined,stories:Catalog,now:number,blocked:string[]=[]):Learning {
   const data:Learning={signals:[],items:[]}
   if(!raw) return data
   if(!Array.isArray(raw)) {
     data.items=structuredClone(raw.items)
-    if(raw.exposures) data.exposures=raw.exposures.filter(e=>e.at>now-lifetime)
+    if(raw.exposures) data.exposures=structuredClone(raw.exposures.filter(e=>e.at>now-lifetime))
     data.signals=structuredClone(raw.signals.filter(s=>stories.get(s.storyId)?.issueId===s.issueId))
     const byId=new Map(data.signals.map(s=>[s.id,s]))
     for(const item of data.items) if(!item.stage) {
@@ -111,18 +127,18 @@ export function readLearning(raw:MemoryRecord|undefined,stories:Catalog,now:numb
     data.signals.push({...signal,issueId:entry.issueId,id:'legacy-'+signal.kind+'-'+signal.storyId,
       ...(signal.kind==='question' && {origin:'unknown' as const})})
   }
-  return prune(data,now)
+  return prune(data,now,stories,blocked)
 }
 
 export function appendEvidence(data:Learning,entry:NonNullable<ReturnType<Catalog['get']>>,
   kind:Evidence['kind'],at:number,blocked:string[],note?:QuestionNote) {
   const {issueId,story}=entry
-  const label=topic.safeParse(story.topic).data
-  if(!label || excluded(blocked,label+' '+(note?.observation ?? ''))) return false
+  const label=focus.safeParse(story.topic).data
+  if(!label || excluded(blocked,[label,note?.observation,note?.shortInterest].join(' '))) return false
   if(data.signals.some(s=>note ? s.exchangeId===note.exchangeId : s.storyId===story.id && s.kind===kind)) return false
   const exposure=data.exposures?.find(e=>e.issueId===issueId)
   const context=story.changeId || story.changeIds?.length ? 'tracked' :
-    exposure?.savedStories.includes(story.id) ? 'saved_lead' : exposure ? 'suggestions_seen' : undefined
+    exposure?.savedStories.includes(story.id) ? 'saved_lead' : exposure && exposure.suggested!==false ? 'suggestions_seen' : undefined
   const {shortInterest,...detail}=note ?? {}
   const row:Evidence={id:randomUUID(),issueId,storyId:story.id,kind,topic:label,at,corrected:false,
     ...(context && {context}),...detail}
@@ -135,8 +151,8 @@ export function appendEvidence(data:Learning,entry:NonNullable<ReturnType<Catalo
     } else if(existing?.stage==='short' && !existing.corrected && !existing.against.length) {
       existing.refs.push(row.id)
       existing.version++
-    }
-    // Long-term or disputed matches are left unassigned for the next review.
+    } else if(existing) row.related=existing.id
+    // A related row is for review or erasure only. It does not renew support.
   }
   return true
 }
@@ -167,6 +183,21 @@ function previouslyEligible(signals:Evidence[],stories:Catalog) {
 export function activeEvidence(s:Evidence) {
   return s.kind==='question' && !!s.observation && (s.origin==='manual' || s.origin==='edited')
 }
+export function supportsRecord(item:Inference,s:Evidence) {
+  return item.stage==='observation' || item.corrected || s.corrected || activeEvidence(s) ||
+    (s.kind==='more' && !s.context && !s.id.startsWith('legacy-'))
+}
+export function lastSupport(item:Inference,signals:Map<string,Evidence>) {
+  return Math.max(item.archive?.at ?? -Infinity,...item.refs.map(id=>{
+    const s=signals.get(id)
+    return s && supportsRecord(item,s)?s.at:-Infinity
+  }))
+}
+export function suppressedArchive(item:Inference,blocked:string[]) {
+  const archive=item.archive
+  return !!archive && (archive.exclusions?.some(t=>blocked.includes(t)) ||
+    archive.topics.some(t=>excluded(blocked,t)) || excluded(blocked,archive.angle))
+}
 
 export function supportsInterest(rows:Evidence[],stories:Catalog) {
   if(rows.some(activeEvidence)) return true
@@ -195,13 +226,12 @@ export function describeInterests(data:Learning,stories:Catalog,blocked:string[]
     const stage=item?.stage ?? (corrected?'short':'observation')
     const support=group.filter(s=>s.kind!=='skip' && !item?.against.includes(s.id))
     const opposed=item?.against.length || group.some(s=>s.kind==='skip')
-    const suppressed=excluded(blocked,label) || item?.archive?.topics.some(s=>excluded(blocked,s)) ||
-      excluded(blocked,item?.archive?.angle ?? '') || support.some(s=>{
+    const suppressed=excluded(blocked,label) || (item && suppressedArchive(item,blocked)) || support.some(s=>{
         const {story}=stories.get(s.storyId)!
         return excluded(blocked,[story.topic,story.title,s.observation].join(' '))
       })
     const eligible=!suppressed && (corrected || (!opposed && stage!=='observation'))
-    const last=Math.max(support.at(-1)?.at ?? -Infinity,item?.archive?.at ?? -Infinity)
+    const last=item?lastSupport(item,signals):support.at(-1)?.at ?? -Infinity
     items.push({topic:label,eligible,corrected,stage,
       expiresAt:item?expiry(item,last):(Number.isFinite(last)?last:group.at(-1)!.at)+lifetime,
       ...(Number.isFinite(last) && {lastSupportedAt:last}),

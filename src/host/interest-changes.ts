@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { activeEvidence,assignedTo,canonical,excluded,plain,supportsInterest,
+import { activeEvidence,assignedTo,canonical,excluded,focus,supportsInterest,
   type Catalog,type Evidence,type Inference,type Learning } from './interests.ts'
 
 const id=z.string().min(1).max(200)
 const version=z.number().int().positive()
 export const changeSchema=z.strictObject({
   action:z.enum(['create','confirm','revise','weaken','promote','demote','remove','merge']),
-  topic:plain(64).optional().describe('Plain reading angle. Required for create or revise only.'),
+  topic:focus.optional().describe('Plain reading angle. Required for create or revise only.'),
   id:id.optional(),version:version.optional(),
   evidence:z.array(id).max(16).optional().describe('Fresh evidence IDs. Required for new support or a broader scope.'),
   mergeId:id.optional().describe('On merge or revise: another reviewed interest to fold into this one.'),
@@ -98,9 +98,11 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
       if(merge){
         item.refs.push(...merge.refs)
         item.against.push(...merge.against)
+        for(const row of data.signals) if(row.related===merge.id) row.related=item.id
         if(merge.archive){
           const summary=item.archive && item.archive.at>merge.archive.at ? item.archive : merge.archive
-          item.archive={...summary,topics:[...new Set([...merge.archive.topics,...item.archive?.topics ?? []])].slice(0,16)}
+          item.archive={...summary,topics:[...new Set([...merge.archive.topics,...(item.archive?.topics ?? [])])].slice(0,16),
+            exclusions:[...new Set([...(merge.archive.exclusions ?? []),...(item.archive?.exclusions ?? [])])].slice(0,50)}
         }
         data.items=data.items.filter(i=>i!==merge)
       }
@@ -124,7 +126,10 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
       }
       acknowledge(item)
     }
-    rows.forEach(mark)
+    for(const row of rows) {
+      mark(row)
+      if(!reduction) delete row.related
+    }
   }
   for(const ref of new Set(batch.reviewed)){
     if(touched.has(ref) || consumed.has(ref)) continue

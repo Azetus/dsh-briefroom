@@ -332,3 +332,108 @@ test('已关联的短期兴趣仍能首次复核，不能用自身或旧历史�
   assert.equal(f.library.snapshot().interests[0].reasons.length,2)
   assert.deepEqual(f.library.notice(f.attempt(),defaults),{observations:0,interests:0})
 })
+test('跨题材补证与遗忘独立进行，旧事件退出时保留长期角度和修正权',async()=>{
+  const f=fixture(5)
+  const notes=['加勒比海航运险上涨由谁承担','吉达港绕行费用能否转嫁给货主','服务器若闲置，算力客户承担费用吗','游戏发售争议的后续']
+  for(const [n,observation] of notes.entries()){
+    f.days[n].stories[0].topic=['航运','贸易','科技','游戏'][n]
+    await f.library.answered(0,'s'+n,{exchangeId:'q'+n,origin:'manual',observation,
+      ...(n===3 && {shortInterest:'游戏发售争议'})})
+  }
+  const angle='额外成本最终由谁承担'
+  const a=f.attempt()
+  const page=f.read(a)
+  const [server,...shipping]=page.evidence
+  f.library.report(a,[{action:'create',topic:angle,evidence:shipping.map(s=>s.id)}])
+  await f.library.commitReview(a)
+  const b=f.attempt()
+  const {interests}=f.read(b)
+  const cost=interests.find(i=>i.topic===angle)!
+  const game=interests.find(i=>i.topic==='游戏发售争议')!
+  f.library.report(b,[{action:'promote',id:cost.id,version:cost.version,evidence:[server.id]},
+    {action:'remove',id:game.id,version:game.version}])
+  await f.library.commitReview(b)
+  const [long]=f.library.snapshot().interests
+  assert.equal(long.topic,angle)
+  assert.equal(long.stage,'long')
+  assert.equal(long.reasons.length,3)
+  assert.doesNotMatch(JSON.stringify(f.read(f.attempt())),/游戏发售/)
+  f.clock.at+=31*day
+  const c=f.attempt()
+  assert.equal(f.library.notice(c,defaults).interests,1)
+  const archived=f.read(c).interests[0]
+  assert(archived.earlierAngle)
+  assert.deepEqual(f.library.snapshot().interests[0].reasons,[])
+  await f.library.answered(0,'s4',{exchangeId:'repeat',origin:'edited',observation:'新费用由谁承担',shortInterest:angle})
+  assert.equal(f.library.snapshot().interests.find(i=>i.topic===angle)?.lastSupportedAt,long.lastSupportedAt)
+  await f.library.memory({action:'forget',topic:angle,version:0})
+  assert.equal(f.library.snapshot().interests.length,0)
+  assert.deepEqual(f.read(f.attempt()).evidence,[])
+})
+
+test('来源、同稿和阅读机会只提供必要上下文，跳转补齐的报道与速览不算已读',async()=>{
+  const f=fixture(4)
+  const [a,b,c]=f.days
+  const clone={...b.stories[0],id:'related',eventId:a.stories[0].eventId}
+  b.stories.unshift(clone)
+  c.stories[0].eventId=a.stories[0].eventId
+  c.stories[0].title=a.stories[0].title
+  c.stories[0].sources=a.stories[0].sources
+  await f.ask(0)
+  await f.ask(2)
+  await f.library.action({action:'progress',version:0,progress:{
+    place:{issueId:b.id,index:1,view:'story'},thread:[{kind:'story',index:0},{kind:'story',index:1}],
+  }})
+  await f.library.action({action:'progress',version:0,progress:{
+    place:{issueId:c.id,index:0,view:'overview'},thread:[{kind:'story',index:0}],
+  }})
+  const review=f.library.beginReview('new')!
+  review.observe({...hit,hits:[...hit.hits]})
+  const page=f.read(review)
+  assert.equal(page.evidence[0].presentation,'unknown')
+  assert.equal(page.evidence[0].headlineGroup,page.evidence[1].headlineGroup)
+  assert.deepEqual(page.evidence[0].articleGroups,page.evidence[1].articleGroups)
+  assert.doesNotMatch(JSON.stringify(page),/example|日报|https|媒体/)
+  assert.equal(page.coverage[0].presentation,'unknown')
+  await f.library.action({action:'progress',version:0,progress:{
+    place:{issueId:b.id,index:0,view:'story'},thread:[{kind:'story',index:0},{kind:'story',index:1}],
+  }})
+  assert.equal(f.read(review).coverage[0].presentation,'unknown')
+  assert.equal(f.read(f.attempt()).coverage[0].presentation,'chat_cursor')
+  assert.equal(f.read(f.attempt()).evidence.length,2)
+  assert.equal(f.library.hints(defaults),'')
+})
+
+test('旧主动提问搭配新建议不能续期，账号和网址不得从报道题材进入回顾',async()=>{
+  const f=fixture()
+  await f.ask(0)
+  f.clock.at+=10*day
+  await f.ask(1,'suggested','suggestion')
+  await f.create()
+  assert.equal(f.library.hints(defaults),'')
+  f.days[2].stories[0].topic='@reader'
+  f.days[3].stories[0].topic='https://example.org/path'
+  await f.ask(2)
+  await f.ask(3)
+  assert.deepEqual(f.read(f.attempt()).evidence,[])
+})
+
+test('降级无需新依据，旧证据合并后不重复，纠正和范围限制优先',async()=>{
+  const f=fixture()
+  for(const n of [0,1,2])await f.ask(n)
+  await f.submit(({evidence:[a,b]})=>[
+    {action:'create',topic,evidence:[a.id]},
+    {action:'create',topic:'个人设备部署门槛',evidence:[b.id]},
+  ])
+  await f.submit(({interests:[a,b]})=>[{action:'merge',id:a.id,version:a.version,mergeId:b.id,mergeVersion:b.version}])
+  assert.equal(f.library.snapshot().interests.find(i=>i.topic===topic)?.reasons.length,2)
+  await f.submit(({evidence:[s],interests:[a]})=>[{action:'promote',id:a.id,version:a.version,evidence:[s.id]}])
+  assert.equal(f.library.snapshot().interests[0].stage,'long')
+  await f.submit(({interests:[a]})=>[{action:'demote',id:a.id,version:a.version}])
+  assert.equal(f.library.snapshot().interests[0].stage,'short')
+  await f.submit(({interests:[a]})=>[{action:'demote',id:a.id,version:a.version}])
+  assert.equal(f.library.hints(defaults),'')
+  await f.library.memory({action:'correct',version:0,topic,replacement:'硬件要求'})
+  assert.match(f.library.hints(defaults),/硬件要求/)
+  assert.deepEqual(f.read(f.attempt()).interests,[])
+})

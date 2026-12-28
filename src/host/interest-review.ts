@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { SettingsFields } from '../settings.ts'
 import type { Published } from '../shared.ts'
 import { containsScope,sameTopic } from '../topics.ts'
-import { assignedTo,canonical,day,excluded,type Evidence,type Learning } from './interests.ts'
+import { angle,assignedTo,canonical,day,excluded,focus,lastSupport,suppressedArchive,type Evidence,type Learning } from './interests.ts'
 import type { SourceObservation } from './source-observations.ts'
 import { MemoryDelegation } from './memory-delegation.ts'
 import { applyChanges,reportSchema,type Change,type Offered,type Report,type ReviewContext } from './interest-changes.ts'
@@ -32,7 +32,7 @@ export class InterestReview {
   }
   private readonly leads=new Set<string>()
   private suggested=false
-  private initial?:{signals:Set<string>;items:Set<string>;saved:Set<string>}
+  private initial?:{signals:Set<string>;items:Set<string>;saved:Set<string>;presented:Set<string>}
   readonly version:number
   readonly attemptId:string
   constructor(attemptId:string,version:number) {
@@ -43,7 +43,7 @@ export class InterestReview {
   // millisecond as the edition starts. Never keep an old copy of private text.
   capture(data:Learning,saved:string[]) {
     this.initial={signals:new Set(data.signals.map(s=>s.id)),items:new Set(data.items.map(i=>key(i.id,i.version))),
-      saved:new Set(saved)}
+      saved:new Set(saved),presented:new Set(data.exposures?.flatMap(e=>e.presented ?? []))}
   }
   includesBookmark(id:string){return this.initial?.saved.has(id) ?? true}
   visible(data:Learning):Learning {
@@ -75,16 +75,18 @@ export class InterestReview {
     const used=assignedTo(data)
     const visible=(s:Evidence)=>{
       const entry=stories.get(s.storyId)!
-      return !s.corrected && !excluded(blocked,s.topic+' '+(s.observation ?? '')) &&
+      return !s.corrected && focus.safeParse(s.topic).success && !excluded(blocked,s.topic+' '+(s.observation ?? '')) &&
         fits(fields,blocked,entry.story.topic,entry.story.title)
     }
     const allowed=new Set(data.signals.filter(visible).map(s=>s.id))
     const interests=data.items.filter(i=>!i.corrected && !excluded(blocked,i.topic) &&
-      !i.archive?.topics.some(t=>excluded(blocked,t)) && !excluded(blocked,i.archive?.angle ?? '') &&
+      !suppressedArchive(i,blocked) && focus.safeParse(i.topic).success &&
+      (!i.archive || angle.safeParse(i.archive.angle).success) &&
       (i.refs.length || fits(fields,blocked,i.topic) || i.archive?.topics.some(t=>fits(fields,blocked,t))) &&
       [...i.refs,...i.against].every(ref=>allowed.has(ref)))
     const index=new Set(interests.map(i=>i.id))
-    const rows=data.signals.filter(s=>allowed.has(s.id) && (!used.has(s.id) || index.has(used.get(s.id)!)))
+    const rows=data.signals.filter(s=>allowed.has(s.id) && (!s.related || index.has(s.related)) &&
+      (!used.has(s.id) || index.has(used.get(s.id)!)))
       .reverse().sort((a,b)=>Number(a.reviewedAt!==undefined)-Number(b.reviewedAt!==undefined))
     const due=interests.filter(i=>i.reviewedAt===undefined ||
       (i.stage!=='observation' && now-i.reviewedAt>=(i.stage==='long'?30*day:day)))
@@ -95,11 +97,21 @@ export class InterestReview {
     return this.candidates(context,fields).pending
   }
   read(context:ReviewContext,offset:number,fields:SettingsFields,tracked:string[]) {
-    const {stories,now}=context
+    const {stories,now,blocked}=context
     const {interests,rows,used,pending,due}=this.candidates(context,fields)
     const page=rows.slice(offset,offset+32)
+    const presented=this.initial?.presented ?? new Set(context.data.exposures?.flatMap(e=>e.presented ?? []))
+    // Compare coverage within this page without sharing or persisting URLs,
+    // titles, publisher names or stable source fingerprints.
+    const articles=new Map<string,string>()
+    const labels=new Map<string,string>()
+    const group=(keys:Map<string,string>,value:string)=>{
+      if(!keys.has(value)) keys.set(value,String(keys.size+1))
+      return keys.get(value)
+    }
     const rowsOnPage=page.map(s=>{
-      const {eventId,changeId,changeIds}=stories.get(s.storyId)!.story
+      const {eventId,changeId,changeIds,title,sources}=stories.get(s.storyId)!.story
+      const links=sources.flatMap(v=>!v.restricted && v.href?[v.href.split('#')[0]]:[])
       const linked=used.get(s.id)
       const fresh=s.reviewedAt===undefined
       if(fresh){
@@ -107,6 +119,8 @@ export class InterestReview {
         else this.offeredIds.fresh.add(s.id)
       }
       return {id:s.id,issue:s.issueId,kind:s.kind,topic:s.topic,at:s.at,
+        headlineGroup:group(labels,canonical(title)),articleGroups:[...new Set(links)].map(url=>group(articles,url)),
+        presentation:presented.has(s.storyId)?'chat_cursor':'unknown',
         ...(eventId && {event:eventId}),...(linked && {interest:linked}),
         ...(s.origin && {origin:s.origin}),...(s.observation && {angle:s.observation}),
         ...(linked && interests.find(i=>i.id===linked)?.against.includes(s.id) && {counter:true}),
@@ -115,12 +129,21 @@ export class InterestReview {
     })
     const evidence=rowsOnPage.filter(s=>!s.interest && s.pending)
     const history=rowsOnPage.filter(s=>s.interest || !s.pending)
+    const related=new Set(rowsOnPage.flatMap(s=>s.event ? [s.event] : []))
+    const earlierStories=new Set(page.map(s=>s.storyId))
+    const coverage=[]
+    if(related.size) for(const {issueId,story} of stories.values()){
+      if(!story.eventId || !related.has(story.eventId) || earlierStories.has(story.id) ||
+        !fits(fields,blocked,story.topic,story.title)) continue
+      coverage.push({issue:issueId,event:story.eventId,presentation:presented.has(story.id)?'chat_cursor':'unknown'})
+      if(coverage.length===8) break
+    }
     const all=new Map(context.data.signals.map(s=>[s.id,s]))
-    return {status:'ok',now,evidence,history,pending,
+    return {status:'ok',now,evidence,history,pending,coverage,
       guidance:'Use fresh evidence once. Linked pending history may inform its own interest once. Other history is read-only. Skip reporting when nothing needs attention. Use reviewed for explicit no-change decisions.',
       interests:interests.map(i=>{
         this.offeredIds.known.set(i.id,i.version)
-        const at=Math.max(i.archive?.at ?? 0,...i.refs.map(ref=>all.get(ref)?.at ?? 0))
+        const at=lastSupport(i,all)
         return {id:i.id,topic:i.topic,version:i.version,stage:i.stage,contested:!!i.against.length,
           lastSupportedAt:at,lastReviewedAt:i.reviewedAt,due:due.includes(i),
           ...(i.archive && {earlierAngle:i.archive.angle})}

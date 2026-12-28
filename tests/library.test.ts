@@ -380,3 +380,21 @@ test('P2 迁移不把旧记录变成长期兴趣或激活弱推断，不回放�
   clock.at+=21*86400000
   assert(!host.hints(defaults))
 })
+
+test('纠正后的兴趣压缩旧依据也保留用户对原题材和标题的排除',async()=>{
+  for(const excluded of ['航天','真实报道']){
+    const {open,clock,signals}=fixture(2,false)
+    const host=await open()
+    signals.set('recent',memoryRecord.parse({
+      signals:[{id:'a',at:clock.at,storyId:'0-0',issueId:'0',topic:'航天',kind:'question',
+        observation:'载荷成本',corrected:false,origin:'manual',exchangeId:'private'}],
+      items:[{id:'a1',version:1,stage:'long',topic:'发射成本',refs:['a'],against:[]}],
+    }))
+    await host.memory({action:'exclude',version:0,topic:excluded})
+    await host.memory({action:'correct',version:1,topic:'发射成本',replacement:'运载价格'})
+    clock.at+=31*86400000
+    assert.equal(host.hints(defaults),'')
+    await host.memory({action:'restore',version:2,topic:excluded})
+    assert.match(host.hints(defaults),/运载价格/)
+  }
+})
