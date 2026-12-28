@@ -124,6 +124,7 @@
 .brs .brs-days button { justify-content:center; padding:6px; flex:1; }
 .brs .brs-slot-bottom { margin-top:12px; }
 .brs .brs-preview { margin-top:16px; }
+.brs .brs-trial { color:var(--muted); font-size:13px; flex-wrap:wrap; gap:8px; }
 .brs .brs-preview div { display:grid; gap:12px; grid-template-columns:125px minmax(0,1fr) auto; padding:13px 0; }
 .brs .brs-preview div+div { border-top:1px solid var(--line); }
 .brs .brs-preview dt { color:var(--text); }

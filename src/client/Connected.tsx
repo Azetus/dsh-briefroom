@@ -66,7 +66,7 @@ export function Connected(props: Navigation) {
       try { props.onOpen(id); setNavigationError(undefined) }
       catch { setNavigationError('无法打开关联会话，请在 DSH 工作区确认它是否仍然可用。') }
     }}
-    onGenerate={attempt => send(attempt ? {action:'retry', id:attempt} : {action:'generate', id:crypto.randomUUID()})}
+    onGenerate={(attempt,selection) => send(attempt ? {action:'retry', id:attempt} : {action:'generate', id:crypto.randomUUID(), selection})}
     onQuestion={input => send({action:'ask',input,id:crypto.randomUUID()})}
     onCancel={id => send({action:'cancel',id})}/>
 }

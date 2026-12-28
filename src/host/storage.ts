@@ -1,13 +1,24 @@
 import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Exchange, Job, Published } from '../shared.ts'
+import { settingsFieldsSchema } from './settings.ts'
 
 const str = z.string()
+const environment = z.object({
+  provider:str, model:str, effort:str.optional(),
+  board:z.boolean(), delegate:z.boolean(), notice:str.optional(),
+})
+const version = z.number().int().nonnegative()
 const job = z.object({
   id: str, attemptId: str.optional(), sessionId: str.optional(), tools: z.array(str),
   instructions: str.optional(),
+  configuration:z.object({
+    version,slotId:str.optional(),slotName:str.optional(),fields:settingsFieldsSchema.required(),
+  }).optional(),
+  environment:environment.optional(),
+  memberCount:z.number().int().nonnegative().optional(),pageCount:z.number().int().nonnegative().optional(),
   startedAt: z.number(), endedAt: z.number().optional(), error: str.optional(),
-  status: z.enum(['starting','running','searching','approval','completed','cancelled','failed']),
+  status: z.enum(['starting','running','searching','waiting','approval','completed','cancelled','failed']),
 })
 const strings = z.array(str)
 const story = z.object({
@@ -21,6 +32,7 @@ const story = z.object({
   link: z.object({id:str, label:str}).optional(), update: str.optional(), correction: str.optional(),
 })
 export const publicationSchema = z.object({
+  settingsVersion:version.optional(), slotId:str.optional(), environment:environment.optional(),
   id:str, runId:str, sessionId:str, publishedAt:z.number(), date:str, day:str, greeting:str.optional(),
   edition:str, minutes:z.number(), stories:z.array(story).min(1),
 })

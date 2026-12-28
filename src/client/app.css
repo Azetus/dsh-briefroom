@@ -98,6 +98,7 @@
   flex:none;
 }
 .br-notice>span { flex:1; min-width:0; max-height:72px; overflow:auto; }
+.br-notice>span small { display:block; font-size:12px; }
 .br-notice button, .br-fine button { color:var(--br-accent); gap:4px; font-size:inherit; padding:3px 5px; }
 .br-notice[role=alert] { background:var(--br-hover); color:var(--br-ink); }
 @media (prefers-reduced-motion:no-preference) {

@@ -1,0 +1,248 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type { SessionProgress } from './sessions.ts'
+
+interface Session { id:string; seq:number }
+interface Input {
+  id:string
+  source:{ kind:string; rpcId?:string; senderSessionId?:string }
+}
+interface Agent {
+  id:string
+  session:Session
+  status:'running'|'idle'
+  inbox:{nextTurn:Input[];remove(id:string):boolean}
+  whenIdle():Promise<void>
+}
+interface Activation { id:string; runId:string; parentSessionId:string; local:boolean }
+type Event =
+  | { type:'turn/start'; data:{turn:number} }
+  | { type:'turn/end'; data:{turn:number;reason:{kind:string;error?:{message:string}}} }
+  | { type:'tool/call'; data:{turn:number;step:number;name:string;callId:string} }
+  | { type:'tool/result'; data:{turn:number;step:number;message:{toolCallId:string;isError?:boolean};meta?:{statusCode?:number;url?:string}} }
+  | { type:'approval/asked'|'approval/decided'; data:{id:string} }
+interface Subagents {
+  rootOf(agent:Agent):Agent
+  waitForTreeWork(root:Agent):Promise<boolean>
+  interrupt(id:string,authority:{kind:'ancestor';agent:Agent}):void
+}
+interface Host {
+  agents:{ get(id:string):Agent|undefined }
+  get(service:'subagents'):Subagents|undefined
+  sessionController:{
+    prompt(request:{sessionId:string;requestId:string;mode:'queue';content:{type:'text';text:string}[]}, signal:AbortSignal):Promise<unknown>
+    cancel(request:{sessionId:string}):unknown
+  }
+  on(name:'agent/inbox/inserted',listener:(payload:{agent:Agent;message:Input})=>void):()=>void
+  on(name:'agent/inbox/claimed',listener:(payload:{agent:Agent;message:Input;turn:number})=>void):()=>void
+  on(name:'subagent/start'|'subagent/end',listener:(activation:Activation)=>void):()=>void
+  on(name:'session/event',listener:(session:Session,event:Event)=>void):()=>void
+}
+
+// One residency epoch, not the durable member id. Even the same child's next
+// activation must start with fresh tool receipts and approval state.
+class Participant {
+  readonly agent:Agent | undefined
+  readonly runId:string
+  readonly calls=new Map<string,{step:number;name:string}>()
+  readonly approvals=new Set<string>()
+  turn?:number
+
+  constructor(agent:Agent|undefined,runId:string) {
+    this.agent=agent
+    this.runId=runId
+  }
+  endTurn() {
+    this.turn=undefined
+    this.calls.clear()
+    this.approvals.clear()
+  }
+}
+
+function activity(participants:Map<string,Participant>, editor:Participant):SessionProgress {
+  let searching=false
+  let waiting=editor.turn===undefined && participants.size>1
+  for (const [id,participant] of participants) {
+    if (participant.approvals.size) return {status:'approval',approvalSessionId:id}
+    for (const {name} of participant.calls.values()) {
+      if (name==='ask_user') return {status:'approval',approvalSessionId:id}
+      if (name==='web_fetch' || name==='web_search') searching=true
+      if (name==='wait_agent') waiting=true
+    }
+  }
+  return {status:searching?'searching':waiting?'waiting':'running'}
+}
+
+// The editor may finish several turns before the issue is ready. DSH delivers
+// both send_message and settlement notices itself. Never prompt again here.
+export async function runEdition(
+  ctx:Context, sessionId:string, requestId:string, text:string,
+  progress:(p:SessionProgress)=>void, signal:AbortSignal,
+):Promise<string> {
+  signal.throwIfAborted()
+  const host=ctx as unknown as Host
+  const root=host.agents.get(sessionId)
+  if (!root || root.status!=='idle' || root.inbox.nextTurn.length) throw new Error('采编会话未就绪，请稍后重试。')
+  const tree=host.get('subagents')
+  const editor=new Participant(root,requestId)
+  const participants=new Map([[sessionId,editor]])
+  // A settlement can reach the parent after its sender is no longer resident.
+  const members=new Set<string>()
+  let claimed=false
+  let foreign=false
+  let admitting=true
+  let offLateAdmission:(()=>void)|undefined
+  const failure=new AbortController()
+  const stop=AbortSignal.any([signal,failure.signal])
+  const timer=setTimeout(()=>failure.abort(new Error('采编等待超时，请在原生会话检查成员、模型或审批。')),15*60*1000)
+
+  const retract=()=>{
+    const pending=root.inbox.nextTurn.find(m=>m.source.rpcId===requestId)
+    if (pending) root.inbox.remove(pending.id)
+  }
+
+  function checkInput(input:Input,turn?:number) {
+    if (stop.aborted) return
+    const {kind,rpcId,senderSessionId}=input.source
+    const own=kind==='user' && rpcId===requestId
+    const report=kind==='agent-message' || kind==='subagent-settled'
+    if (!own && !report && !['user','retry','schedule','webhook'].includes(kind)) return
+    if (!own && !(report && claimed && senderSessionId && members.has(senderSessionId))) {
+      foreign=true
+      const message='采编会话收到其他请求，本次采编已停止。请到原生会话查看。'
+      progress({interrupted:message})
+      failure.abort(new Error(message))
+    } else if (turn!==undefined) {
+      claimed=true
+      editor.turn=turn
+      progress(activity(participants,editor))
+    }
+  }
+
+  const off=[
+    host.on('agent/inbox/inserted',({agent,message})=>{
+      if (agent===root) checkInput(message)
+    }),
+    host.on('agent/inbox/claimed',({agent,message,turn})=>{
+      if (agent===root) checkInput(message,turn)
+    }),
+    host.on('subagent/start',({parentSessionId,id,runId,local})=>{
+      if (!tree || stop.aborted || !claimed || id===sessionId) return
+      // A local descendant can resume without restoring its direct creator.
+      if (!participants.has(parentSessionId) && !(local && members.has(parentSessionId))) return
+      const agent=local ? host.agents.get(id) : undefined
+      if (local) {
+        try { if (!agent || tree.rootOf(agent)!==root) return }
+        catch { return }
+      }
+      if (participants.get(id)?.runId===runId) return
+      members.add(id)
+      participants.set(id,new Participant(agent,runId))
+      progress({...activity(participants,editor),tool:'subagent',memberCount:members.size})
+    }),
+    host.on('subagent/end',({id,runId})=>{
+      if (stop.aborted || id===sessionId || participants.get(id)?.runId!==runId) return
+      participants.delete(id)
+      progress(activity(participants,editor))
+    }),
+    host.on('session/event',(session,event)=>{
+      if (!claimed || stop.aborted) return
+      const member=participants.get(session.id)
+      if (!member || member.agent?.session!==session) return
+      const {type,data}=event
+      if (type==='turn/start') {
+        // Only the matching inbox claim can open another editor turn.
+        if (member!==editor) member.turn=data.turn
+        return
+      }
+      if (member.turn===undefined || !data || typeof data!=='object' || ('turn' in data && data.turn!==member.turn)) return
+      let fetched:string|undefined
+      switch (type) {
+        case 'tool/call':
+          member.calls.set(data.callId,data)
+          break
+        case 'tool/result': {
+          const key=data.message.toolCallId
+          const call=member.calls.get(key)
+          if (!call || data.step!==call.step) return
+          member.calls.delete(key)
+          const code=data.meta?.statusCode
+          if (call.name==='web_fetch' && !data.message.isError && code && code>=200 && code<300) {
+            fetched=data.meta?.url
+          }
+          break
+        }
+        case 'approval/asked': member.approvals.add(data.id); break
+        case 'approval/decided': member.approvals.delete(data.id); break
+        case 'turn/end':
+          member.endTurn()
+          if (member===editor && data.reason.kind!=='completed') {
+            failure.abort(new Error(data.reason.error?.message || '主编未完成采编，请检查原生会话。'))
+            return
+          }
+          break
+        default: return
+      }
+      progress({...activity(participants,editor),...(fetched ? {fetched}:{}),
+        ...(type==='tool/call' && data.name!=='subagent' ? {tool:data.name}:{})})
+    }),
+  ]
+
+  let rejectStop!:(reason:unknown)=>void
+  const cancelled=new Promise<never>((_,reject)=>{ rejectStop=reject })
+  const cancel=()=>{
+    rejectStop(stop.reason)
+    // DSH checks its signal before async prompt admission. If admission still
+    // succeeds after cancellation, withdraw only our input before the wake.
+    if (admitting && !claimed) {
+      offLateAdmission=host.on('agent/inbox/inserted',({agent,message})=>{
+        if (agent===root && message.source.rpcId===requestId) retract()
+      })
+    }
+    // DSH's interrupt preserves unrelated turns. Draining the tree would
+    // permanently disable delegation on this editor, even after a retry.
+    if (!foreign && editor.turn!==undefined && host.agents.get(sessionId)===root) {
+      try { host.sessionController.cancel({sessionId}) } catch { /* Detached during cancellation. */ }
+      // An abort before pre-step commits can return the claim asynchronously.
+      void root.whenIdle().then(retract).catch(()=>{})
+    }
+    for (const id of participants.keys()) {
+      if (id===sessionId) continue
+      try { tree?.interrupt(id,{kind:'ancestor',agent:root}) } catch { /* Already detached. */ }
+    }
+  }
+  const run=async()=>{
+    try {
+      await host.sessionController.prompt({
+        sessionId,requestId,mode:'queue',content:[{type:'text',text}],
+      },stop)
+    } finally {
+      admitting=false
+      offLateAdmission?.()
+    }
+    // Match DSH headless's join protocol. A child's last message may wake the
+    // editor before waitForTreeWork returns, even if it observed no live child.
+    while (true) {
+      stop.throwIfAborted()
+      await root.whenIdle()
+      stop.throwIfAborted()
+      if (!claimed) throw new Error('主编未接收本次采编请求，请检查原生会话。')
+      const seq=root.session.seq
+      const joined=await tree?.waitForTreeWork(root)
+      stop.throwIfAborted()
+      if (!joined && root.status==='idle' && root.session.seq===seq) break
+    }
+    return '' // Only Newsroom's durable publication receipt establishes success.
+  }
+  stop.addEventListener('abort',cancel,{once:true})
+  try {
+    return await Promise.race([cancelled,run()])
+  } catch (error) {
+    failure.abort(error)
+    throw error
+  } finally {
+    clearTimeout(timer)
+    stop.removeEventListener('abort',cancel)
+    for (const dispose of off) dispose()
+    retract()
+  }
+}

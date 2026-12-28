@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { editorPrompt, registerEditor } from '../src/host/editor.ts'
+import { defaults, resolveSettings, type SettingsFields } from '../src/settings.ts'
 import type { Published } from '../src/shared.ts'
 
 const source = { publisher: '观测站', title: '公开观测记录', href: 'https://example.org/observation' }
@@ -25,7 +26,7 @@ interface TestTool {
   output: { render(args: unknown, result: unknown): { type: string; text: string }[] }
 }
 
-function setup() {
+function setup(settings: SettingsFields = defaults) {
   const tools = new Map<string, TestTool>()
   const requests: unknown[][] = []
   const issues: Published[] = []
@@ -37,6 +38,7 @@ function setup() {
   registerEditor(ctx as unknown as Context, {
     getIssues: () => issues,
     current: id => id === 'editor' ? run : undefined,
+    limits: id => id === 'editor' ? settings : undefined,
     async generate(...args) { requests.push(args); return 'requested-id' },
     async publish(sessionId, runId, issue) {
       issues.push({ ...issue, sessionId, runId, publishedAt: Date.UTC(2026, 11, 27, issues.length) })
@@ -56,9 +58,15 @@ function setup() {
 test('单期要求只传给该次采编，生成工具不接收长期设置', async () => {
   const {call,requests} = setup()
   await call('generate',{instructions:'仅这次看游戏展'},'reader')
+  await call('generate',{instructions:'只看新预告',slotId:'night-id'},'reader')
   await assert.rejects(call('generate',{instructions:'字'.repeat(4001)},'reader'))
   await assert.rejects(call('generate',{fields:{team:false}},'reader'))
-  assert.deepEqual(requests,[[undefined,'reader','仅这次看游戏展']])
+  await assert.rejects(call('generate',{slotId:' '},'reader'),/slotId/)
+  await assert.rejects(call('generate',{slotId:'a'.repeat(129)},'reader'),/slotId/)
+  assert.deepEqual(requests,[
+    [undefined,'reader','仅这次看游戏展',undefined],
+    [undefined,'reader','只看新预告','night-id'],
+  ])
 })
 
 test('普通会话仅委托采编，不能冒充编辑交稿，编辑也不能递归开新任务', async () => {
@@ -93,7 +101,20 @@ test('整期发布后按会话和任务幂等，速览与逐条共用校验后�
   assert.equal(entry.sources[1].restricted, true)
 })
 
-test('默认提示、工具参数和实际交稿使用相同的条数上限，开场、转场和点评可省略', async () => {
+test('子代理只能提供采编材料，不能发起新刊或代替主编交稿',async()=>{
+  const {tools,requests,issues}=setup()
+  const exec={
+    agent:{session:{id:'editor',header:{origin:'subagent'}}},
+    signal:new AbortController().signal,
+  }
+  await assert.rejects(tools.get('briefroom_publish')!.execute(draft,exec),/主编/)
+  await assert.rejects(tools.get('briefroom_generate')!.execute({},{
+    ...exec,agent:{session:{id:'research',header:{origin:'subagent'}}},
+  }),/递归/)
+  assert.equal(requests.length + issues.length,0)
+})
+
+test('默认提示采用全局值，公开工具兼容所有可选篇幅，执行时按本期上限收稿', async () => {
   const { call, tools } = setup()
   const schema = tools.get('briefroom_publish')!.parameters
   const { maxItems, items } = schema.properties.stories
@@ -101,12 +122,61 @@ test('默认提示、工具参数和实际交稿使用相同的条数上限，�
   assert.equal(items.required.includes('linkIn'), false)
   assert.equal(items.required.includes('note'), false)
   const prompt = editorPrompt('run-1')
-  assert.ok(prompt.includes(`最多 ${maxItems} 条`))
+  assert.equal(maxItems,20)
+  assert.ok(prompt.includes(`最多 ${defaults.maxStories} 条`))
   assert.match(prompt, /briefroom_search\(\{\}\)/)
-  assert.match(prompt, /最多 3 次 web_search、7 次 web_fetch/)
-  const stories = Array.from({ length: maxItems + 1 }, (_, i) => ({ ...story, title: '观测 ' + i }))
-  await assert.rejects(call('publish', { ...draft, stories }), /stories/)
-  await call('publish', { ...draft, stories: stories.slice(0, maxItems) })
+  assert.match(prompt, /目标 3–5 条，最多 5 条/)
+  assert.match(prompt, /地域与题材不限/)
+  assert.ok(prompt.includes(defaults.persona.text))
+  const stories = Array.from({ length: 6 }, (_, i) => ({ ...story, title: '观测 ' + i }))
+  await assert.rejects(call('publish', { ...draft, stories }), /stories.*1–5/)
+  await call('publish', { ...draft, stories: stories.slice(0, 5) })
+})
+
+test('整期按实际快照收稿，设置为 1 或 20 条也可提交，证据不足允许少于目标',async()=>{
+  const stories = Array.from({length:21},(_,i)=>({...story,title:'试验 '+i}))
+  for(const [minStories,maxStories,verified] of [[1,1,1],[4,5,2],[8,20,20]]){
+    const settings=resolveSettings({minStories,maxStories})
+    const {call,issues}=setup(settings)
+    const prompt=editorPrompt('run-1',undefined,settings)
+    assert.ok(prompt.includes(`最多 ${maxStories} 条`))
+    assert.match(prompt,/证据不足可少写/)
+    await assert.rejects(call('publish',{...draft,stories:stories.slice(0,maxStories+1)}),/stories/)
+    await call('publish',{...draft,stories:stories.slice(0,verified)})
+    assert.equal(issues[0].stories.length,verified)
+  }
+})
+
+test('时段题材、继承的地域、语言与编辑要求分开提供，单次风格不串到下期',()=>{
+  const settings=resolveSettings(
+    {regions:['国际'],topics:['科技'],language:'English',instructions:'不要剧透'},
+    {topics:['游戏','影视'],scope:'only',persona:{preset:'custom',text:'每条先写时间。\n不作点评。'}},
+  )
+  const prompt=editorPrompt('run-1','仅本期用问答体',settings)
+  assert.match(prompt,/仅限所选范围.*国际.*游戏.*影视/)
+  assert.doesNotMatch(prompt,/科技/)
+  assert.match(prompt,/English/)
+  assert.match(prompt,/不要剧透/)
+  assert.ok(prompt.includes(JSON.stringify(settings.persona.text)))
+  assert.match(prompt,/仅本期用问答体/)
+  assert.match(prompt,/不能放宽事实核验/)
+  const next=editorPrompt('run-2',undefined,{...settings,scope:'prefer'})
+  assert.match(next,/优先关注所选范围/)
+  assert.doesNotMatch(next,/仅本期用问答体/)
+})
+
+test('协作说明匹配原生能力，关闭任务板仍鼓励委派，缺少子代理时独立采编',()=>{
+  const env={provider:'provider',model:'model',delegate:true,board:true}
+  const team=editorPrompt('run-1',undefined,defaults,env)
+  assert.match(team,/subagent/)
+  assert.match(team,/team_task_create/)
+  assert.match(team,/交叉核实|独立核查/)
+  const delegate=editorPrompt('run-2',undefined,{...defaults,team:false},{...env,board:false})
+  assert.match(delegate,/subagent/)
+  assert.doesNotMatch(delegate,/team_task_create/)
+  const solo=editorPrompt('run-3',undefined,defaults,{...env,delegate:false,board:false})
+  assert.match(solo,/单人采编/)
+  assert.doesNotMatch(solo,/subagent|team_task_create/)
 })
 
 test('同一组材料省略可选文字或留空时不生成占位，阅读时长按实际文字计算', async () => {

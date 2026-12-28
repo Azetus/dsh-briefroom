@@ -169,7 +169,7 @@ export async function settingsAction(
     if (action==='delete') return {ok:true,status:'deleted',version:saved.version,target:id,
       slots:saved.slots.map(s=>summary(saved,s)),message:'已删除时段草稿。'}
     const updated = saved.slots.find(s=>s.id===id)
-    const message = updated && !updated.schedule ? '已保存时段草稿，不会自动出刊。' : '设置已保存，暂不影响实际采编。'
+    const message = updated && !updated.schedule ? '已保存时段草稿，可按此时段手动生成，不会自动出刊。' : '设置已保存，从下一次新建采编任务起使用。'
     return {ok:true,status:'saved',...readback(saved,catalog,updated),message:message+(check.warning ?? '')}
   } catch (error) {
     signal.throwIfAborted()

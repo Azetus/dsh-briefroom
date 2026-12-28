@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import test from 'node:test'
+import type { Context } from '@deepseek-ai/cordis'
+import { runEdition } from '../src/host/edition-run.ts'
+import type { SessionProgress } from '../src/host/sessions.ts'
+
+type Source={kind:string;rpcId?:string;senderSessionId?:string}
+function agent(id:string) {
+  const nextTurn:{id:string;source:Source}[]=[]
+  return {
+    id, status:'idle', session:{id,seq:0}, whenIdle:async()=>{},
+    inbox:{nextTurn,remove(key:string){ nextTurn.splice(nextTurn.findIndex(m=>m.id===key),1) }},
+  }
+}
+type Agent=ReturnType<typeof agent>
+const own={kind:'user',rpcId:'request'}
+const report={kind:'agent-message',senderSessionId:'writer'}
+const settled={kind:'subagent-settled',senderSessionId:'writer'}
+
+function fixture(solo=false) {
+  const bus=new EventEmitter()
+  const root=agent('editor')
+  const registry=new Map([[root.id,root]])
+  const messages:SessionProgress[]=[]
+  const cancelled:string[]=[]
+  const stop=new AbortController()
+  const submitted:unknown[]=[]
+  const tree={
+    rootOf:(a:Agent)=>a.id==='foreign'?a:root,
+    waitForTreeWork:async()=>false,
+    interrupt:(id:string,auth:{kind:string;agent:Agent})=>{
+      assert.equal(auth.kind,'ancestor')
+      assert.equal(auth.agent,root)
+      cancelled.push(id)
+    },
+  }
+  const host={
+    get:(service:string)=>service==='subagents'&&!solo?tree:undefined,
+    agents:{get:(id:string)=>registry.get(id)},
+    sessionController:{
+      prompt:async()=>{},
+      cancel:({sessionId}:{sessionId:string})=>cancelled.push(sessionId),
+    },
+    on(name:string,fn:(...args:unknown[])=>void) {
+      bus.on(name,fn)
+      return ()=>bus.off(name,fn)
+    },
+  }
+  const emit=(a:Agent,type:string,data:unknown)=>{
+    ++a.session.seq
+    bus.emit('session/event',a.session,{type,data})
+  }
+  const begin=(a:Agent,turn=1,source:Source=a===root?own:report)=>{
+    a.status='running'
+    emit(a,'turn/start',{turn})
+    bus.emit('agent/inbox/claimed',{agent:a,message:{source},turn})
+    emit(a,'user/message',{source})
+  }
+  const end=(a:Agent,turn=1,kind='completed')=>{
+    emit(a,'turn/end',{turn,reason:{kind}})
+    a.status='idle'
+  }
+  const start=(id='writer',runId='one',parentSessionId=root.id,local=true)=>{
+    const child=agent(id)
+    registry.set(id,child)
+    bus.emit('subagent/start',{id,runId,parentSessionId,local})
+    begin(child)
+    return child
+  }
+  const finish=(a:Agent,runId='one',stopReason='completed')=>{
+    bus.emit('subagent/end',{id:a.id,runId,stopReason})
+  }
+  const fetch=(a:Agent,callId='id',turn=1,name='web_fetch')=>emit(a,'tool/call',{step:1,turn,name,callId})
+  const result=(a:Agent,url:string,callId='id',statusCode=200,isError=false,turn=1)=>
+    emit(a,'tool/result',{step:1,turn,message:{toolCallId:callId,isError},meta:{url,statusCode}})
+  const run=(scenario:()=>void|Promise<void>)=>{
+    host.sessionController.prompt=async()=>{
+      submitted.push(own)
+      await scenario()
+    }
+    return runEdition(host as unknown as Context,root.id,own.rpcId,'采编',p=>messages.push(p),stop.signal)
+  }
+  const receipts=()=>messages.flatMap(p=>p.fetched?[p.fetched]:[])
+  return {root,tree,bus,messages,cancelled,stop,submitted,emit,begin,end,start,finish,fetch,result,run,receipts}
+}
+
+test('只有成员完成通知也能唤醒主编交稿，两个会话相同调用号的取页分别归属',async()=>{
+  const f=fixture()
+  const {root}=f
+  let joins=0
+  await f.run(()=>{
+    f.begin(root)
+    const child=f.start()
+    f.fetch(root)
+    f.fetch(child)
+    f.result(root,'https://a.test/')
+    f.end(root)
+    f.tree.waitForTreeWork=async()=>{
+      if (++joins>1) return false
+      f.result(child,'https://b.test/')
+      f.end(child)
+      f.finish(child)
+      f.begin(root,2,settled)
+      f.fetch(root,'publish',2,'briefroom_publish')
+      f.end(root,2)
+      return true
+    }
+  })
+  assert.equal(joins,2)
+  assert.equal(f.submitted.length,1)
+  assert.equal(f.messages[0].status,'running')
+  assert.ok(f.messages.some(p=>p.tool==='subagent' && p.memberCount===1))
+  assert.deepEqual(f.receipts(),['https://a.test/','https://b.test/'])
+  assert.equal(f.messages.filter(p=>p.tool==='briefroom_publish').length,1)
+  assert.deepEqual(f.bus.eventNames(),[])
+})
+
+test('成员先发消息后结束，两个通知在同一轮到达，宿主即使未观测到等待也按序号复查',async()=>{
+  const f=fixture()
+  let joins=0
+  await f.run(()=>{
+    f.begin(f.root)
+    const child=f.start()
+    f.end(f.root)
+    f.tree.waitForTreeWork=async()=>{
+      if (++joins===1) {
+        f.begin(f.root,2,report)
+        f.fetch(child)
+        f.result(child,'https://during.test/')
+        f.end(child)
+        f.finish(child)
+        f.bus.emit('agent/inbox/claimed',{agent:f.root,turn:2,message:{source:settled}})
+        f.end(f.root,2)
+      }
+      return false
+    }
+  })
+  assert.equal(joins,2)
+  assert.equal(f.submitted.length,1)
+  assert.deepEqual(f.receipts(),['https://during.test/'])
+  assert.ok(f.messages.some(p=>p.status==='waiting'))
+})
+
+test('证据必须属于当前本地成员的当前激活和成功调用，子级审批跳转到实际会话',async()=>{
+  const f=fixture()
+  await f.run(()=>{
+    f.begin(f.root)
+    for (const excluded of [f.start('foreign'), f.start('other','one','unknown'), f.start('remote','one','editor',false)]) {
+      f.fetch(excluded)
+      f.result(excluded,'https://not-local.test/')
+    }
+    const first=f.start()
+    f.fetch(first)
+    f.finish(first)
+    const next=f.start('writer','two')
+    f.finish(first)
+    f.fetch(next)
+    f.result(first,'https://late.test/')
+    f.result(next,'https://failed.test/','id',200,true)
+    f.fetch(next,'not-found')
+    f.result(next,'https://404.test/','not-found',404)
+    f.fetch(next,'other',1,'web_search')
+    f.result(next,'https://search.test/','other')
+    const sub=f.start('reviewer','review','writer')
+    f.emit(sub,'approval/asked',{id:'ask'})
+    assert.equal(f.messages.at(-1)?.approvalSessionId,sub.id)
+    f.emit(sub,'approval/decided',{id:'ask'})
+    f.fetch(sub)
+    assert.equal(f.messages.at(-1)?.status,'searching')
+    f.result(sub,'https://evidence.test/')
+    f.result(sub,'https://duplicate.test/')
+    f.end(sub)
+    f.finish(sub,'review')
+    f.end(next,1,'aborted')
+    f.finish(next,'two','aborted')
+    const resumed=f.start('reviewer','later','writer')
+    f.fetch(resumed)
+    f.result(resumed,'https://resumed.test/')
+    f.end(resumed)
+    f.finish(resumed,'later')
+    f.end(f.root)
+  })
+  assert.deepEqual(f.receipts(),['https://evidence.test/','https://resumed.test/'])
+  assert.deepEqual(f.cancelled,[])
+})
+
+test('没有可选的 subagents 服务时主编仍能单人完成，错误和重复请求不会伪造成功',async()=>{
+  const f=fixture(true)
+  await f.run(()=>{
+    f.begin(f.root)
+    f.fetch(f.root)
+    f.result(f.root,'https://solo.test/')
+    f.end(f.root)
+  })
+  assert.deepEqual(f.receipts(),['https://solo.test/'])
+  await assert.rejects(f.run(()=>{}),/未接收/)
+  await assert.rejects(f.run(()=>{f.begin(f.root);f.end(f.root,1,'error')}),/未完成/)
+  assert.deepEqual(f.bus.eventNames(),[])
+})
+
+test('主编会话插话或旧成员唤醒时立即撤销交稿和取页资格，保留新消息',async()=>{
+  for (const source of [{kind:'user',rpcId:'native'},{kind:'agent-message',senderSessionId:'old'}]) {
+    const f=fixture()
+    await assert.rejects(f.run(()=>{
+      f.begin(f.root)
+      const member=f.start()
+      f.fetch(member)
+      f.root.inbox.nextTurn.push({id:'native',source})
+      f.bus.emit('agent/inbox/inserted',{agent:f.root,message:{source}})
+      assert.match(f.messages.at(-1)?.interrupted??'',/其他请求/)
+      f.result(member,'https://late.test/')
+    }),/其他请求/)
+    assert.deepEqual(f.cancelled,['writer'])
+    assert.deepEqual(f.receipts(),[])
+    assert.equal(f.root.inbox.nextTurn[0].id,'native')
+    assert.deepEqual(f.bus.eventNames(),[])
+  }
+})
+
+test('用户在宿主接收入箱前取消，撤回迟到的采编请求，保留另一条原生消息',async()=>{
+  const f=fixture()
+  let admit!:()=>void
+  const pending=new Promise<void>(resolve=>{admit=resolve})
+  const run=f.run(async()=>{
+    await pending
+    const message={id:'original',source:own}
+    f.root.inbox.nextTurn.push({id:'other',source:{kind:'user',rpcId:'other'}},message)
+    f.bus.emit('agent/inbox/inserted',{agent:f.root,message})
+  })
+  f.stop.abort()
+  await assert.rejects(run,{name:'AbortError'})
+  admit()
+  await new Promise<void>(resolve=>setImmediate(resolve))
+  assert.deepEqual(f.root.inbox.nextTurn.map(m=>m.id),['other'])
+  assert.deepEqual(f.cancelled,[])
+  assert.deepEqual(f.bus.eventNames(),[])
+})
+
+test('成员等待无响应也能停止，只中断本次仍在运行的成员',async()=>{
+  const f=fixture()
+  f.tree.waitForTreeWork=()=>{
+    queueMicrotask(()=>f.stop.abort())
+    return new Promise<boolean>(()=>{})
+  }
+  await assert.rejects(f.run(()=>{
+    f.begin(f.root)
+    const ended=f.start('finished')
+    f.end(ended)
+    f.finish(ended)
+    f.start()
+    f.start('foreign')
+    f.end(f.root)
+  }),{name:'AbortError'})
+  assert.deepEqual(f.cancelled,['writer'])
+  assert.deepEqual(f.bus.eventNames(),[])
+})
+
+test('超时不能无限挂起，终止仍在工作的主编和成员并释放监听',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const f=fixture()
+  const run=f.run(()=>{
+    f.begin(f.root)
+    f.start()
+    f.root.whenIdle=()=>new Promise<void>(()=>{})
+  })
+  t.mock.timers.tick(15*60*1000)
+  await assert.rejects(run,/超时/)
+  assert.deepEqual(f.cancelled,['editor','writer'])
+  assert.deepEqual(f.bus.eventNames(),[])
+})

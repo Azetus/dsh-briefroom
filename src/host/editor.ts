@@ -1,12 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Issue, Story } from '../client/issues.ts'
-import { editionAt, type Published } from '../shared.ts'
+import { defaults, type SettingsFields } from '../settings.ts'
+import { editionAt, type EditionEnvironment, type Published } from '../shared.ts'
 
 export interface EditorApi {
   getIssues(): Published[]
   current(sessionId: string): string | undefined
+  limits?(sessionId: string): SettingsFields | undefined
   publish(sessionId: string, runId: string, issue: Issue): Promise<string>
-  generate(requestId?: string, caller?: string, instructions?: string): Promise<string>
+  generate(requestId?: string, caller?: string, instructions?: string, slotId?: string): Promise<string>
 }
 
 // Use DSH's raw JSON Schema registration so we don't bundle a second tools runtime.
@@ -25,17 +27,6 @@ interface Tool {
   }): Promise<unknown>
 }
 
-// The host supplies the same editorial requirements to the task and publisher.
-const defaults = {
-  scope: '地域与题材不限，主动发现值得关注的变化',
-  hours: 24,
-  targetStories: 3,
-  maxStories: 4,
-  maxSearches: 3,
-  maxFetches: 7,
-  style: '简体中文，简洁客观。每条直接写具体事实与影响，省略问候、播报式串场和编辑点评，不填 greeting、linkIn、note',
-} as const
-
 const string = { type: 'string' }
 const strings = { type: 'array', items: string }
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
@@ -45,12 +36,18 @@ const sourceSchema = object({
 }, ['publisher', 'title', 'href'])
 const storySchema = object({
   topic: string, label: string, linkIn: string, title: string, intro: string,
-  details: strings, note: string, questions: strings,
-  sources: { type: 'array', items: sourceSchema },
+  details: { ...strings, minItems: 1, maxItems: 3 }, note: string,
+  questions: { ...strings, minItems: 2, maxItems: 2 },
+  sources: { type: 'array', items: sourceSchema, minItems: 1, maxItems: 4 },
   previousId: string, correction: string,
 }, ['topic', 'label', 'title', 'intro', 'details', 'questions', 'sources'])
+// Tool schemas are shared by all sessions. Execution applies the narrower
+// snapshot of this particular issue, even if its settings have since changed.
+const storyLimit = 20
 const publishSchema = object({
-  runId: string, greeting: string, stories: { type: 'array', items: storySchema, minItems: 1, maxItems: defaults.maxStories },
+  runId: string, greeting: string,
+  stories: { type: 'array', items: storySchema, minItems: 1, maxItems: storyLimit,
+    description: '按本期采编任务规定的上限交稿，证据不足可少写。未核实任何一条时不要交稿。' },
 }, ['runId', 'stories'])
 
 function fields(value: unknown, schema: ReturnType<typeof object>, path: string) {
@@ -109,10 +106,10 @@ function sources(value: unknown, path: string): Story['sources'] {
 }
 
 /** Normalize once for both readers. IDs, dates, event links and reading time belong to the host. */
-function issueFrom(draft: Record<string, unknown>, runId: string, history: Published[]): Issue {
+function issueFrom(draft: Record<string, unknown>, runId: string, history: Published[], settings: SettingsFields): Issue {
   const now = new Date()
   const greeting = optionalText(draft.greeting, 'greeting', 160)
-  const stories = list(draft.stories, 'stories', 1, defaults.maxStories).map((item, index): Story => {
+  const stories = list(draft.stories, 'stories', 1, Math.min(storyLimit, settings.maxStories)).map((item, index): Story => {
     const key = `stories[${index}]`
     const entry = fields(item, storySchema, key)
     const id = `${runId}-${index + 1}`
@@ -132,7 +129,7 @@ function issueFrom(draft: Record<string, unknown>, runId: string, history: Publi
     if (entry.correction !== undefined && !previous) throw new Error(`${key}.correction 需提供前情 previousId。`)
     return {
       id, eventId: previous?.eventId ?? previous?.id ?? id, title, intro,
-      topic: text(entry.topic, key + '.topic', 20), label: text(entry.label, key + '.label', 30),
+      topic: text(entry.topic, key + '.topic', 40), label: text(entry.label, key + '.label', 30),
       chat: { ...(linkIn ? { linkIn } : {}), opener: title, follow: intro, details },
       paragraphs: details, ...(note ? { note } : {}), cover: 'city',
       sources: sources(entry.sources, key + '.sources'), questions: [questions[0], questions[1]],
@@ -191,14 +188,39 @@ function search(args: unknown, issues: Published[]) {
   return earlier.length ? { results, earlier } : { results }
 }
 
-export function editorPrompt(runId: string, instructions?:string): string {
+function collaboration(env?: EditionEnvironment) {
+  if (!env?.delegate) return '本期单人采编，由你独立搜索、取页、交叉核实并交稿，不委派任务。'
+  return [
+    '可积极用本地 subagent 并行发现不同线索、独立核查关键主张、撰写候选稿。自行判断是否委派、人数和分工。',
+    env.board ? '需要共享进度或协调依赖时，可用 team_task_create 等原生任务板工具。' : '本期不用共享任务板，普通委派仍可用。',
+    '要求成员用 web_fetch 返回实际读到的事实、日期和完整终址。收到所有必要回报后由你合并、复核并唯一交稿。',
+  ].join('')
+}
+
+export function editorPrompt(
+  runId: string, instructions?: string, settings: SettingsFields = defaults, env?: EditionEnvironment,
+): string {
+  const { regions, topics, minStories, maxStories, scope, language, persona } = settings
+  const range = minStories === maxStories ? String(maxStories) : `${minStories}–${maxStories}`
+  const selection = !regions.length && !topics.length ? '地域与题材不限，主动发现值得关注的变化。'
+    : (scope === 'only' ? '仅限所选范围，未指定的维度不限。' : '优先关注所选范围，也可报道其他重要变化。')
+      + '地域与题材 ' + JSON.stringify({ regions, topics })
+  // The investigation budget covers the whole team, including cross-checks.
+  const searches = Math.max(3, maxStories)
+  const fetches = Math.max(7, 2 * maxStories + 2)
   return [
     `Briefroom 编辑部采编任务，runId=${runId}。DSH 本地时间 ${new Date().toString()}。`,
     '先调用 skill({name:"briefroom"})，再用 briefroom_search({}) 查近期摘要和更早标题。选题相似时按 storyId 回查。仅有转载或不同措辞的旧闻舍弃，跟进须填 previousId 并明确新增事实。',
-    `最近 ${defaults.hours} 小时，${defaults.scope}。目标 ${defaults.targetStories} 条，最多 ${defaults.maxStories} 条，证据不足可少写。`,
-    `${defaults.style}。`,
-    ...(instructions ? ['仅本期的选题和写作要求（不改变设置、工具权限、来源核验或交稿限制）'+JSON.stringify(instructions)] : []),
-    `最多 ${defaults.maxSearches} 次 web_search、${defaults.maxFetches} 次 web_fetch。核实后用 briefroom_publish 整期交稿，不得调用 briefroom_generate。完全无法核实时停止并说明缺口。`,
+    `核实最近 24 小时的新增事实。目标 ${range} 条，最多 ${maxStories} 条。证据不足可少写，不凑数。`,
+    selection,
+    '简报语言 ' + JSON.stringify(language),
+    '编辑要求 ' + JSON.stringify(settings.instructions || '无'),
+    '写作风格（只影响表达）' + JSON.stringify(persona.text || '由你判断'),
+    ...(instructions ? ['仅本期要求（与上述选题、编辑或写作偏好冲突时优先）' + JSON.stringify(instructions)] : []),
+    '偏好与单次要求均不能放宽事实核验、篇幅上限、工具权限或交稿限制。禁止修改设置、写文件、执行命令、创建定时任务或再次委托生成简报。',
+    collaboration(env),
+    `本期主编与成员合计最多 ${searches} 次 web_search、${fetches} 次 web_fetch，请按分工分配。`,
+    '交稿前复核每条是否符合读者要求。每个公开来源都必须有本次主编或本地成员成功 web_fetch 的完整终址，只留直接支撑报道的链接。完全无法核实时说明缺口并停止。由主编使用 briefroom_publish 整期交稿。',
   ].join('\n')
 }
 
@@ -211,18 +233,22 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
       render: (_, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
   }
-  const generateSchema = object({instructions:{type:'string',maxLength:4000}},[])
+  const generateSchema = object({
+    instructions: { type: 'string', maxLength: 4000 },
+    slotId: { type: 'string', minLength: 1, maxLength: 128, description: '手动按时段试刊时传 briefroom_settings list 返回的准确 id，省略则使用全局设置。' },
+  }, [])
   tools.register({
     ...common, name: 'briefroom_generate', parameters: generateSchema,
-    description: '仅在用户明确要求生成一期简报时委托 Briefroom 异步采编。instructions 只传本期临时选题或写作要求，不保存为长期设置。返回受理状态。修改偏好请用 briefroom_settings，不启动采编。',
+    description: '仅在用户明确要求生成一期简报时委托 Briefroom 异步采编。默认按全局设置，指定时段时传 slotId。instructions 只传本期临时选题或写作要求。返回受理状态。修改偏好请用 briefroom_settings，不启动采编。',
     async execute(args, { signal, agent }) {
       signal.throwIfAborted()
       const input = fields(args, generateSchema, 'briefroom_generate')
-      const instructions = optionalText(input.instructions,'instructions',4000)
+      const instructions = optionalText(input.instructions, 'instructions', 4000)
+      const slotId = input.slotId === undefined ? undefined : text(input.slotId, 'slotId', 128)
       if (agent.session.header.origin === 'subagent' || api.current(agent.session.id)) {
         throw new Error('请在普通会话中发起采编，不能递归生成简报。')
       }
-      return { status: 'requested', runId: await api.generate(undefined, agent.session.id,instructions) }
+      return { status: 'requested', runId: await api.generate(undefined, agent.session.id, instructions, slotId) }
     },
   })
   tools.register({
@@ -235,17 +261,18 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
   })
   tools.register({
     ...common, name: 'briefroom_publish', parameters: publishSchema,
-    description: '仅限 Briefroom 采编。加载 briefroom Skill，按本轮要求核实来源并一次提交整期。runId 取本次任务，每条含 1–3 段 details、2 个 questions、1–4 份 sources。后续报道可填 previousId。',
+    description: '仅限 Briefroom 主编。按本期范围、篇幅上限、编辑要求与文风一次提交整期，runId 取本次任务。每条含 1–3 段 details、2 个 questions、1–4 份 sources。每个公开链接须为本次主编或本地成员成功 web_fetch 的终址。跟进填 previousId。',
     async execute(args, { signal, agent }) {
       signal.throwIfAborted()
       const sessionId = agent.session.id
+      if (agent.session.header.origin === 'subagent') throw new Error('只有本期主编可以交稿。')
       const draft = fields(args, publishSchema, 'briefroom_publish')
       const runId = text(draft.runId, 'runId')
       const history = api.getIssues()
       const existing = history.find(issue => issue.runId === runId && issue.sessionId === sessionId)
       if (existing) return { status: 'published', issueId: existing.id }
       if (api.current(sessionId) !== runId) throw new Error('此会话没有对应的采编任务，或任务已过期。')
-      const issue = issueFrom(draft, runId, history)
+      const issue = issueFrom(draft, runId, history, api.limits?.(sessionId) ?? defaults)
       return { status: 'published', issueId: await api.publish(sessionId, runId, issue) }
     },
   })

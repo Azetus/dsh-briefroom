@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ArrowLeft, CalendarClock, Check, Eye, Feather, Info, SlidersHorizontal, Tags } from 'lucide-react'
 import type { SettingsFields } from '../settings.ts'
+import type { BriefroomProps } from '../shared.ts'
 import { General, Preferences, Preview, Select, Style } from './SettingsFields.tsx'
 import { Slots } from './SettingsSlots.tsx'
 import { useSettings } from './use-settings.ts'
@@ -17,14 +18,30 @@ const sections = {
 type Section = keyof typeof sections
 type Confirm = 'leave' | 'discard' | undefined
 
-export function Settings({onBack}: {onBack?:()=>void}) {
+export function Settings({onBack,onGenerate,generating}: {
+  onBack?:()=>void; onGenerate?:BriefroomProps['onGenerate']; generating?:boolean
+}) {
   const service = useSettings(onBack ? 'reader' : 'plugin')
   const {doc,catalog,dirty,change,issue,conflict,save,saving,saved,offline,error} = service
   const [section,setSection] = useState<Section>('general')
   const [id,setId] = useState('')
   const [confirm,setConfirm] = useState<Confirm>()
+  const [starting,setStarting] = useState(false)
+  const [failure,setFailure] = useState('')
   const root = useRef<HTMLDivElement>(null)
   const slot = doc?.slots.find(s=>s.id===id)
+  async function generate() {
+    if (!doc || !onGenerate || starting || generating || dirty || (id && !slot)) return
+    setStarting(true)
+    setFailure('')
+    try {
+      await onGenerate(undefined,{version:doc.version,slotId:slot?.id})
+      onBack?.()
+    } catch (reason) {
+      setFailure(reason instanceof Error ? reason.message : '未能开始采编，请稍后再试。')
+      void service.refresh()
+    } finally { setStarting(false) }
+  }
   const back = () => {
     if (saving) return
     if (dirty) setConfirm('leave')
@@ -104,8 +121,15 @@ export function Settings({onBack}: {onBack?:()=>void}) {
               {form.doc.slots.map(s=><option key={s.id} value={s.id}>{s.name || '未命名时段'} · {s.time}</option>)}
             </Select>}
           </div>
-          {schedule ? <p>时段草稿可以单独设置采编偏好。定时功能尚未接入，草稿不会自动出刊。</p>
-            : section==='preview' ? <p>按当前编辑内容合并各项设置，右侧标明每项的来源。</p>
+          {schedule ? <p>时段草稿不会自动出刊。可在「配置预览」里选择时段，按保存的设置手动生成。</p>
+            : section==='preview' && onGenerate ? <>
+              <div className="brs-between brs-trial">
+                <span>{dirty ? '请先保存更改，再生成简报。' : slot ? '仅本次使用这个时段，不会启用定时出刊。' : '使用全局默认设置。'}</span>
+                <Button size="sm" variant="primary" disabled={starting || generating || dirty || saving || !!offline || !!(id && !slot)}
+                  onClick={()=>void generate()}>{generating || starting ? '采编中' : '按此配置生成一期'}</Button>
+              </div>
+              {failure && <p role="alert">{failure}</p>}
+            </> : section==='preview' ? <p>按当前编辑内容合并各项设置，右侧标明每项的来源。</p>
             : slot ? <p>仅调整「{slot.name}」。未修改的选项会跟随全局设置。</p>
             : section==='topics' ? <p>可多选或添加自定义范围。留空时由 DSH 自主选题。</p>
             : section==='style' ? <p>选择一个预设作为起点，也可以完全自己写。</p> : null}
@@ -117,7 +141,7 @@ export function Settings({onBack}: {onBack?:()=>void}) {
             {schedule && <Slots doc={form.doc} homeZone={form.catalog.timeZone} change={change}
               open={next=>{setId(next);go('topics')}}/>}
           </fieldset>
-          {!schedule && <p className="brs-note"><Info size={14}/>设置保存在当前 DSH 主机，暂不影响实际采编。</p>}
+          {!schedule && <p className="brs-note"><Info size={14}/>{slot ? '时段设置仅在按该时段生成时使用。' : '保存后，新一期简报会使用这些设置。正在采编的一期不受影响。'}</p>}
         </section>
       </div>}
   </div>

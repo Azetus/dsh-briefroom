@@ -2,12 +2,25 @@ import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { SettingsFields } from '../settings.ts'
+import type { EditionEnvironment } from '../shared.ts'
+import { prepareEdition } from './edition-environment.ts'
+import { runEdition } from './edition-run.ts'
 
 export interface SessionProgress {
-  status?: 'running' | 'searching' | 'approval'
+  status?: 'running' | 'searching' | 'approval' | 'waiting'
+  approvalSessionId?: string
+  interrupted?: string
+  environment?: EditionEnvironment
+  memberCount?: number
   answer?: string
   tool?: string
   fetched?: string
+}
+
+interface EditionRequest {
+  fields:SettingsFields
+  render:(environment:EditionEnvironment)=>string
 }
 
 // Only the host provides these services. Keep the adapter independent of the Web client.
@@ -174,13 +187,16 @@ class Reply {
 interface Active {
   reply: Reply
   stop: AbortController
+  edition?: EditionRequest
 }
 
 export class BriefroomSessions {
+  private readonly ctx: Context
   private host: Host
   private active = new Map<string, Active>()
 
   constructor(ctx: Context) {
+    this.ctx = ctx
     this.host = ctx as unknown as Host
   }
 
@@ -235,6 +251,7 @@ export class BriefroomSessions {
     const task = this.active.get(sessionId)
     if (!task || task.reply.requestId !== requestId || task.reply.result !== undefined) return false
     task.stop.abort()
+    if (task.edition) return true // runEdition owns cancellation of the native tree.
     if (task.reply.owned) this.host.sessionController.cancel({ sessionId })
     else this.removeQueued(sessionId, requestId)
     return true
@@ -246,12 +263,12 @@ export class BriefroomSessions {
     if (queued) inbox?.remove(queued.id)
   }
 
-  async run(sessionId: string, requestId: string, text: string, onProgress: (p: SessionProgress) => void): Promise<string> {
+  async run(sessionId: string, requestId: string, text: string, onProgress: (p: SessionProgress) => void, edition?: EditionRequest): Promise<string> {
     this.checkArchive(sessionId)
     if (this.active.has(sessionId)) throw new Error('该会话正在处理上一条请求。')
     const reply = new Reply(requestId)
     const stop = new AbortController()
-    this.active.set(sessionId, { reply, stop })
+    this.active.set(sessionId, { reply, stop, edition })
     try {
       // Resume first so a cold Session's pending native inbox is visible before admission.
       const resolved = await this.host.sessionController.resolveAgent(sessionId)
@@ -259,8 +276,19 @@ export class BriefroomSessions {
       this.checkArchive(sessionId)
       stop.signal.throwIfAborted()
       const { agent } = resolved
-      if (agent.status === 'running' || agent.inbox.nextTurn.length || agent.inbox.nextStep.some(isReaderInput)) {
-        throw new Error('原生会话正在运行或有待处理的消息，请稍后再试。')
+      const checkIdle = () => {
+        stop.signal.throwIfAborted()
+        if (agent.status === 'running' || agent.inbox.nextTurn.length || agent.inbox.nextStep.some(isReaderInput)) {
+          throw new Error('原生会话正在运行或有待处理的消息，请稍后再试。')
+        }
+      }
+      checkIdle()
+      if (edition) {
+        const environment=await prepareEdition(this.ctx,sessionId,edition.fields,stop.signal)
+        this.checkArchive(sessionId)
+        checkIdle()
+        onProgress({environment})
+        return await runEdition(this.ctx,sessionId,requestId,edition.render(environment),onProgress,stop.signal)
       }
       return await this.collect(sessionId, reply, stop, text, onProgress)
     } finally {

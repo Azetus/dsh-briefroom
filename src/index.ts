@@ -29,7 +29,10 @@ const skill: SkillSummary = {
 
 async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<void> {
   const storage = await openStorage(ctx)
-  const room = new Newsroom(storage, new BriefroomSessions(ctx), editorPrompt)
+  const room = new Newsroom(storage, new BriefroomSessions(ctx), editorPrompt, () => {
+    if (!settings) throw new Error('无法读取简报设置，请检查存储后再生成。')
+    return settings.read()
+  })
   ctx.effect(() => async () => {
     await room.close()
     await storage.close()

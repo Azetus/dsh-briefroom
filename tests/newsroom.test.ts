@@ -4,10 +4,12 @@ import { randomUUID } from 'node:crypto'
 import { issues } from '../src/client/issues.ts'
 import { Newsroom, questionPrompt } from '../src/host/newsroom.ts'
 import { editorPrompt } from '../src/host/editor.ts'
+import { resolveSettings } from '../src/settings.ts'
 import { commandSchema } from '../src/host/http.ts'
 import { active } from '../src/shared.ts'
 import type { Storage, Table } from '../src/host/storage.ts'
 import type { SessionProgress } from '../src/host/sessions.ts'
+import type { SettingsDocument } from '../src/settings.ts'
 
 function table<T>(): Table<T> {
   const values = new Map<string,T>()
@@ -46,7 +48,7 @@ function fixture(store = storage()) {
     async run(session: string, id: string, prompt: string, progress: (p: SessionProgress)=>void) {
       sent.push(session)
       progress({status:'searching',tool:'web_fetch'})
-      progress({status:'running',fetched:issues[0].stories[0].sources[0].href})
+      for (const source of issues[0].stories[0].sources) progress({status:'running',fetched:source.href})
       ready.resolve()
       return stop.promise
     },
@@ -164,7 +166,7 @@ test('两期分配不同采编，按期续问，重启后可继续访问旧编�
     async run(session:string,id:string,prompt:string,progress:(p:SessionProgress)=>void) {
       calls.push({session,prompt})
       if (prompt === id) {
-        progress({fetched:source.sources[0].href})
+        for (const item of source.sources) progress({fetched:item.href})
         await room.publish(session,id,{...issues[0],id,greeting:undefined,stories:[
           {...source,id:id+'-1',note:undefined,chat:{...source.chat,linkIn:undefined}},
         ]})
@@ -252,9 +254,10 @@ test('旧编辑部的失败任务重试时隔离，后一次尝试不继承前�
       sessions.push(session)
       attempts.push(request)
       assert.equal(prompt,id)
+      progress({environment:{provider:'dsh',model:'flash',delegate:false,board:false}})
       if (attempts.length === 2) {
         await assert.rejects(room.publish(session,id,issue),/web_fetch/)
-        progress({fetched:story.sources[0].href})
+        for (const item of story.sources) progress({fetched:item.href})
         await room.publish(session,id,issue)
         return '已发布'
       }
@@ -285,4 +288,161 @@ test('跨期引用包含期号、受限说明和更正，拒绝失效的引用�
   assert.match(prompt,/correction/)
   assert.throws(()=>questionPrompt(issues,{...input,storyIds:['missing']}))
   assert.equal(commandSchema.safeParse({action:'ask',id:randomUUID(),input:{...input,sessionId:'user'}}).success,false)
+})
+
+test('重启时缺少协作状态须换新主编，保留原配置；插件退出不再等待成员',async()=>{
+  const store=storage()
+  const id=randomUUID()
+  await store.jobs.put('editor',{id,attemptId:id,sessionId:'crashed',status:'running',startedAt:1,tools:[],
+    configuration:{version:8,fields:resolveSettings({topics:['自定义专题']})}})
+  const {room,ready,sent}=fixture(store)
+  await room.load()
+  await room.retry(id)
+  await ready
+  assert.notEqual(sent[0],'crashed')
+  assert.deepEqual(room.limits(sent[0])?.topics,['自定义专题'])
+  await room.close()
+  assert.equal(room.snapshot().edition?.status,'failed')
+})
+
+test('停止交稿后的成员收尾不会撤回已发布的简报',async()=>{
+  const {room,ready,sent}=fixture()
+  const id=await room.generate()
+  await ready
+  await room.publish(sent[0],id,{...issues[0],id,stories:[issues[0].stories[0]]})
+  await room.cancel(id)
+  await room.close()
+  assert.equal(room.snapshot().edition?.status,'completed')
+  assert.deepEqual(room.getIssues().map(i=>i.id),[id])
+})
+
+test('原生会话在交稿写盘途中被打断，先等写入回执再判定结果且不重复采编',async()=>{
+  const store=storage()
+  const written=deferred<void>()
+  const pending=deferred<void>()
+  const save=store.issues.put
+  store.issues.put=async(key,value)=>{await written.promise;await save(key,value)}
+  const calls:string[]=[]
+  const runner={
+    ensure:async()=>randomUUID(), recover:async()=>undefined, cancel:()=>false,
+    async run(session:string,id:string,_prompt:string,progress:(p:SessionProgress)=>void):Promise<string>{
+      calls.push(session)
+      const story=issues[0].stories[0]
+      for(const source of story.sources)progress({fetched:source.href})
+      void room.publish(session,id,{...issues[0],id,stories:[story]})
+      progress({interrupted:'原生会话插话'})
+      pending.resolve()
+      throw new Error('原生会话插话')
+    },
+  }
+  const room=new Newsroom(store,runner,editorPrompt)
+  const id=await room.generate()
+  await pending.promise
+  await room.retry(id)
+  assert.equal(calls.length,1)
+  assert.ok(active(room.snapshot().edition))
+  written.resolve()
+  await waitForIdle(room)
+  assert.equal(room.snapshot().edition?.status,'completed')
+  assert.equal(room.getIssues().length,1)
+  await room.close()
+})
+
+test('配置预览只能指定已保存的版本与时段，采编中的设定和篇幅保持不变',async()=>{
+  const doc:SettingsDocument={
+    version:7,global:{topics:['科技'],language:'日本語',team:true},
+    slots:[{id:'film',time:'19:00',days:[1],timeZone:'Asia/Shanghai',name:'游戏影视',
+      overrides:{scope:'only',topics:['游戏','影视'],team:false,minStories:2,maxStories:2}}],
+  }
+  const store=storage()
+  const received=deferred<string>()
+  const done=deferred<string>()
+  const runner={
+    ensure:async()=>randomUUID(), recover:async()=>undefined, cancel:()=>false,
+    async run(_session:string,_id:string,prompt:string,progress:(p:SessionProgress)=>void){
+      for(const s of issues[0].stories.slice(0,3)) for(const source of s.sources) progress({fetched:source.href})
+      received.resolve(prompt)
+      return done.promise
+    },
+  }
+  const room=new Newsroom(store,runner,editorPrompt,()=>doc)
+  await assert.rejects(room.generate(randomUUID(),undefined,undefined,'film',6),/已更新/)
+  await assert.rejects(room.generate(randomUUID(),undefined,undefined,'missing'),/找不到/)
+  assert.equal(room.snapshot().edition,undefined)
+  const request={action:'generate',id:randomUUID(),selection:{slotId:'film',version:7}}
+  assert.ok(commandSchema.safeParse(request).success)
+  assert.ok(!commandSchema.safeParse({...request,selection:{...request.selection,fields:{team:true}}}).success)
+  const run=await room.generate(request.id,undefined,'仅这次用短句','film',7)
+  await assert.rejects(room.generate(),/未应用/)
+  const session=room.snapshot().edition!.sessionId!
+  const prompt=await received.promise
+  doc.version++
+  doc.slots[0].overrides={topics:['体育']}
+  assert.match(prompt,/游戏.*影视/)
+  assert.match(prompt,/仅这次用短句/)
+  assert.equal(room.limits(session)?.team,false)
+  assert.equal(room.limits(session)?.language,'日本語')
+  assert.deepEqual(room.limits(session)?.topics,['游戏','影视'])
+  assert.equal(room.limits('other'),undefined)
+  const issue={...issues[0],id:run,stories:issues[0].stories.slice(0,3)}
+  await assert.rejects(room.publish(session,run,issue),/篇幅/)
+  await room.publish(session,run,{...issue,stories:issue.stories.slice(0,1)})
+  done.resolve('')
+  await waitForIdle(room)
+  assert.equal(room.getIssues()[0].settingsVersion,7)
+  assert.equal(room.getIssues()[0].slotId,'film')
+  assert.equal(room.getIssues()[0].edition,'游戏影视')
+  await room.generate()
+  await waitForIdle(room)
+  const next=room.snapshot().edition!
+  assert.equal(next.configuration?.version,8)
+  assert.equal(next.instructions,undefined)
+  assert.deepEqual(next.configuration?.fields.topics,['科技'])
+  assert.equal(next.configuration?.fields.team,true)
+  await room.close()
+})
+
+test('协作被打断后重试隔离主编，旧尝试的证据及交稿不能用于本次',async()=>{
+  const store=storage()
+  const sessions:string[]=[]
+  const callbacks:((p:SessionProgress)=>void)[]=[]
+  const pending=deferred<string>()
+  const ready=deferred<void>()
+  const story=issues[0].stories[0]
+  const runner={
+    ensure:async(previous?:string)=>previous??randomUUID(),recover:async()=>undefined,cancel:()=>true,
+    async run(session:string,_id:string,_prompt:string,progress:(p:SessionProgress)=>void) {
+      sessions.push(session)
+      callbacks.push(progress)
+      progress({environment:{provider:'dsh',model:'flash',delegate:true,board:false}})
+      if (sessions.length===1) {
+        progress({status:'waiting',tool:'subagent'})
+        progress({interrupted:'用户插话'})
+        throw new Error('用户插话')
+      }
+      ready.resolve()
+      return pending.promise
+    },
+  }
+  const room=new Newsroom(store,runner,editorPrompt)
+  const run=await room.generate()
+  await waitForIdle(room)
+  assert.equal(room.snapshot().edition?.status,'failed')
+  await room.retry(run)
+  await ready.promise
+  assert.notEqual(sessions[0],sessions[1])
+  const issue={...issues[0],id:run,stories:[story]}
+  for(const s of story.sources) callbacks[0]({fetched:s.href})
+  await assert.rejects(room.publish(sessions[0],run,issue),/当前采编/)
+  await assert.rejects(room.publish(sessions[1],run,issue),/web_fetch/)
+  callbacks[1]({fetched:story.sources[0].href})
+  callbacks[1]({fetched:story.sources[0].href+'#same-page'})
+  assert.equal(room.snapshot().edition?.pageCount,1)
+  await assert.rejects(room.publish(sessions[1],run,issue),/第二阶段/)
+  callbacks[1]({fetched:story.sources[1].href})
+  await room.publish(sessions[1],run,issue)
+  pending.resolve('')
+  await room.close()
+  assert.equal(room.getIssues().length,1)
+  assert.equal(room.getIssues()[0].environment?.board,false)
 })

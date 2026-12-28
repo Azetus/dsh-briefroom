@@ -1,12 +1,30 @@
 import type { Issue } from './client/issues.ts'
+import type { ModelRef, SettingsFields } from './settings.ts'
 
-export type Progress = 'starting' | 'running' | 'searching' | 'approval' | 'completed' | 'failed' | 'cancelled'
+export type Progress = 'starting' | 'running' | 'searching' | 'waiting' | 'approval' | 'completed' | 'failed' | 'cancelled'
+export interface EditionEnvironment extends ModelRef {
+  effort?: string
+  delegate: boolean
+  board: boolean
+  notice?: string
+}
+export interface EditionConfiguration {
+  version: number
+  slotId?: string
+  slotName?: string
+  fields: SettingsFields
+}
 export interface Job {
   id: string
   /** DSH prompt ID for this attempt. Editorial retries keep the publication ID. */
   attemptId?: string
   /** Editorial request for this issue and its retries only. */
   instructions?: string
+  configuration?: EditionConfiguration
+  environment?: EditionEnvironment
+  approvalSessionId?: string
+  memberCount?: number
+  pageCount?: number
   sessionId?: string
   status: Progress
   error?: string
@@ -26,6 +44,9 @@ export interface Published extends Issue {
   publishedAt: number
   runId: string
   sessionId: string
+  settingsVersion?: number
+  slotId?: string
+  environment?: EditionEnvironment
 }
 export interface Snapshot {
   issues: Published[]
@@ -41,7 +62,7 @@ export interface AskInput {
 export interface BriefroomProps {
   snapshot: Snapshot
   error?: string
-  onGenerate: (retryAttempt?: string) => Promise<void>
+  onGenerate: (retryAttempt?: string, selection?: {version:number; slotId?:string}) => Promise<void>
   onQuestion: (input: AskInput) => Promise<void>
   onCancel: (jobId: string) => Promise<void>
   onOpen: (sessionId: string) => void

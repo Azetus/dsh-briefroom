@@ -5,7 +5,9 @@ import type { Newsroom } from './newsroom.ts'
 import { SettingsError, settingsCatalog, type SettingsService } from './settings.ts'
 
 export const commandSchema = z.discriminatedUnion('action', [
-  z.strictObject({action:z.literal('generate'), id:z.uuid()}),
+  z.strictObject({action:z.literal('generate'), id:z.uuid(), selection:z.strictObject({
+    version:z.number().int().nonnegative(),slotId:z.string().min(1).max(128).optional(),
+  }).optional()}),
   z.strictObject({action:z.literal('retry'), id:z.uuid()}),
   z.strictObject({action:z.literal('ask'), id:z.uuid(), input:z.strictObject({
     issueId:z.string().min(1).max(80), question:z.string().trim().min(1).max(4000),
@@ -71,7 +73,7 @@ export function registerHttp(ctx: Context, room: Newsroom) {
         if (command.action === 'ask') await room.ask(command.input,command.id)
         else if (command.action === 'cancel') await room.cancel(command.id)
         else if (command.action === 'retry') await room.retry(command.id)
-        else await room.generate(command.id)
+        else await room.generate(command.id,undefined,undefined,command.selection?.slotId,command.selection?.version)
       } else if (since(req) === room.version) {
         await new Promise<void>(resolve => {
           const finish = () => {

@@ -26,6 +26,7 @@ export function statusLabel(job: Job, edition = false) {
     case 'starting': return edition ? '正在准备采编' : '正在发送问题'
     case 'running': return edition ? '正在采编本期' : '正在回答'
     case 'searching': return '正在查证资料'
+    case 'waiting': return '等待采编成员回报'
     case 'approval': return '等待你在 DSH 中确认'
     case 'failed': return edition ? '本次采编未完成' : '未能完成回答'
     case 'cancelled': return '已停止'

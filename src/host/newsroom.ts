@@ -2,13 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { issues as samples } from '../client/issues.ts'
 import type { Issue } from '../client/issues.ts'
 import { active, editionAt } from '../shared.ts'
-import type { AskInput, Exchange, Job, Published, Snapshot } from '../shared.ts'
+import type { AskInput, EditionConfiguration, EditionEnvironment, Exchange, Job, Published, Snapshot } from '../shared.ts'
+import { resolveSettings, type SettingsDocument, type SettingsFields } from '../settings.ts'
 import type { BriefroomSessions } from './sessions.ts'
 import { publicationSchema } from './storage.ts'
 import type { Storage } from './storage.ts'
 
 type SessionRunner = Pick<BriefroomSessions, 'ensure' | 'run' | 'cancel' | 'recover'>
 type Task = Exchange | Job
+type EditorPrompt = (id:string, instructions?:string, fields?:SettingsFields, environment?:EditionEnvironment)=>string
 function isQuestion(task: Task): task is Exchange { return 'issueId' in task }
 
 function evidenceKey(value: string) {
@@ -53,7 +55,8 @@ function describe(error: unknown) {
 export class Newsroom {
   private readonly storage: Storage
   private readonly sessions: SessionRunner
-  private readonly prompt: (id: string, instructions?: string) => string
+  private readonly prompt: EditorPrompt
+  private readonly readSettings: () => SettingsDocument
   private edition?: Job
   private issues: Published[] = []
   private exchanges: Exchange[] = []
@@ -65,10 +68,12 @@ export class Newsroom {
   private readonly instance = randomUUID()
   private closed = false
 
-  constructor(storage: Storage, sessions: SessionRunner, prompt: (id:string, instructions?:string) => string) {
+  constructor(storage: Storage, sessions: SessionRunner, prompt: EditorPrompt,
+    readSettings:()=>SettingsDocument=()=>({version:0,global:{},slots:[]})) {
     this.storage = storage
     this.sessions = sessions
     this.prompt = prompt
+    this.readSettings = readSettings
   }
 
   async load() {
@@ -96,7 +101,10 @@ export class Newsroom {
   }
   getIssues() { return this.issues.slice() }
   current(sessionId: string) {
-    return this.edition?.sessionId === sessionId && active(this.edition) ? this.edition.id : undefined
+    return !this.closed && this.edition?.sessionId === sessionId && active(this.edition) ? this.edition.id : undefined
+  }
+  limits(sessionId:string) {
+    if (this.current(sessionId)) return this.edition?.configuration?.fields
   }
   // A reader prompt contains quoted articles alongside the question. Only
   // the original question can authorize a change, never the surrounding text.
@@ -129,10 +137,21 @@ export class Newsroom {
     if (!sessionId || runId !== this.current(sessionId) || issue.id !== runId) throw new Error('请在当前采编会话内提交本次任务。')
     const pending = this.publishing.get(runId)
     if (pending) return pending
-    const record = publicationSchema.parse({...issue, runId, sessionId, publishedAt: Date.now()})
+    const {configuration,environment} = this.edition!
+    if (!configuration || issue.stories.length>configuration.fields.maxStories) {
+      throw new Error('请核对本期篇幅上限，精简后再交稿。')
+    }
+    const record = publicationSchema.parse({...issue, runId, sessionId, publishedAt: Date.now(),
+      settingsVersion:configuration.version,
+      ...(configuration.slotId ? {slotId:configuration.slotId,edition:configuration.slotName} : {}),
+      ...(environment ? {environment} : {}),
+    })
     for (const story of record.stories) {
-      if (!story.sources.some(source => !source.restricted && source.href && this.fetched.has(evidenceKey(source.href)))) {
-        throw new Error('「' + story.title + '」需要至少一条本轮 web_fetch 成功读取的公开原文链接。请核对完整地址，缺少依据时删去该条。')
+      const sources=story.sources.filter(source=>!source.restricted)
+      const missing=sources.find(source=>!source.href || !this.fetched.has(evidenceKey(source.href)))
+      if (!sources.length || missing) {
+        throw new Error('「' + story.title + '」的公开来源需由本期主编或成员用 web_fetch 成功读取。请核对'+
+          (missing ? '「'+missing.title+'」的完整地址' : '原文链接')+'，缺少依据时删去该条。')
       }
     }
     const write = this.storage.issues.put(runId,record).then(() => {
@@ -144,17 +163,30 @@ export class Newsroom {
     return write
   }
 
-  async generate(requestId: string = randomUUID(), caller?: string, instructions?: string) {
+  private configuration(slotId?:string, version?:number): EditionConfiguration {
+    const doc=this.readSettings()
+    if (version!==undefined && doc.version!==version) throw new Error('设置已更新，请核对最新配置后再生成。')
+    const slot=doc.slots.find(s=>s.id===slotId)
+    if (slotId!==undefined && !slot) throw new Error('找不到所选简报时段，请重新选择。')
+    return {
+      version:doc.version, ...(slot ? {slotId:slot.id,slotName:slot.name} : {}),
+      fields:resolveSettings(doc.global,slot?.overrides),
+    }
+  }
+
+  async generate(requestId: string = randomUUID(), caller?: string, instructions?: string, slotId?:string, version?:number) {
     if (this.closed) throw new Error('服务已停止。')
     if (caller && this.exchanges.some(q => q.sessionId === caller && active(q))) {
       throw new Error('追问期间不能启动采编。需要新一期时请点击「生成一期」。')
     }
     if (this.edition?.id === requestId || this.issues.some(i => i.runId === requestId)) return requestId
     if (this.edition && active(this.edition)) {
-      if (instructions) throw new Error('已有一期正在采编，本次临时要求未应用。请在完成后再试。')
+      if (instructions || slotId || version!==undefined || this.edition.instructions || this.edition.configuration?.slotId) {
+        throw new Error('已有一期正在采编，本次要求未应用。请在完成后再试。')
+      }
       return this.edition.id
     }
-    return this.startEdition(requestId, requestId, undefined, instructions)
+    return this.startEdition(requestId, requestId, this.configuration(slotId,version), undefined, instructions)
   }
 
   async retry(attemptId: string) {
@@ -163,16 +195,22 @@ export class Newsroom {
     if (!prior || (prior.attemptId ?? prior.id) !== attemptId) {
       throw new Error('采编状态已更新，请查看最近一期。')
     }
-    if (active(prior) || this.issues.some(i => i.runId === prior.id)) return prior.id
+    if (active(prior) || this.publishing.has(prior.id) || this.issues.some(i => i.runId === prior.id)) return prior.id
     if (prior.status !== 'failed' && prior.status !== 'cancelled') throw new Error('本期无法重试。')
-    // Only reuse an editor belonging to this run. Legacy jobs used a shared desk.
-    return this.startEdition(prior.id, randomUUID(), prior.attemptId ? prior.sessionId : undefined, prior.instructions)
+    // A pending native member notification may lack an activation id. A fresh
+    // root prevents it from waking a later attempt of this same publication.
+    // After a crash we may have a persisted configuration but no final
+    // environment record. Only the pre-collaboration format is safe by default.
+    const reusable=prior.attemptId && !prior.tools.includes('subagent') &&
+      (!prior.configuration || (prior.environment?.delegate===false && prior.status==='failed'))
+    return this.startEdition(prior.id, randomUUID(), prior.configuration ?? this.configuration(),
+      reusable ? prior.sessionId : undefined, prior.instructions)
   }
 
-  private async startEdition(runId: string, attemptId: string, sessionId?: string, instructions?:string) {
+  private async startEdition(runId: string, attemptId: string, configuration:EditionConfiguration, sessionId?: string, instructions?:string) {
     const previous = this.edition
     this.fetched.clear()
-    const job: Job = {id:runId, attemptId, status:'starting', tools:[], startedAt:Date.now(), sessionId,
+    const job: Job = {id:runId, attemptId, configuration, status:'starting', tools:[], startedAt:Date.now(), sessionId,
       ...(instructions ? {instructions} : {})}
     this.edition = job
     try { await this.save(job) }
@@ -180,7 +218,7 @@ export class Newsroom {
     const now = new Date(job.startedAt)
     const {date, edition} = editionAt(now)
     const time = now.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})
-    this.launch(job, `Briefroom · 采编 · ${date} ${edition} ${time}`, this.prompt(job.id,instructions))
+    this.launch(job, `Briefroom · 采编 · ${date} ${configuration.slotName ?? edition} ${time}`, this.prompt(job.id,instructions,configuration.fields))
     return job.id
   }
 
@@ -220,15 +258,36 @@ export class Newsroom {
       await this.save(task)
       this.notify()
       if (!active(task) || this.closed) return
+      const fields=task.configuration?.fields
       const result = await this.sessions.run(task.sessionId,task.attemptId ?? task.id,prompt, progress => {
-        if (!active(task) || this.closed) return
-        if (progress.status) task.status = progress.status
+        if (!active(task) || this.closed || (!isQuestion(task) && task!==this.edition)) return
+        if (progress.interrupted) {
+          // Once a durable write has started its receipt decides whether the
+          // edition was published, even if a native interruption wins the race.
+          if (this.publishing.has(task.id) || this.issues.some(i=>i.runId===task.id)) return
+          task.status='failed'
+          task.error=describe(new Error(progress.interrupted))
+          this.notify()
+          return
+        }
+        if (progress.environment) task.environment=progress.environment
+        if (progress.memberCount!==undefined) task.memberCount=progress.memberCount
+        if (progress.status) {
+          task.status = progress.status
+          task.approvalSessionId=progress.approvalSessionId
+        }
         if (progress.tool) task.tools.push(progress.tool)
         if (isQuestion(task) && progress.answer !== undefined) task.answer = progress.answer
-        if (!isQuestion(task) && progress.fetched && URL.canParse(progress.fetched)) this.fetched.add(evidenceKey(progress.fetched))
-        if (!isQuestion(task) && !progress.status && !progress.tool) return
+        if (!isQuestion(task) && progress.fetched && URL.canParse(progress.fetched)) {
+          this.fetched.add(evidenceKey(progress.fetched))
+          task.pageCount=this.fetched.size
+        }
+        if (!isQuestion(task) && !progress.status && !progress.tool && !progress.environment && !progress.fetched) return
         this.notify()
-      })
+      }, fields && !isQuestion(task) ? {
+        fields, render:environment=>this.prompt(task.id,task.instructions,fields,environment),
+      } : undefined)
+      if (!isQuestion(task)) await this.publishing.get(task.id)
       if (!active(task)) return
       if (isQuestion(task)) {
         if (!result?.trim()) throw new Error('没有收到回答，请打开原生会话查看。')
@@ -238,12 +297,14 @@ export class Newsroom {
       }
       task.status = 'completed'
     } catch (error) {
+      if (!isQuestion(task)) await this.publishing.get(task.id)?.catch(()=>{})
       if (this.issues.some(i => i.runId === task.id)) task.status = 'completed'
       else if (task.status !== 'cancelled') {
         task.status = 'failed'
         task.error = describe(error)
       }
     } finally {
+      delete task.approvalSessionId
       task.endedAt = Date.now()
       await this.save(task)
       this.notify()
@@ -254,13 +315,13 @@ export class Newsroom {
     const task = (this.edition?.attemptId ?? this.edition?.id) === requestId
       ? this.edition : this.exchanges.find(q => q.id === requestId)
     if (!task || !active(task)) return
-    if (this.publishing.has(task.id) || this.issues.some(i => i.runId === task.id)) throw new Error('本期正在交稿或已发布。')
+    if (this.publishing.has(task.id)) throw new Error('本期正在交稿，请稍后再试。')
     if (task.sessionId && task.status !== 'starting') {
       const accepted = this.sessions.cancel(task.sessionId,requestId)
       if (!accepted && active(task)) throw new Error('暂时无法停止，请查看关联会话。')
     }
     if (!active(task)) return
-    task.status = 'cancelled'
+    task.status = !isQuestion(task) && this.issues.some(i => i.runId === task.id) ? 'completed' : 'cancelled'
     task.endedAt = Date.now()
     await this.save(task)
     this.notify()
@@ -269,6 +330,10 @@ export class Newsroom {
   async close() {
     this.closed = true
     this.notify()
+    const job=this.edition
+    if (job && active(job) && job.sessionId && !this.publishing.has(job.id)) {
+      this.sessions.cancel(job.sessionId,job.attemptId ?? job.id)
+    }
     await Promise.allSettled([...this.pending, ...this.publishing.values()])
   }
 }

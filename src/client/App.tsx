@@ -194,7 +194,7 @@ export function BriefroomApp(props: BriefroomProps) {
     <ReadingRoom key={sample ? sampleKey : publishedKey} {...props} hidden={settings}
       configure={button=>{opener.current=button;setSettings(true)}}
       catalog={catalog} initial={shelf.initial} switchShelf={switchShelf}/>
-    {settings && <Settings onBack={back}/>}
+    {settings && <Settings onBack={back} onGenerate={props.onGenerate} generating={active(props.snapshot.edition)}/>}
   </div>
 }
 
@@ -230,6 +230,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, error, sn
   const { edition } = snapshot
   const generating = active(edition) || editing.waiting
   const newest = snapshot.issues[0]
+  const finishing = active(edition) && !!newest && newest.id===edition?.id
   const items = view === 'saved' ? allStories.filter(it => saved.includes(it.story.id))
     : allStories.filter(it => it.issue.id === issue.id)
   const instant = (y = 0) => requestAnimationFrame(() => { if (scroll.current) scroll.current.scrollTop = y })
@@ -333,7 +334,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, error, sn
     <header className="br-mast">
       <Wordmark sample={sample}/>
       <nav>
-        <button className="br-generate" aria-label="生成一期" title="生成一期" disabled={generating} onClick={generate}>
+        <button className="br-generate" aria-label="生成一期" title="按全局默认生成一期" disabled={generating} onClick={generate}>
           {generating ? <LoaderCircle size={16} className="br-spinner"/> : <Newspaper size={16}/>}{generating ? '采编中' : '生成一期'}
         </button>
         <button aria-label="切换简报" onClick={() => setOverlay('issues')}><History size={16}/>切换简报<ChevronDown size={14}/></button>
@@ -345,11 +346,20 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, error, sn
     </header>
     <main className="br-body">
       {edition && edition.status !== 'completed' ? <div className="br-notice" role="status">
-        <span>{statusLabel(edition, true)}{edition.error && ' · ' + edition.error}</span>
-        {edition.sessionId && <button onClick={() => onOpen(edition.sessionId!)}>
+        <span>{finishing && edition.status!=='approval' ? '本期已发布，正在收尾' : statusLabel(edition, true)}
+          {edition.configuration?.slotName && ' · '+edition.configuration.slotName}
+          {active(edition) && edition.environment && <>
+            {' · '+edition.environment.model+(edition.environment.effort ? ' / '+edition.environment.effort : '')}
+            {edition.memberCount ? ' · '+edition.memberCount+' 名成员参与' : null}
+            {edition.pageCount ? ' · 已读取 '+edition.pageCount+' 个网页' : null}
+            {edition.environment.notice && <small>{edition.environment.notice}</small>}
+          </>}
+          {edition.error && ' · ' + edition.error}</span>
+        {finishing && newest.id!==issue.id && <button onClick={()=>switchIssue(newest)}>打开本期<ArrowRight size={14}/></button>}
+        {edition.sessionId && <button onClick={() => onOpen(edition.approvalSessionId ?? edition.sessionId!)}>
           {edition.status === 'approval' ? '处理确认' : '查看采编'}<ArrowUpRight size={14}/></button>}
-        {active(edition) ? <button disabled={editing.waiting} onClick={() => editing.run(() => onCancel(edition.attemptId ?? edition.id))}>停止采编</button>
-          : <button disabled={generating} onClick={() => editing.run(() => onGenerate(edition.attemptId ?? edition.id))}>
+        {active(edition) ? <button disabled={editing.waiting} onClick={() => editing.run(() => onCancel(edition.attemptId ?? edition.id))}>{finishing?'停止收尾':'停止采编'}</button>
+          : <button disabled={generating} title="沿用本期原有设置和临时要求，重新核实来源" onClick={() => editing.run(() => onGenerate(edition.attemptId ?? edition.id))}>
             <RotateCcw size={14}/>重试采编</button>}
       </div> : newest && newest.id !== issue.id && <div className="br-notice" role="status">
         <span>{newest.date} · {newest.edition} {releaseTime(newest)} 已发布</span>
