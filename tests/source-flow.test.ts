@@ -1,0 +1,318 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import test, { type TestContext } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import type { Context } from '@deepseek-ai/cordis'
+import type { EventSnapshot } from '../src/events.ts'
+import { editorPrompt, registerEditor } from '../src/host/editor.ts'
+import { EventService } from '../src/host/events.ts'
+import { Newsroom } from '../src/host/newsroom.ts'
+import { BriefroomSessions } from '../src/host/sessions.ts'
+import { manageSources } from '../src/host/source-identity.ts'
+import { sourceView } from '../src/host/source-learning.ts'
+import { registerResearch } from '../src/host/source-query.ts'
+import type { Storage, Table } from '../src/host/storage.ts'
+import { resolveSettings } from '../src/settings.ts'
+import { clock, FixtureTable } from './source-fixtures.ts'
+
+const href='https://news.example/release'
+const channel={name:'Release Desk',canonicalUrl:'https://news.example/desk'}
+const citation={title:'Release notes',publisher:'Studio',href,reading:'full',role:'primary',
+  supports:'Release date',channel,insight:'Release history is at the bottom.',
+  method:{when:'announcement',compare:'release',against:'coverage'}}
+const story={topic:'Games',label:'Studio',title:'Release',intro:'Released today.',
+  questions:['What changed?','Which edition?'],details:['Details'],sources:[citation]}
+const lookup={action:'lookup',purpose:'Check date',event:'Release',leadUrl:href,sourceHint:channel}
+const fields=resolveSettings({model:{provider:'demo',model:'test'},effort:'high',team:false})
+const signal=new AbortController().signal
+
+function table<T>():Table<T> {
+  const items=new Map<string,T>()
+  return {get:key=>items.get(key),entries:()=>items.entries(),async put(key,value){items.set(key,structuredClone(value))}}
+}
+
+// Exercise the production session adapter and editorial tools. Only the host,
+// workspace allocation and storage media are simulated. A turn is held open
+// until the test has finished delivering its native tool events.
+async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
+  const memory=new FixtureTable(),store=await memory.open()
+  const storage:Storage={jobs:table(),issues:table(),exchanges:table()}
+  const bus=new EventEmitter()
+  type Tool={name:string;execute(input:object,exec:object):Promise<unknown>}
+  const tools=new Map<string,Tool>()
+  const agents=new Map<string,ReturnType<typeof agent>>()
+  let hold:Promise<void>,release!:()=>void
+  let turn=0,prompt='',rootId='',board=false
+  function agent(id:string) {
+    return {id,status:'idle',session:{id,seq:0,header:{}},model:{select(){}},whenIdle:()=>hold,
+      inbox:{nextTurn:[] as {id:string;source:{kind:string}}[],nextStep:[],remove(){}}}
+  }
+  function create() {
+    const next=agent('editor-'+agents.size)
+    agents.set(next.id,next)
+    return next
+  }
+  function claim(sessionId:string,text:string,source:object) {
+    prompt=text
+    rootId=sessionId
+    bus.emit('agent/inbox/claimed',{agent:agents.get(sessionId),message:{source,id:'wake'},turn})
+  }
+  const llm={
+    listProviders:()=>[{id:'demo'}],listModels:async()=>[{id:'test'}],
+    resolveModelInfo:async()=>({reasoning:{efforts:[{id:'high'}]}}),resolveCallConfig:async(value:unknown)=>value,
+  }
+  const registry={register:(tool:Tool)=>tools.set(tool.name,tool),
+    getAll:()=>[{name:'subagent'},{name:'team_task_create'}]}
+  const services:Record<string,unknown>={
+    llm,tools:registry,
+    subagents:delegation==='solo'?undefined:{
+      getProvider:()=>({}),resolveMaxDepth:()=>1,capacityOf:()=>({running:0,limit:2}),
+      rootOf:()=>agents.get(rootId),waitForTreeWork:async()=>false,
+    },
+    agentTeams:delegation==='team'?{
+      setEnabled:async(_:unknown,value:boolean)=>{board=value},isEnabled:()=>board,
+    }:undefined,
+  }
+  const ctx={
+    agents,workspaceRegistry:{archivedSessionIds:[]},
+    on:(key:string,fn:(...args:unknown[])=>void)=>{bus.on(key,fn);return ()=>bus.off(key,fn)},
+    get:(key:string)=>services[key],tools:registry,
+    sessionController:{
+      resolveAgent:async(id:string)=>({agent:agents.get(id)}),cancel(){},
+      prompt:async(p:{sessionId:string;requestId:string;content:{text:string}[]})=>
+        claim(p.sessionId,p.content[0].text,{kind:'user',rpcId:p.requestId}),
+    },
+  } as unknown as Context
+  const sessions=new BriefroomSessions(ctx)
+  sessions.ensure=async existing=>existing ?? create().id
+  const room=new Newsroom(storage,sessions,editorPrompt,()=>({version:0,global:{...fields,team:delegation==='team'},slots:[]}))
+  let state:EventSnapshot={version:0,events:[]}
+  const events=new EventService({global:{get:()=>state,async set(next){state=next}},async close(){}},()=>clock)
+  room.attachSources(store)
+  room.attachEvents(events)
+  await room.load()
+  registerEditor(ctx,room)
+  registerResearch(ctx,room)
+  t.after(async()=>{release?.();await room.close();await events.close()})
+  const call=(name:string,args:object,id:string,origin='user')=>tools.get('briefroom_'+name)!.execute(args,{
+    signal,agent:{session:{id,header:{origin}}},
+  })
+  async function start(mode:'manual'|'delegated'|'scheduled'|'retry'='manual') {
+    hold=new Promise<void>(done=>{release=done})
+    turn++
+    prompt=''
+    if (mode==='scheduled') {
+      const scheduled=create(),at=new Date(clock).toISOString()
+      scheduled.inbox.nextTurn.push({id:'wake',source:{kind:'schedule'}})
+      const coverage=[{taskId:'task',slotId:'daily',timeZone:'UTC',scope:'daily',
+        scheduledAt:at,from:new Date(clock-86400000).toISOString(),through:at}]
+      await room.scheduled('scheduled',scheduled.id,{fields,version:0,coverage},{
+        messageId:'wake',signal,ready:setup=>{
+          scheduled.inbox.nextTurn.shift()
+          claim(scheduled.id,setup.prompt,{kind:'schedule'})
+        },
+      })
+    } else if (mode==='delegated') await call('generate',{instructions:'ONE_ISSUE_ONLY'},'ordinary')
+    else if (mode==='retry') await room.retry(room.snapshot().edition!.attemptId!)
+    else await room.generate()
+    await setImmediate()
+    const job=room.snapshot().edition!
+    assert.equal(job.status,'running',job.error)
+    assert.ok(prompt.includes(job.id))
+    const runId=job.id,session=agents.get(job.sessionId!)!.session
+    function web(search=false,owner=session) {
+      const seq=owner.seq,callId='C'+seq
+      const send=(event:object)=>bus.emit('session/event',owner,event)
+      send({type:'tool/call',seq:owner.seq++,time:clock,
+        data:{turn,step:1,callId,name:search?'web_search':'web_fetch',arguments:JSON.stringify(search?{queries:['games']}:{url:href})}})
+      send({type:'tool/result',seq:owner.seq++,time:clock,surfaceOp:'append',sourceEventSeqs:[seq],
+        data:{turn,step:1,message:{toolCallId:callId,source:{kind:'tool',callId},isError:false},
+          meta:search?{sources:[{url:href}]}:{url:href,statusCode:200}}})
+    }
+    function memberFetch() {
+      const child=create()
+      const activation={id:child.id,runId:'child-run',parentSessionId:session.id,local:true}
+      bus.emit('subagent/start',activation)
+      bus.emit('session/event',child.session,{type:'turn/start',data:{turn}})
+      web(false,child.session)
+      bus.emit('subagent/end',activation)
+    }
+    async function finish(status='completed') {
+      release()
+      await setImmediate()
+      assert.equal(room.snapshot().edition!.status,status,room.snapshot().edition!.error)
+      assert.deepEqual(bus.eventNames(),[])
+    }
+    return {prompt,runId,attempt:job.attemptId,session:session.id,web,memberFetch,finish,
+      publish:(extra:object={})=>call('publish',{runId,stories:[{...story,...extra}]},session.id),
+      research:(args:object=lookup,id=session.id,origin='user')=>call('sources',{runId,...args},id,origin),
+    }
+  }
+  return {room,events,store,memory,storage,start,view:()=>sourceView(store,room.hasEvidence)}
+}
+
+test('手动交稿积累有据经验，普通会话委托和定时入箱按本期线索查询，初始提示仅带通用方法',async t=>{
+  const f=await setup(t)
+  const first=await f.start()
+  first.web()
+  await first.publish()
+  await first.publish()
+  await assert.rejects(first.research())
+  await first.finish()
+  const prior=f.view()
+  assert.equal(prior.channels[0].observations.length,1)
+  assert.equal(prior.channels[0].insights[0].text,citation.insight)
+  assert.equal(prior.methods.length,1)
+  for(const mode of ['delegated','scheduled'] as const) {
+    const next=await f.start(mode)
+    assert.notEqual(next.session,first.session)
+    assert.equal(next.prompt.includes('ONE_ISSUE_ONLY'),mode==='delegated')
+    assert.ok(next.prompt.includes(prior.methods[0].text))
+    assert.doesNotMatch(next.prompt,/Release Desk|news\.example|Release history/)
+    await assert.rejects(next.research())
+    next.web(true)
+    const result=await next.research() as {results:{sourceId:string}[]}
+    assert.equal(result.results[0].sourceId,prior.channels[0].id)
+    await assert.rejects(next.publish(),/web_fetch/)
+    next.web()
+    await next.publish({sources:[{...citation,channel:{...channel,name:'发布中心'}}]})
+    await next.finish()
+  }
+  assert.equal(f.storage.issues.get('scheduled')?.coverage?.[0].slotId,'daily')
+  assert.equal(f.view().channels.length,1)
+  assert.deepEqual(f.view().channels[0].aliases,['发布中心'])
+  assert.equal(f.view().channels[0].observations.length,5)
+})
+
+test('清空或关闭后重新启用，旧采编可以迟到交稿但不能重建记忆，引用独立保留',async t=>{
+  const f=await setup(t)
+  const first=await f.start()
+  first.web()
+  await first.publish()
+  await first.finish()
+  for(const clear of [false,true]) {
+    const next=await f.start()
+    next.web()
+    if (clear) await f.store.update(s=>manageSources(s,{action:'clear',version:s.version}))
+    else for(const enabled of [false,true]) await f.store.update(s=>manageSources(s,{action:'update',enabled,version:s.version}))
+    const after=structuredClone(f.store.state)
+    assert.deepEqual(await next.research(),{status:'unavailable'})
+    next.web()
+    await next.publish()
+    await next.finish()
+    assert.deepEqual(f.store.state,after)
+  }
+  assert.equal(f.view().channels.length,0)
+  assert.equal(f.room.getIssues().length,3)
+  for(const [,issue] of f.storage.issues.entries()) {
+    const [source]=issue.stories[0].sources
+    assert.equal(source.href,href)
+    assert.equal(source.reading,'full')
+    assert.ok(!('channel' in source || 'method' in source || 'insight' in source))
+  }
+})
+
+test('学习写入失败仍然有独立成刊回执',async t=>{
+  const f=await setup(t)
+  const a=await f.start()
+  const write=t.mock.method(f.memory,'put')
+  f.memory.fail=true
+  a.web()
+  await a.publish()
+  await a.finish()
+  assert.equal(write.mock.callCount(),1)
+  assert.equal(f.store.state.version,0)
+  assert.equal(f.storage.issues.get(a.runId)?.stories[0].sources[0].href,href)
+  assert.equal(f.storage.jobs.get('editor')?.status,'completed')
+})
+
+test('个性化提示与来源学习独立开关，四种组合都能核实、交稿和回读旧引用',async t=>{
+  const f=await setup(t)
+  const first=await f.start()
+  first.web()
+  await first.publish()
+  await first.finish()
+  for(const personalized of [true,false]) for(const enabled of [true,false]) {
+    f.room.attachLibrary({hints:()=>personalized?'READER_INTEREST':''})
+    await f.store.update(s=>manageSources(s,{action:'update',enabled,version:s.version}))
+    const before=f.store.state.version
+    const next=await f.start()
+    assert.equal(next.prompt.includes('READER_INTEREST'),personalized)
+    assert.equal(next.prompt.includes('Past investigation techniques'),enabled)
+    next.web()
+    assert.equal((await next.research() as {status:string}).status,enabled?'ok':'unavailable')
+    await next.publish()
+    await next.finish()
+    assert.equal(f.store.state.version,before+Number(enabled))
+    assert.equal(f.storage.issues.get(first.runId)?.stories[0].sources[0].href,href)
+  }
+})
+
+test('本地成员和团队查得的线索对主编有效，同一报道多次成功取页只关联一次采用',async t=>{
+  for(const mode of ['member','team'] as const) {
+    const f=await setup(t,mode)
+    const run=await f.start()
+    const env=f.room.snapshot().edition!.environment!
+    assert.equal(env.delegate,true)
+    assert.equal(env.board,mode==='team')
+    run.memberFetch()
+    await run.research()
+    if (mode==='team') run.web()
+    await run.publish()
+    await run.finish()
+    const visits=f.store.state.channels[0].visits
+    assert.equal(visits.length,mode==='team'?2:1)
+    const refs=visits.flatMap(v=>v.refs)
+    assert.equal(refs.length,1)
+    assert.equal(refs[0].candidates.length,visits.length)
+  }
+})
+
+test('单人重试沿用会话，但重新发现线索和取页后才能查询与交稿',async t=>{
+  const f=await setup(t)
+  const a=await f.start()
+  a.web()
+  await a.research()
+  await a.finish('failed')
+  const b=await f.start('retry')
+  assert.equal(b.session,a.session)
+  assert.equal(b.runId,a.runId)
+  assert.notEqual(b.attempt,a.attempt)
+  await assert.rejects(b.research())
+  await assert.rejects(b.publish(),/web_fetch/)
+  b.web()
+  await b.research()
+  await b.publish()
+  await b.finish()
+  assert.equal(f.view().channels[0].observations.length,1)
+})
+
+test('记忆关闭后主编仍能凭已分配的待刊变化回查历史证据，历史不能代替当期读取',async t=>{
+  const f=await setup(t)
+  const eventId=(await f.events.action({action:'add',name:'Upcoming release',condition:'Once released'})).event!.id
+  const a=await f.start()
+  a.web()
+  const change=await f.room.checkEvent(a.session,a.runId,{
+    kind:'met',eventId,summary:'Available now',sources:[href],notes:[{href,channel,reading:'full',insight:citation.insight}],
+  },signal)
+  assert.ok(change.changeId)
+  await a.finish('failed')
+  assert.equal(f.view().channels[0].insights[0].text,citation.insight)
+  await f.store.update(s=>manageSources(s,{action:'update',enabled:false,version:s.version}))
+  const b=await f.start('retry')
+  assert.ok(b.prompt.includes(change.changeId))
+  assert.ok(!b.prompt.includes(href))
+  const request={action:'pending',eventId,changeId:change.changeId}
+  await assert.rejects(b.research(request,'other'))
+  await assert.rejects(b.research(request,b.session,'subagent'))
+  await assert.rejects(b.research({...request,changeId:'fake'}))
+  assert.deepEqual(await b.research(request),{historical:true,sources:[href]})
+  assert.deepEqual(await b.research(),{status:'unavailable'})
+  const extra={eventId,changeId:change.changeId}
+  await assert.rejects(b.publish(extra),/web_fetch/)
+  b.web()
+  await b.publish(extra)
+  await b.finish()
+  assert.equal(f.view().channels[0].observations.length,1)
+  assert.equal(f.events.snapshot().events[0].checks[0].reportedStoryId,b.runId+'-1')
+})
