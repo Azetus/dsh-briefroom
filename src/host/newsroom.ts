@@ -9,6 +9,8 @@ import type { Storage } from './storage.ts'
 import { eventCheckSchema, type EventService } from './events.ts'
 import { trackingPrompt } from './tracking-prompt.ts'
 import type { LibraryService } from './library.ts'
+import type { SourceStore } from './source-store.ts'
+import { SourceAttempt } from './source-attempt.ts'
 import { outputLanguage, writing, writingLanguage } from '../languages.ts'
 
 type SessionRunner = Pick<BriefroomSessions, 'ensure' | 'run' | 'cancel' | 'recover'>
@@ -77,6 +79,10 @@ export class Newsroom {
   private closed = false
   private events?:EventService
   private library?:Pick<LibraryService,'hints'>
+  private sources?:SourceStore
+  private sourceAttempt?:SourceAttempt
+
+  attachSources(store:SourceStore) { this.sources=store }
 
   attachLibrary(library:Pick<LibraryService,'hints'>) { this.library=library }
 
@@ -279,6 +285,7 @@ export class Newsroom {
     const job: Job = {id:runId, attemptId, configuration, status:'starting', tools:[], startedAt:Date.now(), sessionId,
       ...(instructions ? {instructions} : {})}
     this.edition = job
+    this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId)
     try { await this.save(job) }
     catch (error) { this.edition = previous; throw error }
     const now = new Date(job.startedAt)
@@ -317,6 +324,7 @@ export class Newsroom {
   }
 
   private async execute(task: Task, title: string, prompt: string, incoming?:ScheduledInput) {
+    const attempt=isQuestion(task) ? undefined : this.sourceAttempt
     try {
       if (!incoming || !task.sessionId) task.sessionId = await this.sessions.ensure(task.sessionId, title)
       if (!active(task) || this.closed) return
@@ -358,7 +366,7 @@ export class Newsroom {
         if (!isQuestion(task) && !progress.status && !progress.tool && !progress.environment && !progress.fetched) return
         this.notify()
       }, fields && !isQuestion(task) ? {
-        fields, incoming, render,
+        fields, incoming, render, observe:attempt?.enabled ? attempt.observe : undefined,
       } : undefined)
       if (!isQuestion(task)) await this.publishing.get(task.id)
       if (!active(task)) return
@@ -382,8 +390,13 @@ export class Newsroom {
       // Queue the write, then release any waiting native inbox before the
       // next editor can replace this terminal job during the asynchronous flush.
       const saved=this.save(task)
+      let learning:Promise<void>|undefined
+      if(attempt && this.sourceAttempt===attempt) {
+        this.sourceAttempt=undefined
+        if(task.status!=='cancelled') learning=attempt.finish().catch(()=>{})
+      }
       this.notify()
-      await saved
+      await Promise.all([saved,learning])
     }
   }
 

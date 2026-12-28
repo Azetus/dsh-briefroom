@@ -18,6 +18,7 @@ import { registerTracking } from './host/tracking.ts'
 import { openLibrary } from './host/library.ts'
 import { registerMemory } from './host/memory.ts'
 import { hostLocale } from './host/locale.ts'
+import { openSourceStore } from './host/source-store.ts'
 
 export const name = 'briefroom'
 export const inject = ['skills']
@@ -52,6 +53,7 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
   })
   const storage = await openStorage(ctx)
   const events=await openEvents(ctx).catch(()=>undefined)
+  const sources=await openSourceStore(ctx).catch(()=>undefined)
   const sessions=new BriefroomSessions(ctx)
   const room = new Newsroom(storage, sessions, editorPrompt, () => {
     if (!settings) throw new Error('无法读取简报设置，请检查存储后再生成。')
@@ -65,10 +67,12 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
     await room.close()
     await stopSchedule?.()
     await library?.close()
+    await sources?.close()
     await events?.close()
     await storage.close()
   })
   await room.load()
+  if(sources) room.attachSources(sources.store)
   if (events) {
     await events.reconcile(room.getIssues())
     room.attachEvents(events)

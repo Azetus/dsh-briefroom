@@ -1,5 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionProgress } from './sessions.ts'
+import {
+  sourceCall, sourceResult, type CallEvent, type ResultEvent, type SourceCall, type SourceObservation,
+} from './source-observations.ts'
 
 interface Session { id:string; seq:number }
 interface Input {
@@ -17,8 +20,8 @@ interface Activation { id:string; runId:string; parentSessionId:string; local:bo
 type Event =
   | { type:'turn/start'; data:{turn:number} }
   | { type:'turn/end'; data:{turn:number;reason:{kind:string;error?:{message:string}}} }
-  | { type:'tool/call'; data:{turn:number;step:number;name:string;callId:string} }
-  | { type:'tool/result'; data:{turn:number;step:number;message:{toolCallId:string;isError?:boolean};meta?:{statusCode?:number;url?:string}} }
+  | CallEvent
+  | ResultEvent
   | { type:'approval/asked'|'approval/decided'; data:{id:string} }
 interface Subagents {
   rootOf(agent:Agent):Agent
@@ -43,13 +46,17 @@ interface Host {
 class Participant {
   readonly agent:Agent | undefined
   readonly runId:string
-  readonly calls=new Map<string,{step:number;name:string}>()
+  readonly calls=new Map<string,{step:number;name:string;source?:SourceCall}>()
   readonly approvals=new Set<string>()
   turn?:number
 
   constructor(agent:Agent|undefined,runId:string) {
     this.agent=agent
     this.runId=runId
+  }
+  beginTurn(turn:number) {
+    if (this.turn!==turn) this.endTurn()
+    this.turn=turn
   }
   endTurn() {
     this.turn=undefined
@@ -78,6 +85,7 @@ export async function runEdition(
   ctx:Context, sessionId:string, requestId:string, text:string,
   progress:(p:SessionProgress)=>void, signal:AbortSignal,
   incoming?:{messageId:string;ready:()=>void},
+  observe?:(observation:SourceObservation)=>void,
 ):Promise<string> {
   signal.throwIfAborted()
   const host=ctx as unknown as Host
@@ -92,6 +100,10 @@ export async function runEdition(
   const participants=new Map([[sessionId,editor]])
   // A settlement can reach the parent after its sender is no longer resident.
   const members=new Set<string>()
+  // Session.seq is the next append offset. A reactivated member may share
+  // its durable log with a previous activation. Never admit its old calls.
+  const nextCall=new Map([[sessionId,root.session.seq]])
+  const activations=new Map<string,Set<string>>()
   let claimed=false
   let foreign=false
   let admitting=!incoming
@@ -120,7 +132,7 @@ export async function runEdition(
     } else if (turn!==undefined) {
       claimed=true
       onClaim?.()
-      editor.turn=turn
+      editor.beginTurn(turn)
       progress(activity(participants,editor))
     }
   }
@@ -141,7 +153,11 @@ export async function runEdition(
         try { if (!agent || tree.rootOf(agent)!==root) return }
         catch { return }
       }
-      if (participants.get(id)?.runId===runId) return
+      const seen=activations.get(id) ?? new Set<string>()
+      if (!runId || seen.has(runId)) return
+      seen.add(runId)
+      activations.set(id,seen)
+      if (agent) nextCall.set(id,Math.max(agent.session.seq,nextCall.get(id) ?? 0))
       members.add(id)
       participants.set(id,new Participant(agent,runId))
       progress({...activity(participants,editor),tool:'subagent',memberCount:members.size})
@@ -158,20 +174,34 @@ export async function runEdition(
       const {type,data}=event
       if (type==='turn/start') {
         // Only the matching inbox claim can open another editor turn.
-        if (member!==editor) member.turn=data.turn
+        if (member!==editor) member.beginTurn(data.turn)
         return
       }
       if (member.turn===undefined || !data || typeof data!=='object' || ('turn' in data && data.turn!==member.turn)) return
       let fetched:string|undefined
       switch (type) {
-        case 'tool/call':
-          member.calls.set(data.callId,data)
+        case 'tool/call': {
+          const {seq}=event
+          if (seq!==undefined && Number.isSafeInteger(seq)) {
+            if (seq<(nextCall.get(session.id) ?? 0)) return
+            nextCall.set(session.id,seq+1)
+          }
+          member.calls.set(data.callId,{step:data.step,name:data.name,source:observe && sourceCall(event)})
           break
+        }
         case 'tool/result': {
-          const key=data.message.toolCallId
+          const key=data.message?.toolCallId
           const call=member.calls.get(key)
-          if (!call || data.step!==call.step) return
+          if (!call || data.turn!==member.turn || data.step!==call.step) return
           member.calls.delete(key)
+          if (observe && call.source) {
+            const record=sourceResult(call.source,event,{
+              attemptId:requestId,sessionId:session.id,activationId:member.runId,
+            })
+            if (record) {
+              try { observe(record) } catch { /* Learning must not block a citation or progress. */ }
+            }
+          }
           const code=data.meta?.statusCode
           if (call.name==='web_fetch' && !data.message.isError && code && code>=200 && code<300) {
             fetched=data.meta?.url

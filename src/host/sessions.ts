@@ -6,6 +6,7 @@ import type { SettingsFields } from '../settings.ts'
 import type { EditionEnvironment } from '../shared.ts'
 import { prepareEdition } from './edition-environment.ts'
 import { runEdition } from './edition-run.ts'
+import type { SourceObservation } from './source-observations.ts'
 
 export interface SessionProgress {
   status?: 'running' | 'searching' | 'approval' | 'waiting'
@@ -24,6 +25,7 @@ export interface ScheduledInput {
   ready:(setup:{prompt:string;environment:EditionEnvironment})=>void
 }
 interface EditionRequest {
+  observe?:(observation:SourceObservation)=>void
   fields:SettingsFields
   render:(environment:EditionEnvironment)=>string
   incoming?:ScheduledInput
@@ -290,7 +292,7 @@ export class BriefroomSessions {
         onProgress({environment})
         const prompt=edition.render(environment)
         return await runEdition(this.ctx,sessionId,requestId,prompt,onProgress,stop.signal,
-          {messageId,ready:()=>ready({prompt,environment})})
+          {messageId,ready:()=>ready({prompt,environment})},edition.observe)
       }
       // Resume first so a cold Session's pending native inbox is visible before admission.
       const resolved = await this.host.sessionController.resolveAgent(sessionId)
@@ -310,7 +312,7 @@ export class BriefroomSessions {
         this.checkArchive(sessionId)
         checkIdle()
         onProgress({environment})
-        return await runEdition(this.ctx,sessionId,requestId,edition.render(environment),onProgress,stop.signal)
+        return await runEdition(this.ctx,sessionId,requestId,edition.render(environment),onProgress,stop.signal,undefined,edition.observe)
       }
       return await this.collect(sessionId, reply, stop, text, onProgress)
     } finally {

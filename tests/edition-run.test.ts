@@ -4,6 +4,7 @@ import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { runEdition } from '../src/host/edition-run.ts'
 import type { SessionProgress } from '../src/host/sessions.ts'
+import type { SourceObservation } from '../src/host/source-observations.ts'
 
 type Source={kind:string;rpcId?:string;senderSessionId?:string}
 function agent(id:string) {
@@ -74,16 +75,93 @@ function fixture(solo=false) {
   const fetch=(a:Agent,callId='id',turn=1,name='web_fetch')=>emit(a,'tool/call',{step:1,turn,name,callId})
   const result=(a:Agent,url:string,callId='id',statusCode=200,isError=false,turn=1)=>
     emit(a,'tool/result',{step:1,turn,message:{toolCallId:callId,isError},meta:{url,statusCode}})
-  const run=(scenario:()=>void|Promise<void>)=>{
+  const observations:SourceObservation[]=[]
+  const run=(scenario:()=>void|Promise<void>,observe=(o:SourceObservation):void=>{observations.push(o)})=>{
     host.sessionController.prompt=async()=>{
       submitted.push(own)
       await scenario()
     }
-    return runEdition(host as unknown as Context,root.id,own.rpcId,'采编',p=>messages.push(p),stop.signal)
+    return runEdition(host as unknown as Context,root.id,own.rpcId,'采编',p=>messages.push(p),stop.signal,undefined,observe)
   }
   const receipts=()=>messages.flatMap(p=>p.fetched?[p.fetched]:[])
-  return {root,tree,bus,messages,cancelled,stop,submitted,emit,begin,end,start,finish,fetch,result,run,receipts}
+  return {root,tree,bus,messages,cancelled,stop,submitted,emit,begin,end,start,finish,fetch,result,run,receipts,observations}
 }
+
+function pair(f:ReturnType<typeof fixture>,a:Agent,seq:number,callId='C') {
+  const url='https://source.test/story'
+  const call=()=>f.bus.emit('session/event',a.session,{
+    type:'tool/call',seq,time:100,data:{turn:1,step:1,name:'web_fetch',callId,arguments:JSON.stringify({url})},
+  })
+  const result=(turn=1,step=1)=>f.bus.emit('session/event',a.session,{
+    type:'tool/result',seq:seq+1,time:130,surfaceOp:'append',sourceEventSeqs:[seq],
+    data:{turn,step,message:{toolCallId:callId,isError:false,source:{kind:'tool',callId}},meta:{url,statusCode:200}},
+  })
+  return {call,result,play:()=>{call();result()}}
+}
+
+test('采编观察按会话和调用序号防重放，同一网址真实访问两次分别记录，恢复成员不复活旧激活',async()=>{
+  const f=fixture()
+  await f.run(()=>{
+    const root=pair(f,f.root,10)
+    root.play() // unclaimed
+    f.begin(f.root)
+    root.play()
+    root.result()
+    root.play()
+    pair(f,f.root,12).play()
+    const child=f.start()
+    pair(f,child,10).play()
+    const last=pair(f,child,12)
+    last.call()
+    f.finish(child)
+    last.result()
+    const replay=f.start('writer','one')
+    pair(f,replay,14).play()
+    const next=f.start('writer','two')
+    pair(f,next,12).play()
+    pair(f,next,14).play()
+    f.finish(child)
+    pair(f,child,16).play()
+    f.end(f.root)
+    pair(f,next,16).play()
+    f.finish(next,'two')
+  })
+  assert.deepEqual(f.observations.map(o=>[o.attemptId,o.sessionId,o.activationId,o.callSeq]),[
+    ['request','editor','request',10],['request','editor','request',12],
+    ['request','writer','one',10],['request','writer','two',14],['request','writer','two',16],
+  ])
+})
+
+test('采编观察拒绝重试前的会话历史、跨轮次或步骤、外部成员和取消后的回执',async()=>{
+  const f=fixture()
+  f.root.session.seq=50
+  await assert.rejects(f.run(()=>{
+    f.begin(f.root)
+    pair(f,f.root,10).play()
+    const p=pair(f,f.root,60)
+    p.call()
+    p.result(2)
+    p.result(1,2)
+    for (const a of [f.start('foreign'),f.start('remote','two','editor',false)]) pair(f,a,10).play()
+    f.stop.abort()
+    p.result()
+  }),{name:'AbortError'})
+  assert.deepEqual(f.observations,[])
+})
+
+test('来源观察失败或缺少采集锚点仍保留原有引用校验和进度',async()=>{
+  const f=fixture()
+  let calls=0
+  await f.run(()=>{
+    f.begin(f.root)
+    pair(f,f.root,10).play()
+    f.fetch(f.root)
+    f.result(f.root,'https://legacy.test/')
+    f.end(f.root)
+  },()=>{calls++; throw new Error('offline')})
+  assert.equal(calls,1)
+  assert.deepEqual(f.receipts(),['https://source.test/story','https://legacy.test/'])
+})
 
 test('只有成员完成通知也能唤醒主编交稿，两个会话相同调用号的取页分别归属',async()=>{
   const f=fixture()
