@@ -78,3 +78,16 @@ test('推荐前的自然发现与推荐后的回访分别记录，多次查询�
   assert.equal(visits.find(v=>v.tool==='web_fetch')?.revisited,true)
   assert.equal(visits.find(v=>v.tool==='web_search')?.revisited,undefined)
 })
+
+test('外语分站与主站共同出现在当期线索时可提示候选，但跨域提示不能自动合并渠道',async()=>{
+  const {b,store}=await editions()
+  const other='https://international.example/latest'
+  const request={...lookup,leadUrl:other,event:'different news'}
+  b.observe(sample({attemptId:'next',url:other}))
+  assert.equal(b.research(request).results?.length,0)
+  b.observe(sample({attemptId:'next',callSeq:2,tool:'web_search',hits:[{url:href,position:2}]}))
+  assert.match(b.research(request).results?.[0].reason ?? '',/verify identity/)
+  b.note([{href:other,channel,storyId:'second'}])
+  await b.finish()
+  assert.equal(store.state.channels[0].visits.length,1)
+})

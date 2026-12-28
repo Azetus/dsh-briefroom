@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import type { Newsroom } from './newsroom.ts'
-import { ChannelIndex,channelHint } from './source-identity.ts'
+import { ChannelIndex,channelHint,identifier } from './source-identity.ts'
 import { annotated,publicUrl } from './source-notes.ts'
 import type { SourceState } from './source-store.ts'
 
@@ -36,29 +36,36 @@ function overlap(query:string,label:string) {
 }
 
 export function lookup(state:SourceState,input:ResearchInput,host:string|undefined,topic:string,now:number,
-  eventFor:(id:string)=>string|undefined) {
+  eventFor:(id:string)=>string|undefined,observedHosts:Set<string>) {
   const index=new ChannelIndex(state.channels)
   const candidates=new Set(input.sourceHint ? index.candidates(input.sourceHint) : [])
+  const supplied=input.sourceHint?.canonicalUrl && identifier(input.sourceHint.canonicalUrl)
   const query=[topic,input.purpose,input.region,input.language].join(' ')
   const ranked=state.channels.flatMap(c=>{
     if(c.inactive || !c.visits.length) return []
     const matchingHost=host && c.identifiers.some(url=>new URL(url).host===host)
     const same=matchingHost && candidates.has(c)
-    const direct=matchingHost && c.identifiers.some(url=>url===input.sourceHint?.canonicalUrl || url===input.leadUrl)
+    const direct=matchingHost && c.identifiers.some(url=>url===supplied || url===input.leadUrl)
+    // An international edition can appear alongside its main site. Only
+    // surface a cross-host candidate when we have also seen that host in
+    // this attempt and the editor supplied its exact known identifier.
+    const alternate=!matchingHost && host && supplied && c.identifiers.includes(supplied)
+      && observedHosts.has(new URL(supplied).host)
     const tracked=!!input.eventId && c.visits.some(v=>v.refs.some(r=>
       (r.storyId ? eventFor(r.storyId) : r.eventId)===input.eventId))
     const related=c.topics.some(t=>overlap(query,t))
-    if(!direct && !same && !tracked && !related && !matchingHost) return []
+    if(!direct && !same && !tracked && !related && !matchingHost && !alternate) return []
     // A platform host on its own is not evidence for an arbitrary account.
     const broad=(!c.kind || c.kind==='site') && !c.account && c.identifiers.some(value=>{
       const url=new URL(value)
       return url.host===host && !url.search && url.pathname==='/'
     })
-    if(!direct && !same && !tracked && !related && !broad) return []
+    if(!direct && !same && !tracked && !related && !broad && !alternate) return []
     const age=(now-c.at)/86_400_000
     const penalty=c.lastSuggested && now-c.lastSuggested<3*86_400_000 ? 2 : 0
-    const score=(direct?12:same?8:tracked?6:related?4:2)-Math.min(3,age/30)-penalty
-    const reason=direct?'channel identifier':same?'possible identity':tracked?'previous event check':related?'topic overlap':'same host'
+    const score=(direct?12:same?8:tracked?6:alternate?5:related?4:2)-Math.min(3,age/30)-penalty
+    const reason=direct?'channel identifier':same?'possible identity':tracked?'previous event check':
+      alternate?'other observed host, verify identity separately':related?'topic overlap':'same host'
     return [{c,score,reason}]
   }).sort((a,b)=>b.score-a.score)
   return ranked.slice(0,3).map(({c,reason})=>({

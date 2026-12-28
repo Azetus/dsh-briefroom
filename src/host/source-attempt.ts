@@ -63,7 +63,8 @@ export class SourceAttempt {
       throw new Error('Supply purpose and a current event with its observed URL, or an assigned eventId.')
     }
     const state=currentSources(this.store,this.exists)
-    const results=lookup(state,input,key?new URL(key).host:undefined,assigned ?? input.event!,this.store.now(),this.eventFor)
+    const hosts=new Set(Array.from(this.entries.values()).flatMap(item=>item.lead?[item.visit.host]:[]))
+    const results=lookup(state,input,key?new URL(key).host:undefined,assigned ?? input.event!,this.store.now(),this.eventFor,hosts)
     const prior=new Set(this.entries.keys())
     for(const {sourceId} of results) if(!this.suggested.has(sourceId)) this.suggested.set(sourceId,prior)
     return {status:'ok',results}
