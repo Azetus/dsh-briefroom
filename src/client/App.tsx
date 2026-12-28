@@ -64,14 +64,31 @@ function Sheet({ title, close, children }: { title: string; close: () => void; c
 
 function Sources({ story }: { story: Story }) {
   const {t}=useLocale()
+  const upstreamLinks=story.sources.map(s=>webLink(s.upstream))
   return <>
     {story.sources.map((s,i) => {
       const href = webLink(s.href)
+      const upstream=upstreamLinks[i]
       const info = <><span><small>{s.publisher}</small><strong>{s.title}</strong></span>
         {s.restricted && <em><LockKeyhole size={14}/> {t('reader.restricted')}</em>}</>
-      return href ? <a className="br-line" key={i} href={href} target="_blank" rel="noopener noreferrer">{info}<ArrowUpRight size={18}/></a>
+      const line = href ? <a className="br-line" key={i} href={href} target="_blank" rel="noopener noreferrer">{info}<ArrowUpRight size={18}/></a>
         : <div className="br-line" key={i}>{info}</div>
+      if (!s.role && !s.reading && !s.supports && !upstream) return line
+      return <div key={i} className="br-citation">
+        {line}
+        <div className="br-citation-notes">
+          {(s.role || s.reading) && <div className="br-citation-meta">
+            {s.role && <span>{t('reader.role.'+s.role)}</span>}
+            {s.reading && <span>{t('reader.reading.'+s.reading)}</span>}
+          </div>}
+          {s.supports && <p><b>{t('reader.supports')}</b> {s.supports}</p>}
+          {upstream && <a href={upstream} target="_blank" rel="noopener noreferrer">
+            <span>{t('reader.upstream',{host:new URL(upstream).host})}</span><ArrowUpRight size={14}/>
+          </a>}
+        </div>
+      </div>
     })}
+    {upstreamLinks.some(Boolean) && <p className="br-help">{t('reader.upstreamHint')}</p>}
     {story.sources.some(s => s.restricted) &&
       <p className="br-help">{t('reader.restrictedHint')}</p>}
   </>

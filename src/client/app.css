@@ -199,6 +199,13 @@
 .br-pick small { max-width:40%; overflow-wrap:anywhere; }
 .br-line>svg { color:var(--br-mark); }
 .br-line em { display:inline-flex; gap:6px; align-items:center; font-size:12px; font-style:normal; color:var(--br-accent); }
+.br-citation .br-line { padding-bottom:6px; }
+.br-citation-notes { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding:0 5px 14px; color:var(--br-copy); font-size:13px; overflow-wrap:anywhere; }
+.br-citation-meta { display:flex; flex-wrap:wrap; gap:4px 8px; font-size:12px; }
+.br-citation-meta span { padding:2px 7px; background:var(--br-tint); border-radius:5px; }
+.br-citation-notes b { font-weight:500; color:var(--br-ink); margin-inline-end:4px; }
+.br-citation-notes a { display:inline-flex; align-items:center; gap:4px; justify-self:start; max-width:100%; min-height:26px; color:var(--br-accent); }
+.br-citation-notes a span { min-width:0; }
 .br-sheet .br-pick { cursor:pointer; font-size:14px; }
 .br-sheet input { accent-color:var(--br-accent); width:16px; height:16px; margin:0; }
 .br-sheet .br-pick:has(input:disabled) { cursor:default; opacity:.6; }
