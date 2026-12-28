@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { defaults, personas, resolveSettings, settingSource } from '../src/settings.ts'
+import { defaults, resolveSettings, settingSource } from '../src/settings.ts'
 import type { SettingsDocument, SettingsSlot } from '../src/settings.ts'
-import { mergeDraft, same, validateDraft } from '../src/client/settings-draft.ts'
+import { chooseStyle, languageMenu, mergeDraft, same, validateDraft } from '../src/client/settings-draft.ts'
+import { dictionaries, type Translate } from '../src/client/dictionaries.ts'
 
 function slot(id: string, fields: Partial<SettingsSlot> = {}): SettingsSlot {
   return { id, name:id, time:'09:00', timeZone:'Asia/Shanghai', days:[1,2,3,4,5], overrides:{}, ...fields }
@@ -11,6 +12,52 @@ function slot(id: string, fields: Partial<SettingsSlot> = {}): SettingsSlot {
 function document(...slots: SettingsSlot[]): SettingsDocument {
   return { version:3, global:{}, slots }
 }
+
+test('简报语言沿用 DSH 的顺序与自称，只有跟随和其他选项随界面翻译',()=>{
+  const names=['中文','English','日本語','Español','Français','Deutsch','Русский','Português']
+  const locales=['zh','en','ja','es','fr','de','ru','pt'].map((id,i)=>({id,label:names[i]}))
+  for(const dict of Object.values(dictionaries)){
+    const t:Translate=key=>dict[key as keyof typeof dict]
+    const menu=languageMenu(locales,'auto',t)
+    assert.deepEqual(menu.choices.map(item=>item.label),[dict['settings.auto'],...names,dict['settings.otherLanguage']])
+    assert.equal(menu.label,dict['settings.auto'])
+    for(const name of names) assert.equal(languageMenu(locales,name,t).value,name)
+    assert.equal(languageMenu(locales,'简体中文',t).label,'中文')
+    for(const language of ['繁體中文','한국어','Esperanto']){
+      const custom=languageMenu(locales,language,t)
+      assert.equal(custom.value,'')
+      assert.equal(custom.label,language)
+    }
+    const additional={id:'ko',label:'한국어'}
+    assert.equal(languageMenu([additional,...locales],'한국어',t).choices[1].label,additional.label)
+  }
+})
+
+test('内置文风切换不保存翻译，往返多个预设与序列化后恢复自定义原文',()=>{
+  const custom={preset:'custom',text:'  Keep the original Ａ / 原样\n\n **текст**  '} as const
+  const concise=chooseStyle(custom,'concise')
+  assert.deepEqual(concise,{preset:'concise',text:'',customText:custom.text})
+  const analysis=chooseStyle(concise,'analysis')
+  const restored=resolveSettings(JSON.parse(JSON.stringify({persona:analysis}))).persona
+  assert.deepEqual(chooseStyle(restored,'custom'),custom)
+  const copied=chooseStyle(restored,'custom',dictionaries.ja['persona.analysis.description'])
+  assert.equal(copied.text,dictionaries.ja['persona.analysis.description'])
+  assert.notEqual(copied.text,dictionaries.en['persona.analysis.description'])
+  assert.equal(analysis.customText,custom.text)
+  assert.deepEqual(chooseStyle(defaults.persona,'dialogue'),{preset:'dialogue',text:''})
+})
+
+test('未保存时段的校验提示切换语言时保留时段名称与用户草稿',()=>{
+  const draft=document(slot('朝刊 {detail}',{overrides:{language:''}}))
+  const before=structuredClone(draft)
+  for(const dict of Object.values(dictionaries)) {
+    const t:Translate=(key,args)=>(dict as Record<string,string>)[key].replace(/\{(\w+)\}/g,(_,name)=>String(args?.[name]))
+    const error=validateDraft(draft,t)
+    assert.ok(error?.includes(dict['settings.invalidLanguage']))
+    assert.ok(error?.includes('朝刊 {detail}'))
+  }
+  assert.deepEqual(draft,before)
+})
 
 test('内置默认、全局、时段和本次要求依次按字段覆盖，预览与源数据隔离', () => {
   const global = {language:'English', team:true, topics:['游戏'], regions:['国内'], instructions:'不要剧透'}
@@ -29,14 +76,14 @@ test('内置默认、全局、时段和本次要求依次按字段覆盖，预�
   assert.equal(resolveSettings().model?.model,'deepseek-flash')
   assert.equal(resolveSettings().effort,'high')
   assert.equal(resolveSettings().team,true)
-  assert.equal(resolveSettings().persona.text,personas.concise.text)
+  assert.equal(resolveSettings().persona.text,'')
   preview.regions.push('国际')
   preview.persona.text = '改写'
   const fallback = resolveSettings()
   fallback.persona.text = '新风格'
   assert.deepEqual(global.regions,['国内'])
   assert.equal(once.persona.text,'只写短句。')
-  assert.equal(defaults.persona.text,personas.concise.text)
+  assert.equal(defaults.persona.text,'')
 })
 
 test('逐项恢复继承会改变来源，保留其他显式覆盖和原生任务信息', () => {

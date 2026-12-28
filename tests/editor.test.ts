@@ -57,15 +57,18 @@ function setup(settings: SettingsFields = defaults) {
 
 test('单期要求只传给该次采编，生成工具不接收长期设置', async () => {
   const {call,requests} = setup()
-  await call('generate',{instructions:'仅这次看游戏展'},'reader')
+  await call('generate',{instructions:'  仅这次看游戏展\n'},'reader')
   await call('generate',{instructions:'只看新预告',slotId:'night-id'},'reader')
+  await call('generate',{language:'日本語'},'reader')
+  await assert.rejects(call('generate',{language:' '},'reader'),/language/)
   await assert.rejects(call('generate',{instructions:'字'.repeat(4001)},'reader'))
   await assert.rejects(call('generate',{fields:{team:false}},'reader'))
   await assert.rejects(call('generate',{slotId:' '},'reader'),/slotId/)
   await assert.rejects(call('generate',{slotId:'a'.repeat(129)},'reader'),/slotId/)
   assert.deepEqual(requests,[
-    [undefined,'reader','仅这次看游戏展',undefined],
-    [undefined,'reader','只看新预告','night-id'],
+    [undefined,'reader','  仅这次看游戏展\n',undefined,undefined,undefined],
+    [undefined,'reader','只看新预告','night-id',undefined,undefined],
+    [undefined,'reader',undefined,undefined,undefined,{language:'日本語'}],
   ])
 })
 
@@ -132,11 +135,11 @@ test('默认提示采用全局值，公开工具兼容所有可选篇幅，执�
   assert.equal(items.required.includes('note'), false)
   const prompt = editorPrompt('run-1')
   assert.equal(maxItems,20)
-  assert.ok(prompt.includes(`最多 ${defaults.maxStories} 条`))
+  assert.ok(prompt.includes(`maximum ${defaults.maxStories}`))
   assert.match(prompt, /briefroom_search\(\{\}\)/)
-  assert.match(prompt, /目标 3–5 条，最多 5 条/)
-  assert.match(prompt, /地域与题材不限/)
-  assert.ok(prompt.includes(defaults.persona.text))
+  assert.match(prompt, /Target 3–5 stories, maximum 5/)
+  assert.match(prompt, /No region or topic restrictions/)
+  assert.match(prompt,/Lead with concrete facts/)
   const stories = Array.from({ length: 6 }, (_, i) => ({ ...story, title: '观测 ' + i }))
   await assert.rejects(call('publish', { ...draft, stories }), /stories.*1–5/)
   await call('publish', { ...draft, stories: stories.slice(0, 5) })
@@ -148,8 +151,8 @@ test('整期按实际快照收稿，设置为 1 或 20 条也可提交，证据�
     const settings=resolveSettings({minStories,maxStories})
     const {call,issues}=setup(settings)
     const prompt=editorPrompt('run-1',undefined,settings)
-    assert.ok(prompt.includes(`最多 ${maxStories} 条`))
-    assert.match(prompt,/证据不足可少写/)
+    assert.ok(prompt.includes(`maximum ${maxStories}`))
+    assert.match(prompt,/Submit fewer if evidence is insufficient/)
     await assert.rejects(call('publish',{...draft,stories:stories.slice(0,maxStories+1)}),/stories/)
     await call('publish',{...draft,stories:stories.slice(0,verified)})
     assert.equal(issues[0].stories.length,verified)
@@ -162,15 +165,15 @@ test('时段题材、继承的地域、语言与编辑要求分开提供，单�
     {topics:['游戏','影视'],scope:'only',persona:{preset:'custom',text:'每条先写时间。\n不作点评。'}},
   )
   const prompt=editorPrompt('run-1','仅本期用问答体',settings)
-  assert.match(prompt,/仅限所选范围.*国际.*游戏.*影视/)
+  assert.match(prompt,/Limit coverage to the selected scope.*International.*Games.*Film & TV/)
   assert.doesNotMatch(prompt,/科技/)
   assert.match(prompt,/English/)
   assert.match(prompt,/不要剧透/)
   assert.ok(prompt.includes(JSON.stringify(settings.persona.text)))
   assert.match(prompt,/仅本期用问答体/)
-  assert.match(prompt,/不能放宽事实核验/)
+  assert.match(prompt,/cannot relax verification/)
   const next=editorPrompt('run-2',undefined,{...settings,scope:'prefer'})
-  assert.match(next,/优先关注所选范围/)
+  assert.match(next,/Prioritize the selected scope/)
   assert.doesNotMatch(next,/仅本期用问答体/)
 })
 
@@ -179,12 +182,12 @@ test('协作说明匹配原生能力，关闭任务板仍鼓励委派，缺少�
   const team=editorPrompt('run-1',undefined,defaults,env)
   assert.match(team,/subagent/)
   assert.match(team,/team_task_create/)
-  assert.match(team,/交叉核实|独立核查/)
+  assert.match(team,/independent verification/)
   const delegate=editorPrompt('run-2',undefined,{...defaults,team:false},{...env,board:false})
   assert.match(delegate,/subagent/)
   assert.doesNotMatch(delegate,/team_task_create/)
   const solo=editorPrompt('run-3',undefined,defaults,{...env,delegate:false,board:false})
-  assert.match(solo,/单人采编/)
+  assert.match(solo,/Work solo/)
   assert.doesNotMatch(solo,/subagent|team_task_create/)
 })
 

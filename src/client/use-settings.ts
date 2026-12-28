@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SettingsData, SettingsDocument, SettingsUpdate } from '../settings.ts'
 import { mergeDraft, same, validateDraft } from './settings-draft.ts'
+import { useLocale } from './i18n.tsx'
 import type { Draft } from './settings-draft.ts'
 
 const receipts = {
-  enable:'已启用定时',pause:'已暂停',resume:'已恢复',run:'已请求执行',delete:'已删除时段',unlink:'已转为草稿',
+  enable:'settings.enabledAck',pause:'settings.paused',resume:'settings.resumed',run:'settings.requested',delete:'settings.deleted',unlink:'settings.unlinked',
 }
 export type ScheduleAction = keyof typeof receipts
 type ScheduleCommand = {action: ScheduleAction; slotId: string; version: number}
@@ -16,9 +17,9 @@ async function request(signal: AbortSignal, since?: number, patch?: SettingsUpda
     body: patch ? JSON.stringify(patch) : undefined,
   })
   if (res.status === 204 && !patch) return
-  if (!res.headers.get('content-type')?.includes('application/json')) throw new Error('请检查 DSH 登录和插件状态。')
+  if (!res.headers.get('content-type')?.includes('application/json')) throw new Error('settings.login')
   const result = await res.json()
-  if (!res.ok || !result.document || !result.catalog) throw new Error(result.error || '设置读取失败。')
+  if (!res.ok || !result.document || !result.catalog) throw new Error(result.error || 'settings.readError')
   return result
 }
 
@@ -27,6 +28,8 @@ async function request(signal: AbortSignal, since?: number, patch?: SettingsUpda
 const drafts = new Map<string,Draft>()
 
 export function useSettings(entry: 'reader' | 'plugin') {
+  const {t,message}=useLocale()
+  const localize=(value:string)=>value.startsWith('settings.') ? t(value) : message(value)
   const [data, setData] = useState<SettingsData>()
   const [draft, setDraft] = useState<Draft | undefined>(() => drafts.get(entry))
   const [error, setError] = useState('')
@@ -57,7 +60,7 @@ export function useSettings(entry: 'reader' | 'plugin') {
       else setOffline('')
     } catch (e) {
       if (!ctrl.signal.aborted) setOffline(e instanceof TypeError || e instanceof DOMException
-        ? '连接已中断，正在重试。' : (e as Error).message)
+        ? 'settings.reconnecting' : (e as Error).message)
     } finally {
       if (reading.current === ctrl) reading.current = null
     }
@@ -97,7 +100,7 @@ export function useSettings(entry: 'reader' | 'plugin') {
   const latest = data?.document
   const doc = draft?.mine ?? latest
   const conflict = draft && latest && !same(draft.base,latest) ? mergeDraft(draft,latest) : undefined
-  const issue = doc && validateDraft(doc)
+  const issue = doc && validateDraft(doc,t)
   const change = (mine?: SettingsDocument, base = draft?.base ?? latest) => {
     if (busy.current) return
     const next = mine && base && !same(mine,base) ? {base,mine} : undefined
@@ -116,17 +119,17 @@ export function useSettings(entry: 'reader' | 'plugin') {
     setSaved('')
     try {
       const next = await request(AbortSignal.timeout(40000),undefined,update)
-      if (!next) throw new Error('未收到操作回执。')
+      if (!next) throw new Error('settings.noAck')
       if (draft && drafts.get(entry) === draft) drafts.delete(entry)
       if (!mounted.current) return
       receive(next)
       setDraft(undefined)
-      setSaved('action' in update ? receipts[update.action] : '已保存')
+      setSaved('action' in update ? receipts[update.action] : 'settings.saved')
     } catch (e) {
       if (!mounted.current) return
       if (e instanceof TypeError || e instanceof DOMException) {
-        setOffline('尚未确认操作结果，正在重新连接。')
-        setError('未收到上一次操作的回执，请核对当前状态。')
+        setOffline('settings.checkPending')
+        setError('settings.noResult')
       } else setError((e as Error).message)
     } finally {
       busy.current = false
@@ -147,6 +150,6 @@ export function useSettings(entry: 'reader' | 'plugin') {
   }
   return { doc, catalog:data?.catalog, dirty:!!draft, change, issue, conflict,
     scheduleAvailable:!!data?.scheduleAvailable, deliveries:data?.deliveries, command,
-    merge:()=>change(conflict?.result,latest), save, saving, saved, offline, error, refresh,
+    merge:()=>change(conflict?.result,latest), save, saving, saved:saved && t(saved), offline:offline && localize(offline), error:error && localize(error), refresh,
     reload:()=>{setError('');return refresh()} }
 }

@@ -52,6 +52,7 @@ export interface Exchange extends Job {
   after: number
 }
 export interface Published extends Issue {
+  language?:string
   coverage?:Coverage[]
   readAt?:number
   publishedAt: number

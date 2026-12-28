@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
-import { resolveSettings } from '../settings.ts'
+import { normalizePersona, resolveSettings } from '../settings.ts'
 import type { SettingsCatalog, SettingsDocument, SettingsFields, SettingsUpdate } from '../settings.ts'
 import type { ScheduleBridge } from './schedule-bridge.ts'
 import type { DeliveryState, SettingsSlot } from '../settings.ts'
@@ -24,6 +24,7 @@ const fields = z.strictObject({
   persona: z.strictObject({
     preset: z.enum(['concise', 'analysis', 'casual', 'dialogue', 'custom']),
     text: z.string().max(4000),
+    customText: z.string().max(4000).optional(),
   }),
 }).partial() satisfies z.ZodType<Partial<SettingsFields>>
 
@@ -115,6 +116,14 @@ const management = z.strictObject({
 type Scheduling = Pick<ScheduleBridge,'available'|'apply'|'inspect'>
 function timing({name,time,timeZone,days}:SettingsSlot) { return {name,time,timeZone,days} }
 
+// Only operates on a fresh clone or the output of schema validation.
+function normalizeStyles(doc:SettingsDocument) {
+  for(const fields of [doc.global,...doc.slots.map(s=>s.overrides)]) {
+    if(fields.persona) fields.persona=normalizePersona(fields.persona)
+  }
+  return doc
+}
+
 export class SettingsService {
   private readonly domain: SettingsDomain
   private pending = Promise.resolve()
@@ -124,7 +133,9 @@ export class SettingsService {
   constructor(domain: SettingsDomain) { this.domain = domain }
 
   get version() { return this.domain.global.get().version }
-  read() { return structuredClone(this.domain.global.get()) }
+  read() {
+    return normalizeStyles(structuredClone(this.domain.global.get()))
+  }
   get available() { return !!this.bridge?.available }
   connect(bridge:Scheduling, deliveries:()=>Record<string,DeliveryState>) {
     this.bridge=bridge
@@ -154,8 +165,9 @@ export class SettingsService {
   private async commit(document:SettingsDocument) {
     const checked=spec.global.schema.safeParse(document)
     if (!checked.success) throw new SettingsError(400,'DSH 任务数据与时段格式不兼容，请核对原生任务。')
-    await this.domain.global.set(checked.data)
-    return structuredClone(checked.data)
+    const normalized=normalizeStyles(checked.data)
+    await this.domain.global.set(normalized)
+    return structuredClone(normalized)
   }
 
   async manage(input:unknown, signal=AbortSignal.timeout(30000)) {

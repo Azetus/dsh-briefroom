@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { z } from 'zod'
-import { defaults, personas } from '../src/settings.ts'
+import { defaults } from '../src/settings.ts'
 import type { SettingsCatalog, SettingsDocument, SettingsSlot } from '../src/settings.ts'
 import { SettingsService } from '../src/host/settings.ts'
 import { settingsAction, settingsActionSchema } from '../src/host/settings-actions.ts'
@@ -48,12 +48,61 @@ test('设置操作使用同一套严格的工具参数，list 和 get 返回最�
   assert.equal(service.version,1)
 })
 
+test('工具说明解释 auto 和只读预设，拒绝在内置预设内提交文本或通过工具写入隐藏草稿',async()=>{
+  const schema=z.toJSONSchema(settingsActionSchema,{io:'input',target:'draft-7'})
+  const json=JSON.stringify(schema)
+  assert.match(json,/auto/)
+  assert.match(json,/read-only/)
+  assert.doesNotMatch(json,/customText|[\p{Script=Han}]/u)
+  const {run,service}=fixture()
+  const update={action:'update',target:'global',version:0}
+  for(const persona of [
+    {preset:'analysis',text:''},{preset:'concise',text:'请修改内置文风'},
+    {preset:'custom',text:'原文',customText:'隐藏内容'},{preset:'casual',customText:'越权'},
+  ]) {
+    assert.equal((await run({...update,fields:{persona}})).status,'invalid')
+  }
+  assert.equal(service.version,0)
+  assert.equal((await run({...update,fields:{language:'auto',persona:{preset:'analysis'}}})).status,'saved')
+  assert.equal(service.read().global.language,'auto')
+})
+
+test('工具回执只显示启用的文风，隐藏草稿在页面读写、时段继承及版本冲突后仍可恢复',async()=>{
+  const secret='  My private draft / 中文\n\n **文体**  '
+  const {run,service}=fixture([morning])
+  const custom={preset:'custom',text:secret}
+  const saved=await run({action:'update',target:'global',version:0,fields:{persona:custom}})
+  assert.deepEqual(saved.effective?.persona,custom)
+  const builtIn={preset:'dialogue',text:''}
+  const replies=[
+    await run({action:'update',target:'global',version:1,fields:{persona:{preset:'dialogue'}}}),
+    await run({action:'get'}),
+    await run({action:'get',target:'a'}),
+    await run({action:'update',target:'global',version:2,fields:{persona:{preset:'dialogue'}}}),
+    await run({action:'reset',target:'a',version:1,reset:['persona']}),
+    await run({action:'enable',target:'a',version:2}),
+  ]
+  assert.deepEqual(replies.map(r=>r.status),['saved','ok','ok','unchanged','conflict','unavailable'])
+  for(const reply of replies) {
+    assert.doesNotMatch(JSON.stringify(reply),/customText|private draft/)
+    assert.deepEqual(reply.effective?.persona,builtIn)
+    if(reply.target==='global') assert.deepEqual(reply.fields?.persona,builtIn)
+  }
+  assert.deepEqual(service.read().global.persona,{...builtIn,customText:secret})
+  const override={...builtIn,customText:'private draft for this slot'}
+  await service.update({version:2,slots:[{...morning,overrides:{persona:override}}]})
+  const latest=await run({action:'update',target:'a',version:3,fields:{team:false}})
+  assert.equal(latest.status,'saved')
+  assert.doesNotMatch(JSON.stringify(latest),/customText|private draft/)
+  assert.deepEqual(service.read().slots[0].overrides.persona,override)
+})
+
 test('新建时段只创建草稿，按字段修改、清空与恢复继承均保留无关设置', async () => {
   const {run,service} = fixture()
   const edited = await run({action:'update',target:'global',version:0,fields:{
     topics:['科技'],minStories:4,team:false,persona:{preset:'analysis'},instructions:'不要剧透',
   }})
-  assert.equal(edited.effective?.persona.text,personas.analysis.text)
+  assert.deepEqual(edited.effective?.persona,{preset:'analysis',text:''})
   const created = await run({action:'create',version:edited.version,
     slot:{name:'周刊',time:'18:30'},fields:{topics:[],team:true,model:null,effort:null}})
   assert.equal(created.status,'saved')

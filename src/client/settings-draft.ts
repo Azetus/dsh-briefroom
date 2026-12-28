@@ -1,9 +1,25 @@
 import type { SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
 import { resolveSettings } from '../settings.ts'
+import { defaultT, type Translate } from './dictionaries.ts'
 
 export interface Draft { base: SettingsDocument; mine: SettingsDocument }
 
 export interface LanguageOption { readonly id:string; readonly label:string }
+
+// Use DSH's own display order and self-names. Keep the persisted text of
+// older selections, including languages that now belong under "Other".
+export function languageMenu(locales:readonly LanguageOption[],language:string,t:Translate) {
+  const choices=[
+    {value:'auto',label:t('settings.auto')},
+    ...locales.map(({id,label})=>({
+      value:id==='zh' && language==='简体中文' ? language : label,
+      label,
+    })),
+    {value:'',label:t('settings.otherLanguage')},
+  ]
+  const selected=choices.find(choice=>choice.value===language && choice.value!=='')
+  return {choices,value:selected?.value ?? '',label:selected?.label ?? language}
+}
 
 export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true
@@ -55,23 +71,32 @@ export function mergeDraft({base,mine}: Draft, latest: SettingsDocument) {
   return {result,conflicts}
 }
 
-export function validateDraft(doc: SettingsDocument): string | undefined {
+type Style=SettingsFields['persona']
+
+// Preserve verbatim custom instructions even while a built-in preset is active.
+export function chooseStyle(previous:Style,preset:Style['preset'],copy?:string):Style {
+  const customText=previous.preset==='custom' ? previous.text : previous.customText
+  if(preset==='custom') return {preset,text:copy ?? customText ?? ''}
+  return {preset,text:'',...(customText && {customText})}
+}
+
+export function validateDraft(doc: SettingsDocument,t:Translate=defaultT): string | undefined {
   function check(fields: SettingsFields) {
-    if ([fields.minStories,fields.maxStories].some(n=>!Number.isInteger(n)||n<1||n>20)) return '条数应为 1 到 20 的整数。'
-    if (fields.minStories > fields.maxStories) return '目标条数的下限不能高于上限。'
-    if (!fields.language.trim()) return '请填写简报语言。'
+    if ([fields.minStories,fields.maxStories].some(n=>!Number.isInteger(n)||n<1||n>20)) return t('settings.invalidCount')
+    if (fields.minStories > fields.maxStories) return t('settings.invalidRange')
+    if (!fields.language.trim()) return t('settings.invalidLanguage')
   }
   const error = check(resolveSettings(doc.global))
   if (error) return error
   for (const slot of doc.slots) {
-    if (!slot.name.trim()) return '请给简报时段起个名字。'
-    const label = '「' + slot.name + '」'
+    if (!slot.name.trim()) return t('settings.invalidName')
+    const invalid=(detail:string)=>t('settings.slotError',{name:slot.name,detail})
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.time) || !slot.days.length ||
-        slot.days.some(d=>!Number.isInteger(d)||d<1||d>7)) return label + '需要时间和至少一个出刊日。'
-    if (slot.timeZone!=='UTC' && !slot.timeZone.includes('/')) return label + '的时区无效，请选择列表中的时区。'
-    try { new Intl.DateTimeFormat('zh-CN',{timeZone:slot.timeZone}) }
-    catch { return label + '的时区无效，请选择列表中的时区。' }
+        slot.days.some(d=>!Number.isInteger(d)||d<1||d>7)) return invalid(t('settings.invalidTime'))
+    if (slot.timeZone!=='UTC' && !slot.timeZone.includes('/')) return invalid(t('settings.invalidZone'))
+    try { new Intl.DateTimeFormat('en',{timeZone:slot.timeZone}) }
+    catch { return invalid(t('settings.invalidZone')) }
     const error = check(resolveSettings(doc.global,slot.overrides))
-    if (error) return label + error
+    if (error) return invalid(error)
   }
 }

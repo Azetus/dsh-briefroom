@@ -17,6 +17,7 @@ import { openEvents } from './host/events.ts'
 import { registerTracking } from './host/tracking.ts'
 import { openLibrary } from './host/library.ts'
 import { registerMemory } from './host/memory.ts'
+import { hostLocale } from './host/locale.ts'
 
 export const name = 'briefroom'
 export const inject = ['skills']
@@ -30,7 +31,7 @@ const skill: SkillSummary = {
   provider: 'dsh-briefroom',
   source: 'bundled',
   invocation: { modelInvocable: true, userInvocable: true },
-  description: 'Briefroom 简报室。追踪事件与后续、查询追踪清单、管理个性化记忆、简报时段、选题、编辑要求、写作风格、模型和团队协作。也可生成单期、查询旧刊、追问或执行采编。',
+  description: 'Briefroom (简报室) personal news editor. Track events, manage memory, briefing schedules, topics, editorial preferences, language, style, models and teams. Generate a briefing, find published stories or ask follow-up questions.',
   resourceBase: { kind: 'directory', path: fileURLToPath(directory) },
 }
 
@@ -55,7 +56,7 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
   const room = new Newsroom(storage, sessions, editorPrompt, () => {
     if (!settings) throw new Error('无法读取简报设置，请检查存储后再生成。')
     return settings.read()
-  })
+  },()=>hostLocale(ctx))
   let stopSchedule:(()=>Promise<void>)|undefined
   const library=await openLibrary(ctx,()=>room.getIssues().map(issue=>({...issue,
     stories:issue.stories.map(story=>({...story,eventId:room.eventFor(story.id) ?? story.eventId})),

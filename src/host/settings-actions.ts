@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { personas, resolveSettings } from '../settings.ts'
+import { resolveSettings } from '../settings.ts'
 import type { SettingsCatalog, SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
 import { SettingsError, settingsFieldsSchema, settingsSlotSchema } from './settings.ts'
 import type { SettingsService } from './settings.ts'
 
-const persona = settingsFieldsSchema.shape.persona.unwrap().partial({text:true})
-const fields = settingsFieldsSchema.extend({persona:persona.optional()})
+const persona = settingsFieldsSchema.shape.persona.unwrap().omit({customText:true}).partial({text:true})
+const fields = settingsFieldsSchema.extend({
+  language:settingsFieldsSchema.shape.language.describe('Briefing output language. Use auto to follow DSH, or a language name or code. Do not change it for a reply-only request.'),
+  persona:persona.optional().describe('Built-in presets are read-only. Provide only preset for them. For custom, include text exactly as written by the reader, without translation.'),
+})
 const timing = settingsSlotSchema.pick({name:true,time:true,timeZone:true,days:true}).partial()
 const actions = ['list','get','update','create','enable','pause','resume','run','unlink','delete','reset'] as const
 
@@ -16,11 +19,11 @@ const actions = ['list','get','update','create','enable','pause','resume','run',
 export const settingsActionSchema = z.strictObject({
   action:z.enum(actions),
   target:z.string().trim().min(1).max(128).optional()
-    .describe('全局用 global，时段优先用 list 返回的 id，也可用唯一名称。create 不填。'),
-  version:z.number().int().nonnegative().optional().describe('写入必须使用最新查询返回的 version。'),
-  fields:fields.optional().describe('仅提供用户要更改的字段。数组整体替换，追加时先读已有值。'),
-  slot:timing.optional().describe('时段草稿。新建需 name 和 HH:mm 的 time。days 为周一到周日 1–7，timeZone 为 IANA 时区。'),
-  reset:z.array(settingsFieldsSchema.keyof()).min(1).optional().describe('仅 reset 使用，列出要恢复默认或继承的字段。'),
+    .describe('Use global for defaults or a slot ID from list. A unique slot name also works. Omit for create.'),
+  version:z.number().int().nonnegative().optional().describe('Writes require the latest version from get or list.'),
+  fields:fields.optional().describe('Patch only requested fields. Arrays replace prior values. Read before appending.'),
+  slot:timing.optional().describe('Creation requires name and time (HH:mm). Days run from Monday (1) to Sunday (7). Use an IANA timeZone.'),
+  reset:z.array(settingsFieldsSchema.keyof()).min(1).optional().describe('For reset only, list the fields to restore to defaults or inherited values.'),
 }).superRefine((request,ctx) => {
   const {action,target,version,fields,slot,reset} = request
   const fail = (message:string) => ctx.addIssue({code:'custom',message})
@@ -36,6 +39,7 @@ export const settingsActionSchema = z.strictObject({
     if (!Object.keys(fields ?? {}).length && !Object.keys(slot ?? {}).length) fail('请选择要更新的设置或时段字段。')
   } else if (fields || slot) fail('只有 create 和 update 可提供 fields 或 slot。')
   if (fields?.persona?.preset==='custom' && fields.persona.text===undefined) fail('自定义风格需要 persona.text。')
+  if (fields?.persona && fields.persona.preset!=='custom' && fields.persona.text!==undefined) fail('内置预设只读，请选择自定义风格。')
   if ((action==='reset') !== !!reset) fail('请仅在 reset 时提供非空的 reset 字段列表。')
   if (target==='global' && !['list','get','update','reset'].includes(action)) {
     fail('请选择具体时段。恢复全局默认请使用 reset 并列明字段。')
@@ -76,12 +80,20 @@ function find(doc:SettingsDocument, target:string) {
   return id ? [id] : doc.slots.filter(s=>s.name===target)
 }
 
+// The settings page keeps inactive drafts. A tool result must never expose
+// that text, even on a conflict or via an inherited global preference.
+function activeFields<T extends Partial<SettingsFields>>(fields:T):T {
+  const {persona}=fields
+  if (!persona) return fields
+  return {...fields,persona:{preset:persona.preset,text:persona.text}}
+}
+
 function readback(doc:SettingsDocument, catalog:SettingsCatalog, slot?:SettingsSlot) {
   return {
     version:doc.version, target:slot?.id ?? 'global', catalog,
     ...(slot ? {slot:summary(doc,slot)} : {}),
-    fields:slot?.overrides ?? doc.global,
-    effective:resolveSettings(doc.global,slot?.overrides),
+    fields:activeFields(slot?.overrides ?? doc.global),
+    effective:activeFields(resolveSettings(doc.global,slot?.overrides)),
   }
 }
 
@@ -93,10 +105,12 @@ function conflict(doc:SettingsDocument, catalog:SettingsCatalog, target?:string)
     message:'其他位置已更新设置，本次未保存。请核对最新值，涉及同一字段的改动需向读者确认。'}
 }
 
-function patch(input: z.infer<typeof fields> = {}):Partial<SettingsFields> {
+function patch(input: z.infer<typeof fields> = {},prior?:SettingsFields['persona']):Partial<SettingsFields> {
   const {persona,...rest} = input
   if (!persona) return rest
-  return {...rest,persona:{preset:persona.preset,text:persona.text ?? personas[persona.preset].text}}
+  if (persona.preset==='custom') return {...rest,persona:{preset:'custom',text:persona.text!}}
+  const customText=prior?.preset==='custom'?prior.text:prior?.customText
+  return {...rest,persona:{preset:persona.preset,text:'',...(customText!==undefined && {customText})}}
 }
 
 // C1 supports offline editing. Check an explicit model change against the
@@ -162,7 +176,7 @@ export async function settingsAction(
     if (edited && slot) Object.assign(edited,slot)
     const dest = edited?.overrides ?? next.global
     for (const key of reset ?? []) delete dest[key]
-    Object.assign(dest,patch(fields))
+    Object.assign(dest,patch(fields,dest.persona))
   }
   const check = fields && ('model' in fields || 'effort' in fields) ? modelCheck(next,id,catalog) : {}
   if (check.error) return {ok:false,status:'invalid',version,message:check.error,catalog}

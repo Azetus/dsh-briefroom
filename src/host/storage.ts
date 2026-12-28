@@ -35,6 +35,7 @@ const story = z.object({
   link: z.object({id:str, label:str}).optional(), update: str.optional(), correction: str.optional(),
 })
 export const publicationSchema = z.object({
+  language:str.optional(),
   coverage,readAt:z.number().optional(),
   settingsVersion:version.optional(), slotId:str.optional(), environment:environment.optional(),
   id:str, runId:str, sessionId:str, publishedAt:z.number(), date:str, day:str, greeting:str.optional(),

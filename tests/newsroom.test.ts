@@ -201,7 +201,7 @@ test('两期分配不同采编，按期续问，重启后可继续访问旧编�
   assert.equal(new Set(['legacy',...calls.map(c=>c.session)]).size,3)
   assert.deepEqual(calls.map(c=>c.prompt),[a,b])
   assert.equal(reader.snapshot().exchanges.length,0)
-  for (const title of titles) assert.match(title,/采编 · \d+ 月 \d+ 日 [晨午晚]报 \d+:\d+/)
+  for (const title of titles) assert.match(title,/Briefroom · Editing · .+\d+:\d+/)
   await reader.generate(a)
   assert.equal(calls.length,2)
   await reader.close()
@@ -293,7 +293,7 @@ test('未勾选时把当前报道作为指代线索，保留整期上下文，�
   const parsed=commandSchema.parse({action:'ask',id:randomUUID(),input:here})
   assert.equal(parsed.action==='ask' && parsed.input.focusId,focusId)
   const prompt=questionPrompt(issues,here)
-  assert.ok(prompt.includes('正在阅读的报道 id 为 '+JSON.stringify(focusId)))
+  assert.ok(prompt.includes('Current story ID: '+JSON.stringify(focusId)))
   assert.ok(prompt.includes(issues[0].stories[0].title))
   assert.doesNotMatch(questionPrompt(issues,{...input,focusId}),/正在阅读的报道/)
   assert.throws(()=>questionPrompt(issues,{...here,focusId:issues[1].stories[0].id}),/不属于本期/)
@@ -367,6 +367,44 @@ test('原生会话在交稿写盘途中被打断，先等写入回执再判定�
   await room.close()
 })
 
+test('本期语言优先于时段和全局，重试不重新解析跟随项，也不转发停用的自定义文风',async()=>{
+  let ui='ja'
+  const prompts:string[]=[]
+  const doc:SettingsDocument={
+    version:0, global:{language:'de',persona:{preset:'analysis',text:'',customText:'未启用的草稿'}},
+    slots:[{id:'film',time:'19:00',days:[1],timeZone:'Asia/Shanghai',name:'电影',overrides:{language:'fr'}}],
+  }
+  const sessions={
+    ensure:async(id?:string)=>id??randomUUID(), recover:async()=>undefined, cancel:()=>false,
+    async run(_session:string,_id:string,prompt:string){ prompts.push(prompt); return '' },
+  }
+  const room=new Newsroom(storage(),sessions,editorPrompt,()=>doc,()=>ui)
+  const check=async(expected:string)=>{
+    await waitForIdle(room)
+    const fields=room.snapshot().edition?.configuration?.fields
+    assert.equal(fields?.language,expected)
+    assert.equal(fields?.persona.customText,undefined)
+    assert.ok(prompts.at(-1)?.includes('REQUIRED OUTPUT LANGUAGE: "'+expected+'"'))
+    assert.doesNotMatch(prompts.at(-1)!,/未启用的草稿/)
+  }
+  await room.generate(randomUUID(),undefined,undefined,'film',0,{language:'日本語'})
+  await check('日本語')
+  await room.generate(randomUUID(),undefined,undefined,'film',0)
+  await check('fr')
+  await room.generate()
+  await check('de')
+  doc.global.language='auto'
+  const previous=await room.generate(randomUUID(),undefined,undefined,undefined,0,{locale:'pt'})
+  await check('pt-BR')
+  ui='es'
+  await room.retry(previous)
+  await check('pt-BR')
+  await room.generate()
+  await check('es')
+  assert.equal(doc.global.persona?.customText,'未启用的草稿')
+  await room.close()
+})
+
 test('配置预览只能指定已保存的版本与时段，采编中的设定和篇幅保持不变',async()=>{
   const doc:SettingsDocument={
     version:7,global:{topics:['科技'],language:'日本語',team:true},
@@ -397,7 +435,7 @@ test('配置预览只能指定已保存的版本与时段，采编中的设定�
   const prompt=await received.promise
   doc.version++
   doc.slots[0].overrides={topics:['体育']}
-  assert.match(prompt,/游戏.*影视/)
+  assert.match(prompt,/ゲーム.*映画・テレビ/)
   assert.match(prompt,/仅这次用短句/)
   assert.equal(room.limits(session)?.team,false)
   assert.equal(room.limits(session)?.language,'日本語')

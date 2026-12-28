@@ -2,8 +2,11 @@ import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Check, ChevronDown, Plus, RotateCcw, X } from 'lucide-react'
-import { personas, resolveSettings, settingSource } from '../settings.ts'
+import { personas, resolveSettings } from '../settings.ts'
 import type { ModelRef, Preset, SettingsCatalog, SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
+
+import { useLocale, type Translate } from './i18n.tsx'
+import { chooseStyle, languageMenu } from './settings-draft.ts'
 
 type Key = keyof SettingsFields
 interface Props {
@@ -22,7 +25,8 @@ export function Select({label,value,children,onChange}: {
   </span>
 }
 
-function editor({doc,slot,update}: Props) {
+function useEditor({doc,slot,update}: Props) {
+  const {t}=useLocale()
   const fields = slot ? slot.overrides : doc.global
   const values = resolveSettings(doc.global,slot?.overrides)
   function set<K extends Key>(key: K, value: SettingsFields[K]) { update({...fields,[key]:value}) }
@@ -32,9 +36,9 @@ function editor({doc,slot,update}: Props) {
     update(next)
   }
   function restore(key: Key, label: string) {
-    if (!Object.hasOwn(fields,key)) return slot && <small className="brs-inherited">继承</small>
-    const action = slot ? '恢复继承' : '恢复默认'
-    return <button type="button" className="brs-reset" title={action} aria-label={label+'，'+action} onClick={()=>reset(key)}>
+    if (!Object.hasOwn(fields,key)) return slot && <small className="brs-inherited">{t('settings.inherit')}</small>
+    const action = slot ? t('settings.restore') : t('settings.reset')
+    return <button type="button" className="brs-reset" title={action} aria-label={label+' · '+action} onClick={()=>reset(key)}>
       <RotateCcw size={13}/>{slot && action}
     </button>
   }
@@ -51,71 +55,97 @@ function editor({doc,slot,update}: Props) {
 }
 
 function keyOf(m?: ModelRef | null) { return m ? JSON.stringify([m.provider,m.model]) : '' }
-const levels: Record<string,string> = {off:'关闭',low:'低',medium:'中',high:'高',max:'最高'}
-function effortName(id:string) {
-  return levels[id] ? levels[id] + ' · ' + id[0].toUpperCase()+id.slice(1) : id
+const levels=['off','low','medium','high','max']
+function effortName(id:string,t:Translate) {
+  if(!levels.includes(id)) return id
+  const level=t('settings.'+id)
+  return level.toLowerCase()===id ? level : level+' · '+id[0].toUpperCase()+id.slice(1)
 }
-function modelInfo(v:SettingsFields, catalog:SettingsCatalog) {
+function modelInfo(v:SettingsFields, catalog:SettingsCatalog,t:Translate) {
   const actual = v.model ?? catalog.current
   const entry = catalog.models.find(m=>keyOf(m)===keyOf(actual))
   const effort = v.effort ?? (v.model ? undefined : catalog.current?.effort) ?? entry?.defaultEffort
-  const label = entry?.name || actual?.model || 'DSH 默认'
+  const label = entry?.name || actual?.model || t('settings.dshDefault')
   return {entry,label,effort}
 }
 
 export function General(props: Props) {
-  const {values:v,set,field,restore} = editor(props)
+  const {t,locales}=useLocale()
+  const {values:v,set,field,restore} = useEditor(props)
   const {catalog} = props
-  const {entry,label} = modelInfo(v,catalog)
+  const {entry,label} = modelInfo(v,catalog,t)
   const missingEffort = v.effort !== null && !entry?.efforts.includes(v.effort)
-  const languages = ['简体中文','繁體中文','English','日本語','한국어','Français','Deutsch','Español']
+  const languages=languageMenu(locales,v.language,t)
   const options = Array.from({length:20},(_,i)=><option key={i+1}>{i+1}</option>)
   const amount = (key:'minStories'|'maxStories',name:string) => <div className="brs-line">
     <Select label={name} value={String(v[key])} onChange={n=>set(key,Number(n))}>{options}</Select>
     {restore(key,name)}
   </div>
   return <>
-    <h3>采编</h3>
-    {field('model','采编模型','独立于日常会话和简报追问。',<>
-      <Select label="采编模型" value={keyOf(v.model)} onChange={id=>{
+    <h3>{t('settings.editing')}</h3>
+    {field('model',t('settings.model'),t('settings.modelHint'),<>
+      <Select label={t('settings.model')} value={keyOf(v.model)} onChange={id=>{
         const selected=catalog.models.find(m=>keyOf(m)===id)
         set('model',selected ? {provider:selected.provider,model:selected.model} : null)
       }}>
-        <option value="">跟随 DSH 默认</option>
-        {v.model && !entry && <option value={keyOf(v.model)} disabled>{label}（不可用）</option>}
+        <option value="">{t('settings.follow')}</option>
+        {v.model && !entry && <option value={keyOf(v.model)} disabled>{t('settings.unavailable',{label})}</option>}
         {catalog.models.map(m=><option key={keyOf(m)} value={keyOf(m)}>
           {m.name || m.model}{catalog.models.some(x=>x.provider!==m.provider && x.model===m.model) && ' · '+m.provider}
         </option>)}
       </Select>
-      {!entry ? <small role="status">当前目录中找不到该模型，请检查 DSH 提供方。</small>
-        : !v.model && <small>当前为 {label}</small>}
+      {!entry ? <small role="status">{t('settings.unknownModel')}</small>
+        : !v.model && <small>{t('settings.current',{label})}</small>}
     </>)}
-    {field('effort','思考强度','可选档位由模型提供。',<>
-      <Select label="思考强度" value={v.effort ?? ''} onChange={id=>set('effort',id||null)}>
-        <option value="">{v.model?'模型默认':'跟随 DSH 默认'}</option>
-        {missingEffort && v.effort && <option disabled value={v.effort}>{effortName(v.effort)}（不可用）</option>}
-        {entry?.efforts.map(id=><option value={id} key={id}>{effortName(id)}</option>)}
+    {field('effort',t('settings.effort'),t('settings.effortHint'),<>
+      <Select label={t('settings.effort')} value={v.effort ?? ''} onChange={id=>set('effort',id||null)}>
+        <option value="">{v.model?t('settings.modelDefault'):t('settings.follow')}</option>
+        {missingEffort && v.effort && <option disabled value={v.effort}>{t('settings.unavailable',{label:effortName(v.effort,t)})}</option>}
+        {entry?.efforts.map(id=><option value={id} key={id}>{effortName(id,t)}</option>)}
       </Select>
-      {entry && missingEffort && <small role="status">该模型不支持此档位，请重新选择。</small>}
+      {entry && missingEffort && <small role="status">{t('settings.effortMissing')}</small>}
     </>)}
-    {field('team','智能体团队协作','允许 DSH 用共享任务板协调采编。关闭后仍可委派子代理。',
-      <Switch label="智能体团队协作" checked={v.team} onChange={next=>set('team',next)}/>)}
-    <h3>简报</h3>
-    {field('language','简报语言','',<Select label="简报语言" value={v.language} onChange={value=>set('language',value)}>
-      {[...new Set([...languages,v.language])].map(lang=><option key={lang}>{lang}</option>)}
-    </Select>)}
+    {field('team',t('settings.team'),t('settings.teamHint'),
+      <Switch label={t('settings.team')} checked={v.team} onChange={next=>set('team',next)}/>)}
+    <h3>{t('settings.briefing')}</h3>
+    {field('language',t('settings.language'),'',<>
+      <Select label={t('settings.language')} value={languages.value} onChange={value=>set('language',value)}>
+        {languages.choices.map(({value,label})=><option key={value} value={value}>{label}</option>)}
+      </Select>
+      {!languages.value && <input className="brs-input" aria-label={t('settings.enterLanguage')}
+        maxLength={40} placeholder={t('settings.enterLanguage')} value={v.language}
+        onChange={e=>set('language',e.target.value)}/>}
+    </>)}
     <div className="brs-field">
-      <div className="brs-caption"><strong>每期条数</strong><p>材料不足时可以少写，不超过上限。</p></div>
+      <div className="brs-caption"><strong>{t('settings.count')}</strong><p>{t('settings.countHint')}</p></div>
       <div className="brs-line brs-count">
-        {amount('minStories','最少条数')}<span>至</span>{amount('maxStories','最多条数')}<span>条</span>
+        {amount('minStories',t('settings.min'))}<span>{t('settings.to')}</span>{amount('maxStories',t('settings.maxCount'))}
       </div>
     </div>
   </>
 }
 
+const regions=['国内','国际']
+const topics=['科技','财经','地缘','游戏','影视','体育','文化','科学']
+const tagKeys=new Map([
+  ['国内','domestic'],['国际','international'],['科技','tech'],['财经','finance'],['地缘','geo'],
+  ['游戏','games'],['影视','movies'],['体育','sports'],['文化','culture'],['科学','science'],
+])
+function tagName(value:string,t:Translate) {
+  const key=tagKeys.get(value)
+  return key ? t('settings.'+key) : value
+}
+export function tagList(values:string[],kind:'regions'|'topics',locale:string,t:Translate) {
+  const choices=kind==='regions' ? regions : topics
+  const labels=values.map(value=>choices.includes(value)?tagName(value,t):value)
+  return labels.length ? new Intl.ListFormat(locale,{type:'unit',style:'short'}).format(labels)
+    : t(kind==='regions'?'settings.world':'settings.all')
+}
 function Tags({label,choices,value,change,all}:{
   label:string; choices:string[]; value:string[]; change:(list:string[])=>void; all:string
 }) {
+  const {t}=useLocale()
+  const customLabel=t(choices===regions?'settings.customRegion':'settings.customTopic')
   const [custom,setCustom] = useState<string>()
   const add = () => {
     const tag=custom?.trim()
@@ -128,20 +158,20 @@ function Tags({label,choices,value,change,all}:{
       const picked=value.includes(tag)
       return <button type="button" key={tag} aria-pressed={picked} disabled={!picked && value.length>=24}
         onClick={()=>change(picked?value.filter(t=>t!==tag):[...value,tag])}>
-        {picked && choices.includes(tag) && <Check size={14}/>}{tag}{!choices.includes(tag) && <X size={13}/>}
+        {picked && choices.includes(tag) && <Check size={14}/>}{choices.includes(tag)?tagName(tag,t):tag}{!choices.includes(tag) && <X size={13}/>}
       </button>
     })}
     {custom===undefined ? <button className="brs-custom" type="button" disabled={value.length>=24}
-      onClick={()=>setCustom('')} aria-label={'添加自定义'+label}><Plus size={14}/>自定义</button>
+      onClick={()=>setCustom('')} aria-label={customLabel}><Plus size={14}/>{t('settings.custom')}</button>
       : <span className="brs-line">
-        <input className="brs-input" autoFocus aria-label={'自定义'+label} maxLength={40}
-          value={custom} placeholder={'填写'+label} onChange={e=>setCustom(e.target.value)}
+        <input className="brs-input" autoFocus aria-label={customLabel} maxLength={40}
+          value={custom} placeholder={customLabel} onChange={e=>setCustom(e.target.value)}
           onBlur={add} onKeyDown={e=>{
             if (e.nativeEvent.isComposing || e.keyCode===229) return
             if (e.key==='Enter') {e.preventDefault();add()}
             if (e.key==='Escape') {e.stopPropagation();setCustom(undefined)}
           }}/>
-        <Button size="sm" onMouseDown={e=>e.preventDefault()} onClick={add}>添加</Button>
+        <Button size="sm" onMouseDown={e=>e.preventDefault()} onClick={add}>{t('settings.add')}</Button>
       </span>}
   </div>
 }
@@ -157,73 +187,79 @@ function WritingBox({label,value,hint,placeholder,change,rows}:{
 }
 
 export function Preferences(props: Props) {
-  const {values:v,set,field} = editor(props)
+  const {t}=useLocale()
+  const {values:v,set,field} = useEditor(props)
   return <>
-    {field('regions','地域','',<Tags label="地域" choices={['国内','国际']} all="全球"
+    {field('regions',t('settings.region'),'',<Tags label={t('settings.region')} choices={regions} all={t('settings.world')}
       value={v.regions} change={value=>set('regions',value)}/>,true)}
-    {field('topics','题材','',<Tags label="题材" choices={['科技','财经','地缘','游戏','影视','体育','文化','科学']} all="综合"
+    {field('topics',t('settings.categories'),'',<Tags label={t('settings.categories')} choices={topics} all={t('settings.all')}
       value={v.topics} change={value=>set('topics',value)}/>,true)}
-    {field('scope','选题方式',!v.topics.length&&!v.regions.length?'当前地域和题材均不限。':
-      v.scope==='prefer'?'优先报道所选范围，也可收录其他重要变化。':'只在所选范围内采编，未指定的维度不限。',
-      <Select label="选题方式" value={v.scope} onChange={key=>set('scope',key==='only'?'only':'prefer')}>
-        <option value="prefer">优先关注</option><option value="only">仅限所选</option>
+    {field('scope',t('settings.scope'),!v.topics.length&&!v.regions.length?t('settings.noLimits'):
+      v.scope==='prefer'?t('settings.preferHint'):t('settings.onlyHint'),
+      <Select label={t('settings.scope')} value={v.scope} onChange={key=>set('scope',key==='only'?'only':'prefer')}>
+        <option value="prefer">{t('settings.prefer')}</option><option value="only">{t('settings.only')}</option>
       </Select>)}
-    {field('instructions','编辑要求','',<WritingBox label="编辑要求" rows={5} value={v.instructions}
-      placeholder="例如，多关注独立游戏和开源项目。电影只写上映消息，不要剧透。"
-      hint="可自由补充或排除选题，始终独立于个性化记忆。" change={value=>set('instructions',value)}/>,true)}
+    {field('instructions',t('settings.instructions'),'',<WritingBox label={t('settings.instructions')} rows={5} value={v.instructions}
+      placeholder={t('settings.example')}
+      hint={t('settings.instructionsHint')} change={value=>set('instructions',value)}/>,true)}
   </>
 }
 
 export function Style(props: Props) {
-  const {values:{persona:v},set,restore} = editor(props)
+  const {values:{persona:v},set,restore} = useEditor(props)
   const group = useId()
-  const original=personas[v.preset].text
-  const edited=original!==v.text
-  const [confirm,setConfirm] = useState<Preset>()
-  function choose(preset: Preset) {
-    set('persona',{preset,text:personas[preset].text})
-    setConfirm(undefined)
+  const {t}=useLocale()
+  const custom=v.preset==='custom'
+  const [confirm,setConfirm] = useState(false)
+  const description=custom?v.text:t('persona.'+v.preset+'.description')
+  function choose(preset: Preset,copy?:string) {
+    set('persona',chooseStyle(v,preset,copy))
+    setConfirm(false)
   }
   return <>
     <div className="brs-field brs-stack">
-      <div className="brs-line"><strong>风格预设</strong>{restore('persona','写作风格')}</div>
+      <div className="brs-line"><strong>{t('settings.presets')}</strong>{restore('persona',t('settings.style'))}</div>
       <div className="brs-personas">
         {(Object.keys(personas) as Preset[]).map(key=><label key={key}>
-          <input type="radio" name={group} checked={key===v.preset} onChange={()=>edited ? setConfirm(key) : choose(key)}/>
-          <span>{personas[key].name}</span>
+          <input type="radio" name={group} checked={key===v.preset} onChange={()=>choose(key)}/>
+          <span>{t('persona.'+key+'.name')}</span>
         </label>)}
       </div>
     </div>
     <div className="brs-field brs-stack">
-      <div className="brs-between"><strong>风格说明</strong>
-        {edited && <Button size="sm" icon={<RotateCcw size={13}/>} onClick={()=>setConfirm(v.preset)}>
-          {v.preset==='custom'?'清空内容':'恢复预设'}
+      <div className="brs-between"><strong>{t('settings.description')}</strong>
+        {!custom && <Button size="sm" variant="outline"
+          onClick={()=>v.customText && v.customText!==description ? setConfirm(true) : choose('custom',description)}>
+          {t('settings.copyStyle')}
         </Button>}
       </div>
-      {confirm && <div className="brs-banner" role="alert">
-        <span>将替换当前改写的内容，应用「{personas[confirm].name}」？</span>
-        <Button size="sm" onClick={()=>setConfirm(undefined)}>取消</Button>
-        <Button size="sm" variant="outline" onClick={()=>choose(confirm)}>确认替换</Button>
+      {!custom && confirm && <div className="brs-banner" role="alert">
+        <span>{t('settings.replaceStyle',{name:t('persona.'+v.preset+'.name')})}</span>
+        <Button size="sm" onClick={()=>setConfirm(false)}>{t('settings.cancel')}</Button>
+        <Button size="sm" variant="outline" onClick={()=>choose('custom',description)}>{t('settings.confirmReplace')}</Button>
       </div>}
-      <WritingBox label="风格说明" rows={8} value={v.text} placeholder="写下你喜欢的语气、句式和叙述节奏…"
-        hint="支持 Markdown。只调整表达方式，选题范围和核实要求保持不变。"
-        change={text=>{setConfirm(undefined);set('persona',{...v,text})}}/>
+      {custom ? <WritingBox label={t('settings.description')} rows={8} value={v.text} placeholder={t('settings.stylePlaceholder')}
+        hint={t('settings.styleNote')}
+        change={text=>set('persona',{preset:'custom',text})}/>
+        : <div className="brs-style-preview" role="note" aria-label={t('settings.description')}>{description}</div>}
     </div>
   </>
 }
 
 export function Preview({doc,slot,catalog}: Omit<Props,'update'>) {
+  const {locale,locales,t}=useLocale()
   const v=resolveSettings(doc.global,slot?.overrides)
-  const {label,effort}=modelInfo(v,catalog)
+  const {label,effort}=modelInfo(v,catalog,t)
   const fields:[Key,string,string][]=[
-    ['model','采编模型',label],['effort','思考强度',effort ? effortName(effort) : '默认'],
-    ['team','智能体团队协作',v.team?'允许':'关闭'],['language','简报语言',v.language],
-    ['minStories','最少条数',String(v.minStories)],['maxStories','最多条数',String(v.maxStories)],
-    ['regions','地域',v.regions.join('、')||'全球'],['topics','题材',v.topics.join('、')||'综合'],
-    ['scope','选题方式',v.scope==='prefer'?'优先关注':'仅限所选'],['instructions','编辑要求',v.instructions||'无'],
-    ['persona','写作风格',personas[v.persona.preset].name+(v.persona.text?'\n'+v.persona.text:'')],
+    ['model',t('settings.model'),label],['effort',t('settings.effort'),effort ? effortName(effort,t) : t('settings.default')],
+    ['team',t('settings.team'),v.team?t('settings.allow'):t('settings.off')],['language',t('settings.language'),languageMenu(locales,v.language,t).label],
+    ['minStories',t('settings.min'),String(v.minStories)],['maxStories',t('settings.maxCount'),String(v.maxStories)],
+    ['regions',t('settings.region'),tagList(v.regions,'regions',locale,t)],['topics',t('settings.categories'),tagList(v.topics,'topics',locale,t)],
+    ['scope',t('settings.scope'),v.scope==='prefer'?t('settings.prefer'):t('settings.only')],['instructions',t('settings.instructions'),v.instructions||t('settings.none')],
+    ['persona',t('settings.style'),t('persona.'+v.persona.preset+'.name')+'\n'+(v.persona.preset==='custom' ? v.persona.text : t('persona.'+v.persona.preset+'.description'))],
   ]
   return <dl className="brs-preview">{fields.map(([key,title,value])=><div key={key}>
-    <dt>{title}</dt><dd>{value}</dd><small>{settingSource(key,doc,slot)}</small>
+    <dt>{title}</dt><dd>{value}</dd><small>{t(slot && Object.hasOwn(slot.overrides,key) ? 'settings.sourceSlot' :
+      Object.hasOwn(doc.global,key) ? 'settings.sourceGlobal' : 'settings.sourceBuiltIn')}</small>
   </div>)}</dl>
 }

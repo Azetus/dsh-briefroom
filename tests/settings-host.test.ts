@@ -4,6 +4,7 @@ import { Readable } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { SettingsDocument, SettingsSlot } from '../src/settings.ts'
+import { personas } from '../src/settings.ts'
 import { registerSettingsHttp } from '../src/host/http.ts'
 import { SettingsService, openSettings, settingsCatalog } from '../src/host/settings.ts'
 
@@ -55,6 +56,24 @@ test('设置和旧刊使用独立存储，字段缺省时保留另一部分，�
   await reopened.update({version:2, slots:[{...morning, overrides:{}}]})
   assert.deepEqual(reopened.read().global, global)
   assert.deepEqual(reopened.read().slots[0].overrides, {})
+})
+
+test('旧版预设和修改过的风格在读取、写入回执、存储及重启后保持一致', async()=>{
+  const text='  原样\n日本語 / Данные  '
+  const old:SettingsDocument={
+    version:5,global:{persona:{preset:'analysis',text:personas.analysis.text}},
+    slots:[{...morning,overrides:{persona:{preset:'casual',text}}}],
+  }
+  const {domain,settings}=fixture(old)
+  const normalized=settings.read()
+  assert.deepEqual(normalized.global.persona,{preset:'analysis',text:''})
+  assert.deepEqual(normalized.slots[0].overrides.persona,{preset:'custom',text})
+  assert.deepEqual(domain.global.get(),old)
+  const result=await settings.update(old)
+  assert.deepEqual(result,{...normalized,version:6})
+  assert.deepEqual(domain.global.get(),result)
+  assert.deepEqual(new SettingsService(domain).read(),result)
+  assert.equal(old.global.persona?.text,personas.analysis.text)
 })
 
 test('设置写入排队时取消不会消耗版本或破坏已保存的值', async () => {

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
+import { localeId } from './locale.ts'
 import { z } from 'zod'
 import type { Newsroom } from './newsroom.ts'
 import { SettingsError, settingsCatalog, type SettingsService } from './settings.ts'
@@ -92,7 +93,8 @@ export function registerHttp(ctx: Context, room: Newsroom) {
         else if (command.action === 'read') await room.markRead(command.id)
         else if (command.action === 'cancel') await room.cancel(command.id)
         else if (command.action === 'retry') await room.retry(command.id)
-        else await room.generate(command.id,undefined,undefined,command.selection?.slotId,command.selection?.version)
+        else await room.generate(command.id,undefined,undefined,command.selection?.slotId,command.selection?.version,
+          {locale:localeId(req.headers['x-briefroom-locale'])})
       } else if (since(req) === room.version) {
         await new Promise<void>(resolve => {
           const finish = () => {

@@ -22,7 +22,7 @@ export interface SettingsFields {
   topics: string[]
   scope: 'prefer' | 'only'
   instructions: string
-  persona: {preset: Preset; text: string}
+  persona: {preset: Preset; text: string; customText?:string}
 }
 export interface SettingsSlot {
   id: string
@@ -64,9 +64,17 @@ export interface SettingsData {
 
 export const defaults: SettingsFields = {
   model: {provider:'deepseek-official',model:'deepseek-flash'},
-  effort:'high', team:true, language:'简体中文', minStories:3, maxStories:5,
+  effort:'high', team:true, language:'auto', minStories:3, maxStories:5,
   regions:[], topics:[], scope:'prefer', instructions:'',
-  persona:{preset:'concise',text:personas.concise.text},
+  persona:{preset:'concise',text:''},
+}
+
+// Older documents embedded a Chinese prompt even for unedited presets.
+// Keep handwritten text, and only treat exact legacy copies as built-ins.
+export function normalizePersona(value:SettingsFields['persona']):SettingsFields['persona'] {
+  if (value.preset==='custom') return {preset:'custom',text:value.text}
+  if (value.text && value.text!==personas[value.preset].text) return {preset:'custom',text:value.text}
+  return {preset:value.preset,text:'',...(value.customText!==undefined && {customText:value.customText})}
 }
 
 // Arrays and model / persona records are atomic options. Empty lists and false
@@ -76,7 +84,9 @@ export function resolveSettings(
   slot: Partial<SettingsFields> = {},
   once: Partial<SettingsFields> = {},
 ): SettingsFields {
-  return structuredClone({...defaults, ...global, ...slot, ...once})
+  const settings=structuredClone({...defaults, ...global, ...slot, ...once})
+  settings.persona=normalizePersona(settings.persona)
+  return settings
 }
 
 export function settingSource(key: keyof SettingsFields, doc: SettingsDocument, slot?: SettingsSlot) {
