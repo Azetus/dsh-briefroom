@@ -49,6 +49,12 @@ DSH decides how far to investigate each story. Briefroom sets no default limit o
 
 Revisit each briefing’s editor chat and Q&A in the **Briefroom** workspace.
 
+## If a briefing takes a while
+
+After about 15 minutes of work, Briefroom sends the lead editor one reminder to wrap up. The clock pauses while waiting for your approval or answers. The editor sees the reminder at the next available step and can continue essential checks. There is no automatic cutoff or spending cap. Select **Stop generation** to stop the attempt yourself.
+
+With the default DeepSeek retry policy, the editor can retry a recognized stream interruption once within the same step. If the latest briefing still fails or you stop it, choose **Try again** in Briefroom. It keeps your instructions and rechecks sources. It reuses the editor chat when safe and starts a fresh one if, for example, you took over the chat or cleared memory. Continuing the chat in DSH alone does not restore permission to publish.
+
 ## Research in a chat
 
 Use `/briefroom` in a DSH chat with plugin access to request an edition, find stories or manage preferences. To investigate a question without starting an edition, open a chat in the local Briefroom directory and ask something like “Which reports about this acquisition rely on the same announcement?”
@@ -63,7 +69,9 @@ The interface follows DSH’s language. Use the gear to set the briefing languag
 - “Generate one briefing in Japanese. Avoid game spoilers.”
 - “Follow the next stable DSH release. Report it once the release notes are public.”
 
-Under **Schedule**, select **Enable schedule** beside a saved draft. Keep DSH running even if you close the panel. Research starts at the scheduled time and includes checks for events you follow.
+Under **Schedule**, select **Enable schedule** beside a saved draft. Keep DSH running even if you close the panel. Each edition includes checks for events you follow.
+
+Briefroom works on one edition at a time. A different slot waits and the editor gets a reminder. A later automatic run of the same slot can replace an unfinished automatic run if it covers the same scope and time window. The new editor waits for the old team to finish. Manual runs and articles being saved are protected. Only published editions count toward coverage.
 
 **Pause schedules before disabling or uninstalling Briefroom.** DSH keeps its scheduled tasks. To remove a task and keep its settings, choose **Edit schedule → Delete schedule → Keep draft only**.
 
