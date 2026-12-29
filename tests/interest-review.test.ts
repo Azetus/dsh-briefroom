@@ -715,6 +715,43 @@ test('整理措辞保留假设与支持时间，不能夹带新证据，也不�
   assert.equal(f.read(f.attempt()).evidence[0].id,fresh.id)
 })
 
+test('合并时可以直接给出共同名称，未点名的关联观察留给下一期单独核对',async()=>{
+  const f=fixture()
+  const ask=(n:number,angle:string)=>f.library.answered(0,'s'+n,{
+    origin:'manual',exchangeId:'cost'+n,observation:angle,shortInterest:angle,
+  })
+  await ask(0,'进口关税下调的节省会传给消费者吗')
+  const first=f.attempt()
+  const prior=f.read(first)
+  await f.save(first,[],[prior.interests[0].id,prior.history[0].id])
+  f.clock.at+=day
+  await ask(1,'日元贬值时进口食品成本由谁承担')
+  const run=f.attempt()
+  const {interests:[a,b],history}=f.read(run)
+  const pending=history.find(s=>s.pending)!
+  const edit:Change={action:'merge',id:a.id,version:a.version,mergeId:b.id,mergeVersion:b.version,
+    topic:'进口成本如何传导给消费者'}
+  await assert.rejects(f.save(run,[{...edit,evidence:[pending.id]}]),/Omit evidence/)
+  const saved=await f.save(run,[edit])
+  assert.equal(saved.status,'saved')
+  assert.deepEqual(saved.changes,[{action:'merge',original:a.topic,merged:b.topic,topic:edit.topic,state:'short'}])
+  assert.deepEqual(saved.remaining,{observations:1,interests:0})
+  const before=f.library.snapshot().interests[0]
+  assert.equal(before.reasons.length,2)
+  f.clock.at+=day
+  const next=f.attempt()
+  const page=f.read(next)
+  assert.deepEqual(page.evidence,[])
+  assert.deepEqual(page.history.filter(s=>s.pending).map(s=>[s.id,s.interest]),[[pending.id,a.id]])
+  const done=await f.save(next,[],[pending.id,a.id])
+  assert.equal(done.status,'saved')
+  assert.deepEqual(done.remaining,{observations:0,interests:0})
+  const after=f.library.snapshot().interests[0]
+  assert.deepEqual(after.reasons,before.reasons)
+  assert.equal(after.expiresAt,before.expiresAt)
+  assert.equal(after.stage,'short')
+})
+
 test('整理已核对的共同角度无需新观察，合并后仍保留原依据和反例，重试不重复计入',async()=>{
   const f=await reviewedCosts()
   await f.library.action({action:'signal',kind:'skip',storyIds:['s3'],version:0})

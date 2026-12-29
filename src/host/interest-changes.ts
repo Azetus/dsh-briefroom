@@ -7,7 +7,7 @@ const id=z.string().min(1).max(200)
 const version=z.number().int().positive()
 export const changeSchema=z.strictObject({
   action:z.enum(['create','confirm','revise','reword','weaken','resolve','promote','demote','remove','merge']),
-  topic:focus.optional().describe('Plain reading angle for create, revise or reword. Reword only restates existing evidence.'),
+  topic:focus.optional().describe('Reading angle for create, revise or reword. Optional on merge for a shared description supported by both interests.'),
   id:id.optional(),version:version.optional(),
   evidence:z.array(id).max(16).optional().describe('Fresh evidence IDs. Required for new support or a broader scope.'),
   mergeId:id.optional().describe('On merge, reword or revise: another reviewed interest to fold into this one. Keep the higher stage as id.'),
@@ -89,9 +89,14 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
     const creating=c.action==='create',renaming=c.action==='revise' || c.action==='reword'
     const organizing=c.action==='merge' || c.action==='reword'
     const reduction=c.action==='demote' || c.action==='remove'
-    if((creating && (c.id || c.version)) || !!c.topic!==(creating || renaming) ||
-       !!c.mergeId!==!!c.mergeVersion || (c.mergeId && !renaming && c.action!=='merge') ||
-       (c.action==='merge' && !c.mergeId)) throw new Error('Check topic, action, ID and version.')
+    if(c.action==='merge' && !c.mergeId) throw new Error('Supply mergeId and mergeVersion for the second interest.')
+    if(!!c.mergeId!==!!c.mergeVersion || (c.mergeId && !renaming && c.action!=='merge')) {
+      throw new Error('Use mergeId and mergeVersion together on merge, reword or revise.')
+    }
+    if(creating && (c.id || c.version)) throw new Error('Create does not take an existing ID or version.')
+    if(c.action!=='merge' && !!c.topic!==(creating || renaming)) {
+      throw new Error('Supply topic for create, revise or reword. Only merge allows an optional topic.')
+    }
     let item=creating ? undefined : matches(c.id,c.version)
     const original=item?.topic
     const merge=c.mergeId ? matches(c.mergeId,c.mergeVersion) : undefined
