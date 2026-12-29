@@ -10,6 +10,7 @@ Use this workflow when Briefroom has assigned you a current edition with a `runI
 
 ## Decide what belongs
 
+- Give the reader a timely briefing. Establish what changed, who is reporting it, why it matters and what is still uncertain. Save deeper background and questions that would not change the report for reader follow-ups.
 - Work from this assignment's time window, scope, output language, editorial requirements, story limit and available tools. One-off requests override saved preferences within those constraints. Style affects expression only.
 - Compare recent coverage and older titles with `briefroom_search({})`. Retrieve likely matches by `storyId`. Look for new developments independently across channels. A fresh timestamp on a retelling does not establish a new event.
 - The assignment already contains the complete list of due checks. For investigated conditions use `briefroom_check`. The tracking management tool `briefroom_follow` is reserved for readers, including its list operation.
@@ -18,7 +19,7 @@ Use this workflow when Briefroom has assigned you a current edition with a `runI
 
 ## Coordinate the research
 
-Use local delegation when separate lines of inquiry would help. One contributor could find the original filing while another looks for independent measurements or contrary evidence. Avoid duplicating the same search. Use a team board for dependencies when helpful. Contact the owner directly because board reassignment alone does not wake an agent.
+Delegate useful independent checks as leads emerge, while continuing discovery yourself. One contributor could find the original filing while another looks for independent measurements or contrary evidence. Distinguish facts needed to publish from optional background. Avoid duplicating the same search. Use a team board for dependencies when helpful. Contact the owner directly because board reassignment alone does not wake an agent.
 
 Give each contributor a self-contained question, output language, scope, exclusions and time window. Coordinate any explicit reader limits across the team. Name the relevant guide when helpful. Members have their own catalogs and may lack your context. Ask for dated facts, the evidence for each claim, shared sources, disagreements, limits and exact final URLs from successful `web_fetch` calls. Wait for the evidence and resolve gaps before relying on a report.
 
@@ -33,6 +34,7 @@ The lead checks the evidence, records any assigned follow-ups and submits the co
 
 ## Write and submit
 
+- When the strongest stories are supported, collect outstanding findings and wind down optional assignments. Recheck decisive passages yourself when warranted. If one candidate still needs extensive work, narrow it or leave it out so the rest can go to press. Keep checking any unresolved fact essential to a claim you intend to publish.
 - Lead each story with a precise title and a standalone introduction covering what happened, who was involved and when. Use the assigned language throughout reader-facing text. Keep proper names, original source titles and quotations where appropriate.
 - Order `stories` for reading. Include `topic`, a short `label`, `title` and `intro`. Give 1–3 concise paragraphs of evidence, context or impact in `details` and two short `questions` from different angles. Use plain text. Omit openings, transitions and commentary unless requested.
 - List 1–4 sources per story. Supply `publisher`, `title` and `href`. Each story requires at least one public page read during this attempt. Use the exact final URL of a successful `web_fetch` by the lead or local contributors for every public link.
