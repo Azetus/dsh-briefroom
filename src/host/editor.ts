@@ -55,7 +55,7 @@ const storySchema = object({
   questions: { type: 'array', items: bounded(prose.question), minItems: 2, maxItems: 2 },
   sources: { type: 'array', items: sourceSchema, minItems: 1, maxItems: 4 },
   previousId:{...string,description:'Link the actual earlier story for a continuation or correction. Omit for first coverage.'},
-  correction: bounded(prose.correction),
+  correction: { ...bounded(prose.correction), description: 'Identify the earlier error and the evidence for the corrected fact. Omit any unsupported explanation of how the error arose.' },
   eventId:{...string,description:'Use the existing event ID even for an independent development outside the tracked conditions.'},
   changeId:{...string,description:'If reporting a pending update, supply its changeId together with eventId. Omit for unrelated news.'},
   changeIds:{type:'array',items:bounded(256),minItems:1,maxItems:maxStoryChanges,uniqueItems:true,

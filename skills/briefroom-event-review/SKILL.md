@@ -6,6 +6,7 @@ Use this guide to determine what changed, even for an event never covered or tra
 
 - Start from the referenced stories. When available, use `briefroom_search` with `eventId` for the timeline or `query` for related terms. Retrieve exact stories and evidence with `storyId`. Follow links to earlier reports and corrections. Distinguish each story from the wider event.
 - Compare dates, subjects, conditions, measurements and material changes. Identify the last verified state, outstanding questions and what was actually reported. A translation, fresh headline or later syndication adds no facts. Returning to a previous state can be real news. Separate a later development from an error in the earlier reporting.
+- For a correction, state the earlier claim, the corrected fact and the evidence. Explain how the mistake happened only if the record establishes that link. Later reports may expose an error but could not have caused it. Apply this distinction to internal checks as well as published text.
 - Verify new evidence within this task's permissions. Explain unresolved claims and why the distinction matters. A failed check leaves the answer open. Separate conditions can have different outcomes. For instance, a higher takeover offer may merit coverage even if regulatory approval is unchanged.
 
 ## Only for the assigned lead before publication
