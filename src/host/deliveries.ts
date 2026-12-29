@@ -75,7 +75,7 @@ interface Waiting {
 
 // A receipt identifies one native occurrence. Its runId can be shared only
 // by compatible overdue occurrences. The publication is the coverage commit.
-export class Deliveries implements ScheduleCallbacks {
+export class Deliveries implements Omit<ScheduleCallbacks,'workspaceId'> {
   private readonly room:Newsroom
   private readonly settings:SettingsService
   private readonly table:Table<Receipt>

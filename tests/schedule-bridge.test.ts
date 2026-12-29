@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SettingsSlot } from '../src/settings.ts'
+import { settingsSlotSchema } from '../src/host/settings.ts'
 import { ScheduleBridge, schedulePrompt } from '../src/host/schedule-bridge.ts'
 import type { ScheduleEntry } from '../src/host/schedule-bridge.ts'
 import { directory, registryFixture } from './schedule-workspace.ts'
@@ -52,20 +53,14 @@ test('草稿不查任务，启用时创建标准新会话的每日任务，提�
   },undefined,signal])
 })
 
-test('旧中文任务按原绑定读取、编辑和执行，不另建任务或改写提醒内容',async()=>{
-  const {bridge,schedule,entry}=fixture()
-  entry.prompt='Briefroom · morning\n请按本次投递附带的简报室采编要求执行。若未收到本期采编上下文，请停止，不要自行生成。'
-  assert.deepEqual(await bridge.inspect(bound),bound)
-  await bridge.apply(bound,'update',signal)
-  assert.deepEqual(schedule.edit.mock.calls[0].arguments[0],{
-    id,action:'update',expectedUpdatedAt:updatedAt,
-    patch:{title:draft.name,timing:{kind:'daily',daily:{time:entry.time,time_zone:draft.timeZone}}},
-  })
-  await bridge.apply(bound,'run',signal)
-  assert.equal(schedule.run.mock.callCount(),1)
-  assert.equal(schedule.create.mock.callCount(),0)
-  entry.prompt+=' '
-  assert.ok((await bridge.inspect(bound)).schedule?.problem)
+test('绑定必须保存原工作区 ID，不能从原生任务反向认领',async()=>{
+  const {bridge,schedule}=fixture()
+  const unbound={...draft,schedule:{id,enabled:true,nextAt,updatedAt}}
+  assert(!settingsSlotSchema.safeParse(unbound).success)
+  const invalid=unbound as SettingsSlot
+  assert.equal((await bridge.inspect(invalid)).schedule?.failure,'detached')
+  await assert.rejects(bridge.apply(invalid,'run',signal),{status:400})
+  assert.equal(schedule.run.mock.callCount(),0)
 })
 
 test('每周时段使用排好序的 ISO 星期，按任务 ID 回读原生修改、暂停和投递回执', async () => {
@@ -104,7 +99,7 @@ test('暂停、恢复和删除仅操作已绑定任务，原生编辑携带读�
   assert.equal(workspace.mock.callCount(),0)
 })
 
-test('改名和调整周期不改启停或提示，保留原生秒数，旧任务使用 null 比对版本', async () => {
+test('改名和调整周期不改启停或提示，保留原生秒数，缺少更新时间时用 null 比对版本', async () => {
   const {bridge,schedule,entry} = fixture()
   entry.time = '07:30:12.500'
   delete entry.updatedAt
@@ -149,6 +144,7 @@ test('编辑前已过期、原生事务冲突或任务刚被删都不重试覆�
 test('原生删除后标失联，不能自动重建或误改换了提示、目标或周期的任务', async () => {
   for (const patch of [
     {code:'schedule_not_found'}, {prompt:schedulePrompt('other')}, {kind:'cron'},
+    {prompt:schedulePrompt(draft.id)+' '},
     {target:{kind:'new_once',create:target.create}}, {target:{kind:'session',sessionId:'other'}},
     {target:{kind:'new',create:{workspaceId:'another',agentPreset:'standard'}}},
     {target:{kind:'new',create:{workspaceId:'room',agentPreset:'ptc'}}},
@@ -157,6 +153,7 @@ test('原生删除后标失联，不能自动重建或误改换了提示、目�
     schedule.view.mock.mockImplementation(async ()=>({...entry,...patch}))
     const slot = await bridge.inspect(bound)
     assert.ok(slot.schedule?.problem)
+    assert.equal(slot.schedule.workspaceId,'room')
     assert.equal(!!slot.schedule.missing,'code' in patch)
     assert.equal(slot.schedule.enabled,false)
     assert.equal(slot.schedule.nextAt,undefined)
@@ -168,10 +165,8 @@ test('原生删除后标失联，不能自动重建或误改换了提示、目�
   }
 })
 
-test('只读检查先核对原生目标 ID，区分目录、工作区、改用、读取故障与旧版有效绑定',async()=>{
+test('只读检查先核对原生目标 ID，区分目录、工作区、改用、读取故障与有效绑定',async()=>{
   const {bridge,schedule,workspace,registry,entry}=fixture()
-  const legacy={...draft,schedule:{id,enabled:true,nextAt,updatedAt}}
-  assert.deepEqual(await bridge.inspect(legacy),bound)
   const state=async()=> (await bridge.inspect(bound)).schedule?.failure
   const original=registry.spaces[0]
   registry.spaces.unshift({...original,id:'different'})

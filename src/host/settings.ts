@@ -45,7 +45,7 @@ const slot = z.strictObject({
   overrides: fields,
   schedule: z.strictObject({
     id: identifier, enabled: z.boolean(), nextAt: z.iso.datetime({ offset: true }).optional(),
-    workspaceId:identifier.optional(), failure:z.enum(scheduleFailures).optional(),
+    workspaceId:identifier, failure:z.enum(scheduleFailures).optional(),
     updatedAt: z.string().optional(), lastAt: z.string().optional(), lastOccurrence:z.string().optional(), problem: z.string().optional(),
     missing: z.boolean().optional(), deliveryError: z.string().optional(),
   }).optional(),

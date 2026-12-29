@@ -32,7 +32,7 @@ async function until(ready:()=>boolean) {
 async function fixture(store=persistence(),retirement?:Promise<void>){
   let doc:SettingsDocument={version:3,global:{},slots:['a','b'].map(id=>({
     id,name:'报'+id,time:'07:00',timeZone:'Asia/Shanghai',days:[1,2,3,4,5],
-    overrides:{},schedule:{id:'task-'+id,enabled:true},
+    overrides:{},schedule:{id:'task-'+id,workspaceId:'room',enabled:true},
   }))}
   const settings=new SettingsService({global:{get:()=>doc,async set(next){doc=next}},async close(){}})
   const requests:string[]=[]
@@ -109,7 +109,7 @@ test('失联工作区显式重绑后，原回执可查且同一时段按原先�
     },
     async apply(slot,action) {
       assert.equal(action,'enable')
-      return {...slot,schedule:{id:'replacement',enabled:true}}
+      return {...slot,schedule:{id:'replacement',workspaceId:'room',enabled:true}}
     },
   },f.queue.summary)
   const lost=await f.settings.sync()

@@ -44,22 +44,13 @@ export function schedulePrompt(slotId:string): string {
   return `Briefroom · ${slotId}\nFollow the Briefroom editorial instructions attached to this delivery. If the editing context is missing, stop without generating a briefing.`
 }
 
-// These exact strings are part of the persisted Schedule contract. Never
-// retranslate a stored task or its receipts when the user changes language.
-export function schedulePrompts(slotId:string): readonly string[] {
-  return [
-    schedulePrompt(slotId),
-    `Briefroom · ${slotId}\n请按本次投递附带的简报室采编要求执行。若未收到本期采编上下文，请停止，不要自行生成。`,
-  ]
-}
-
 // The caller checks the stored task ID independently. Identical instructions
 // are never a reason to adopt an unbound task.
 export function matchesSchedule(
   entry:Pick<ScheduleEntry,'kind'|'prompt'|'target'>, slotId:string, workspaceId:string,
 ): boolean {
   const {target} = entry
-  return (entry.kind === 'daily' || entry.kind === 'weekly') && schedulePrompts(slotId).includes(entry.prompt)
+  return !!workspaceId && (entry.kind === 'daily' || entry.kind === 'weekly') && entry.prompt === schedulePrompt(slotId)
     && target.kind === 'new' && target.create?.workspaceId === workspaceId
     && target.create.agentPreset === 'standard' && target.create.cwd === undefined
 }
@@ -131,16 +122,13 @@ export class ScheduleBridge {
     const entry = await schedule.view({id})
     if (entry.id !== id) throw new SettingsError(409,changed)
     if ('code' in entry) return {failure:'missing'} as const
-    // Old bindings have just a task ID. Pin their actual workspace only
-    // after a successful lookup. A new registration at the same path never
-    // substitutes for a missing ID or takes over the original assignment.
-    const target=entry.target.create?.workspaceId
-    if (!target || !matchesSchedule(entry,slot.id,workspaceId ?? target)) return {failure:'detached'} as const
-    const space=registry.get(target)
+    // A new workspace at the same path cannot take over the stored binding.
+    if (!matchesSchedule(entry,slot.id,workspaceId)) return {failure:'detached'} as const
+    const space=registry.get(workspaceId)
     if (!space) return {failure:'workspace_missing'} as const
     const path=registry.environments.mainDirectory(space.defaultEnvironmentId)
     const status=await directoryStatus(path)
-    const current=registry.get(target)
+    const current=registry.get(workspaceId)
     if (!current) return {failure:'workspace_missing'} as const
     if (registry.environments.mainDirectory(current.defaultEnvironmentId)!==path) throw new SettingsError(409,changed)
     if (status==='changed') return {failure:'detached'} as const
@@ -156,8 +144,8 @@ export class ScheduleBridge {
       if (result.entry) return readback(slot,result.entry)
       const {failure}=result
       const {id,workspaceId,lastAt,lastOccurrence}=slot.schedule
-      return {...slot,schedule:{id,enabled:false,failure,problem:problems[failure],
-        ...(workspaceId && {workspaceId}),...(failure==='missing' && {missing:true}),
+      return {...slot,schedule:{id,workspaceId,enabled:false,failure,problem:problems[failure],
+        ...(failure==='missing' && {missing:true}),
         ...(lastAt && {lastAt}),...(lastOccurrence && {lastOccurrence})}}
     } catch {
       // A transient read error gives no evidence that the task was deleted.
@@ -206,7 +194,7 @@ export class ScheduleBridge {
     }
     if (result.id!==id) throw new SettingsError(409,changed)
     if ('deleted' in result) return draft
-    if (!matchesSchedule(result,slot.id,entry.target.create!.workspaceId!)) throw new SettingsError(409,changed)
+    if (!matchesSchedule(result,slot.id,binding.workspaceId)) throw new SettingsError(409,changed)
     return readback(slot,result)
   }
 }

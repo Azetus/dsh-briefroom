@@ -108,7 +108,7 @@ test('设置校验覆盖继承后的篇幅、时区、重复标识、文本限�
     {slots:[{...morning,timeZone:'+08:00'}]},
     {slots:[{...morning,days:[1,1]}]}, {slots:[{...morning,time:'24:00'}]},
     {slots:[{...morning,overrides:{maxStories:2}}]},
-    {slots:[{...morning,schedule:{id:'forged',enabled:true}}]},
+    {slots:[{...morning,schedule:{id:'forged',workspaceId:'room',enabled:true}}]},
   ]
   for (const update of invalid) await assert.rejects(settings.update({version:0,...update}), {status:400})
   assert.equal(settings.version,0)
@@ -118,7 +118,7 @@ test('设置校验覆盖继承后的篇幅、时区、重复标识、文本限�
 })
 
 test('页面不能伪造、删除或修改 DSH 定时任务，已关联时段仍能编辑选题', async () => {
-  const slot = {...morning, schedule:{id:'task',enabled:true,nextAt:'2026-12-28T01:00:00Z'}}
+  const slot = {...morning, schedule:{id:'task',workspaceId:'room',enabled:true,nextAt:'2026-12-28T01:00:00Z'}}
   const {settings} = fixture({version:7,global:{},slots:[slot]})
   for (const slots of [[],[morning],[{...slot,time:'10:30'}],[{...slot,schedule:{...slot.schedule,enabled:false}}]]) {
     await assert.rejects(settings.update({version:7,slots}), {status:400})

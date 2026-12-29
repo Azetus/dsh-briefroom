@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { EditionEnvironment } from '../shared.ts'
-import { matchesSchedule, schedulePrompts, type ScheduleEntry } from './schedule-bridge.ts'
+import { matchesSchedule, schedulePrompt, type ScheduleEntry } from './schedule-bridge.ts'
 import { verifyLiveDirectory, type WorkspaceRegistry } from './work-directory.ts'
 
 export interface Delivery {
@@ -17,7 +17,7 @@ interface Reminder { delivery: Delivery; taskPrompt: string; text: string }
 interface Instructions { prompt: string; environment: EditionEnvironment }
 export interface ScheduleCallbacks {
   identify(taskId: string): string | undefined
-  workspaceId?(taskId: string): string | undefined
+  workspaceId(taskId: string): string | undefined
   accept(delivery: Delivery, signal: AbortSignal): Promise<Instructions | undefined>
   fail(delivery: Delivery, reason: string): void
   isCurrent?(delivery:Delivery): boolean
@@ -68,15 +68,15 @@ function candidate(agent: Agent, message: Message, identify: ScheduleCallbacks['
   if (typeof taskId !== 'string' || lines[2] !== 'schedule_id_json: ' + JSON.stringify(taskId)) return
   const slotId = identify(taskId)
   if (!slotId) return
-  const taskPrompt=schedulePrompts(slotId).find(value=>lines[4]==='reminder_prompt_json: '+JSON.stringify(value))
-  if (!taskPrompt) return
+  const taskPrompt=schedulePrompt(slotId)
+  if (lines[4]!=='reminder_prompt_json: '+JSON.stringify(taskPrompt)) return
   const scheduledAt = lines[3].slice('occurrence_at: '.length)
   if (lines[3] !== 'occurrence_at: ' + scheduledAt || new Date(scheduledAt).toJSON() !== scheduledAt) return
   const delivery={ taskId, slotId, scheduledAt, sessionId: agent.id, messageId: message.id, manual: false }
   return {delivery,taskPrompt,text:block.text}
 }
 
-// Pin the exact original frame across async reads, even for legacy tasks.
+// Pin the exact original frame across async reads.
 function sameReminder(message: Message, reminder: Reminder) {
   return message.id===reminder.delivery.messageId && message.source.kind==='schedule'
     && message.role==='user' && message.content.length===1 && message.content[0].type==='text'
@@ -102,10 +102,9 @@ async function verifyTarget(host: Host, agent: Agent, {delivery:d,taskPrompt}: R
   signal.throwIfAborted()
   const registry = host.workspaceRegistry
   const id='code' in task ? undefined : task.target.create?.workspaceId
-  const workspaceId=()=>callbacks.workspaceId?.(d.taskId) ?? id
   const header = agent.session.header
   const changed = '原生任务、工作区或 standard 预设已变更，无法确认定时采编目标。'
-  const valid=()=>id && workspaceId()===id && callbacks.identify(d.taskId)===d.slotId
+  const valid=()=>id && callbacks.workspaceId(d.taskId)===id && callbacks.identify(d.taskId)===d.slotId
     && header.origin!=='subagent' && header.agentPreset==='standard'
     && (host.get('agentPresets')?.presetForSession(agent.session) ?? header.agentPreset)==='standard'
     && !registry.archivedSessionIds.includes(agent.id) && registry.get(id)?.sessionIds.includes(agent.id)

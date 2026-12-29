@@ -51,7 +51,7 @@ function fixture(preference?:string,slots:SettingsDocument['slots']=[]) {
 test('失联任务的解绑审批说明只保留草稿，健康任务明确取消原生定时',async()=>{
   const slot={id:'am',name:'晨报',time:'08:00',timeZone:'UTC',days:[1],overrides:{}}
   const reason=async (broken:boolean)=>{
-    const {claim,call}=fixture('zh',[{...slot,schedule:{id:'native',enabled:!broken,
+    const {claim,call}=fixture('zh',[{...slot,schedule:{id:'native',workspaceId:'room',enabled:!broken,
       ...(broken && {failure:'workspace_missing',problem:'原工作区已删除'})}}])
     claim()
     const approval=await call({action:'unlink',target:slot.id,version:0,quote}).gate()

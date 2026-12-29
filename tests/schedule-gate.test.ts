@@ -11,7 +11,7 @@ const nextDay = '2026-12-29T00:00:00.000Z'
 const environment = { provider: 'ds', model: 'flash', effort: 'high', board: true, delegate: true }
 const instructions = { prompt: 'editor instructions', environment }
 const model = { provider: 'ds', model: 'flash', reasoningEffort: 'high' }
-const legacy='Briefroom · morning\n请按本次投递附带的简报室采编要求执行。若未收到本期采编上下文，请停止，不要自行生成。'
+const alternatePrompt='Briefroom · morning\n请按本次投递附带的简报室采编要求执行。若未收到本期采编上下文，请停止，不要自行生成。'
 function reminder(at = planned, id = 'task', prompt = schedulePrompt('morning')) {
   const text = [
     '[SCHEDULE REMINDER]', 'This is a scheduled message from the user',
@@ -36,6 +36,7 @@ function fixture(at = planned) {
   const errors: string[] = []
   const callbacks: ScheduleCallbacks = {
     identify: id => id === task.id ? 'morning' : undefined,
+    workspaceId: id => id === task.id ? 'room' : undefined,
     accept: async d => { calls.push(d); return instructions },
     fail: (_, error) => errors.push(error),
   }
@@ -86,11 +87,13 @@ function fixture(at = planned) {
 test('only the confirmed original delivery can repair a missing local directory',async()=>{
   rmdirSync(directory)
   try {
-    for(const mode of ['receipt','remote','registry','member','redirected','moved','unbound','cancelled']) {
+    for(const mode of ['receipt','remote','registry','member','redirected','moved','noWorkspace','differentWorkspace','unbound','cancelled']) {
       const f=fixture()
       if(mode==='receipt') f.record.targetSessionId='other'
       if(mode==='remote') f.working.host=()=>({id:'remote',cwd:directory})
       if(mode==='registry') f.spaces.splice(0)
+      if(mode==='noWorkspace') f.callbacks.workspaceId=()=>undefined
+      if(mode==='differentWorkspace') f.callbacks.workspaceId=()=> 'replacement'
       if(mode==='member') f.spaces[0].sessionIds=[]
       if(mode==='redirected') f.registry.environments.mainDirectory=()=>process.cwd()
       if(mode==='moved') f.working.get=()=>process.cwd()
@@ -117,9 +120,8 @@ test('only the confirmed original delivery can repair a missing local directory'
 })
 
 test('pre-step checks actual host, directory and original workspace again before attaching context',async()=>{
-  for(const mode of ['remote','redirect','agent','samePath','readFailure']){
+  for(const mode of ['remote','redirect','agent','samePath','lostBinding','readFailure']){
     const f=fixture()
-    f.callbacks.workspaceId=()=> 'room'
     await f.insert()
     assert.equal(f.calls.length,1)
     if(mode==='remote') f.working.host=()=>({id:'remote',cwd:directory})
@@ -129,6 +131,7 @@ test('pre-step checks actual host, directory and original workspace again before
       f.spaces[0].id='replacement'
       f.task.target.create!.workspaceId='replacement'
     }
+    if(mode==='lostBinding') f.callbacks.workspaceId=()=>undefined
     if(mode==='readFailure') f.working.get=()=>{throw new Error('missing service')}
     assert.equal((await f.step()).kind,'reject',mode)
     assert.equal(f.errors.length,1)
@@ -166,8 +169,8 @@ test('reserves maintenance synchronously, waits for a late receipt, and appends 
   assert.equal(f.events.size, 0)
 })
 
-test('English and legacy reminders require identical task, receipt, and inbox prompts',async()=>{
-  const formats=[legacy,schedulePrompt('morning')]
+test('only the current prompt in task, receipt and inbox can start a scheduled edition',async()=>{
+  const formats=[alternatePrompt,schedulePrompt('morning')]
   assert.notEqual(formats[0],formats[1])
   for(const task of formats) for(const receipt of formats) for(const prompt of formats) {
     const f=fixture()
@@ -175,7 +178,7 @@ test('English and legacy reminders require identical task, receipt, and inbox pr
     f.task.prompt=task
     f.record.prompt=receipt
     await f.insert(input)
-    const valid=task===receipt && task===prompt
+    const valid=task===schedulePrompt('morning') && task===receipt && task===prompt
     assert.equal(f.calls.length,valid?1:0)
     assert.deepEqual(f.nextTurn,[input])
     const step=await f.step()
@@ -190,9 +193,9 @@ test('cannot switch prompt versions while claiming or entering a scheduled turn'
   for(const change of ['task','receipt','inbox','all','decision']){
     const f=fixture()
     await f.insert()
-    const alternate=reminder(planned,'task',legacy)
-    if(change==='task'||change==='all') f.task.prompt=legacy
-    if(change==='receipt'||change==='all') f.record.prompt=legacy
+    const alternate=reminder(planned,'task',alternatePrompt)
+    if(change==='task'||change==='all') f.task.prompt=alternatePrompt
+    if(change==='receipt'||change==='all') f.record.prompt=alternatePrompt
     if(change==='inbox'||change==='all') f.nextTurn[0].content=alternate.content
     const decision:Decision={kind:'enter',messages:change==='decision'?[alternate]:f.nextTurn}
     assert.equal((await f.step(f.nextTurn,model,decision)).kind,'reject',change)
@@ -200,7 +203,7 @@ test('cannot switch prompt versions while claiming or entering a scheduled turn'
   }
   const f=fixture()
   f.schedule.history=async({id})=>{
-    f.task.prompt=legacy
+    f.task.prompt=alternatePrompt
     return {id,records:[f.record]}
   }
   await f.insert()
@@ -371,21 +374,19 @@ test('a native discard aborts setup while a delivery is waiting to run', async (
   assert.equal(f.events.has('agent/inbox/discarded'), false)
 })
 
-test('legacy duplicates are retracted and a busy gate only blocks the exact original version',async()=>{
+test('duplicates are retracted and a busy gate only blocks the verified original',async()=>{
   const duplicate=fixture()
-  duplicate.task.prompt=duplicate.record.prompt=legacy
   duplicate.callbacks.accept=async()=>undefined
-  await duplicate.insert(reminder(planned,'task',legacy))
+  await duplicate.insert()
   assert.deepEqual(duplicate.nextTurn,[])
   assert.deepEqual(duplicate.errors,[])
   for(const mode of ['original','receipt','task','queued','unbound']){
     const f=fixture()
-    f.task.prompt=f.record.prompt=legacy
     f.agent.runMaintenance=()=>{throw new Error('busy')}
-    f.insert(reminder(planned,'task',legacy))
-    if(mode==='receipt') f.record.prompt=schedulePrompt('morning')
-    if(mode==='task') f.task.prompt=schedulePrompt('morning')
-    if(mode==='queued') f.nextTurn[0]=reminder()
+    f.insert()
+    if(mode==='receipt') f.record.prompt=alternatePrompt
+    if(mode==='task') f.task.prompt=alternatePrompt
+    if(mode==='queued') f.nextTurn[0]=reminder(planned,'task',alternatePrompt)
     if(mode==='unbound') f.callbacks.identify=()=>undefined
     assert.equal((await f.step()).kind,mode==='original'?'reject':'enter')
     assert.deepEqual(f.calls,[])

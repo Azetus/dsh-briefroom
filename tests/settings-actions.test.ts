@@ -151,7 +151,7 @@ test('同名时段补问，选定 id 后只改目标，删除只允许草稿', a
 })
 
 test('未接入调度时明确拒绝启停和变更原生任务，仍可调整时段偏好', async () => {
-  const bound = {...morning,id:'b',schedule:{id:'schedule1',enabled:false}}
+  const bound = {...morning,id:'b',schedule:{id:'schedule1',workspaceId:'room',enabled:false}}
   const {run,service} = fixture([morning,bound])
   for (const request of [
     {action:'pause',target:'a'},{action:'resume',target:'b'},{action:'delete',target:'b'},

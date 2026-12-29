@@ -87,7 +87,7 @@ test('内置默认、全局、时段和本次要求依次按字段覆盖，预�
 })
 
 test('逐项恢复继承会改变来源，保留其他显式覆盖和原生任务信息', () => {
-  const morning = slot('晨报',{overrides:{effort:null,team:false},schedule:{id:'ds-1',enabled:false}})
+  const morning = slot('晨报',{overrides:{effort:null,team:false},schedule:{id:'ds-1',workspaceId:'room',enabled:false}})
   const base = document(morning)
   base.global = {effort:'low'}
   const mine = structuredClone(base)
@@ -95,7 +95,7 @@ test('逐项恢复继承会改变来源，保留其他显式覆盖和原生任�
   const latest = structuredClone(base)
   latest.version++
   latest.global.effort = 'max'
-  latest.slots[0].schedule = {id:'ds-1',enabled:true,nextAt:'2026-12-28T01:00:00Z'}
+  latest.slots[0].schedule = {id:'ds-1',workspaceId:'room',enabled:true,nextAt:'2026-12-28T01:00:00Z'}
   const {result,conflicts} = mergeDraft({base,mine},latest)
   const merged = result.slots[0]
   assert.equal(conflicts,0)
@@ -168,7 +168,7 @@ test('同时删除、删除与修改冲突、独立新增和相同 ID 的新增�
 })
 
 test('合并时仅保留 DSH 的有效关联，不会恢复已删除任务或移除新启用的任务', () => {
-  const schedule={id:'ds-1',enabled:true}
+  const schedule={id:'ds-1',workspaceId:'room',enabled:true}
   const base=document(slot('外部删除',{schedule}),slot('本地删除'),slot('外部解绑',{schedule:{...schedule,id:'ds-2'}}))
   const mine=structuredClone(base)
   mine.slots[0].time='10:00'
@@ -185,10 +185,10 @@ test('合并时仅保留 DSH 的有效关联，不会恢复已删除任务或移
 })
 
 test('编辑时间时可合并原生暂停与星期调整，时间冲突仍需用户选择', () => {
-  const base=document(slot('晨报',{schedule:{id:'ds-1',enabled:true,nextAt:'2026-12-28T01:00:00Z'}}))
+  const base=document(slot('晨报',{schedule:{id:'ds-1',workspaceId:'room',enabled:true,nextAt:'2026-12-28T01:00:00Z'}}))
   const mine=structuredClone(base)
   mine.slots[0].time='08:00'
-  const latest=document(slot('晨报',{time:'07:00',days:[7],schedule:{id:'ds-1',enabled:false}}))
+  const latest=document(slot('晨报',{time:'07:00',days:[7],schedule:{id:'ds-1',workspaceId:'room',enabled:false}}))
   latest.version++
   const {result,conflicts}=mergeDraft({base,mine},latest)
   assert.equal(conflicts,1)

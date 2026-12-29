@@ -261,7 +261,7 @@ test('并发启用只建一份，绑定后页面不能伪造元数据或绕过�
   const metadata = slot.schedule!
   for (const slots of [
     [evening], [morning,evening], [morning,{...evening,schedule:metadata}],
-    ...[{id:'other'},{enabled:false},{updatedAt:deliveredAt},{missing:true}].map(change=>[
+    ...[{id:'other'},{workspaceId:'another'},{workspaceId:undefined},{enabled:false},{updatedAt:deliveredAt},{missing:true}].map(change=>[
       {...slot,schedule:{...metadata,...change}},evening,
     ]),
   ]) await assert.rejects(service.update({slots,version:1}),{status:400})

@@ -14,7 +14,7 @@ function configuration() {
     version: 1, global: {},
     slots: ['a', 'b'].map(id => ({
       id, name: id, time: '08:00', timeZone: 'Asia/Shanghai', days: [1,2,3,4,5,6,7],
-      overrides: {}, schedule: { id, enabled: true },
+      overrides: {}, schedule: { id, workspaceId: 'room', enabled: true },
     })),
   }
   const settings = {

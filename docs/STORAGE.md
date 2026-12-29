@@ -190,7 +190,7 @@ type SettingsSlot = {
 }
 type ScheduleBinding = {
   id: string
-  workspaceId?: string
+  workspaceId: string
   enabled: boolean
   nextAt?: ISO
   updatedAt?: string
@@ -207,7 +207,7 @@ type ScheduleBinding = {
 - 初始 `version` 为 0，`global` 为空对象，`slots` 为空数组。依次应用内置值、全局设置、时段覆盖和单期覆盖。缺省字段沿用上层设置，数组与对象整体覆盖。`model` 或 `effort` 为 `null` 时使用宿主默认值。`team` 表示允许使用团队看板，实际能力见 `EditionEnvironment`。
 - `language` 为出刊语言，`auto` 跟随 DSH。篇幅范围是 1 至 20，最小值不得大于最大值。`regions` 和 `topics` 各最多 24 项，`prefer` 优先覆盖、`only` 限定范围。`instructions` 为编辑要求。自定义文风按原文使用 `persona.text`。内置预设的 `text` 固定为空字符串，说明取自语言字典。仅内置预设可通过 `customText` 保留切回预设后尚未启用的草稿。文风原文和草稿各限 4,000 字符。
 - 最多 20 个时段，`id` 在文档内唯一。`time` 用 `HH:mm`，`timeZone` 为 UTC 或 IANA 时区，`days` 为去重的 1 至 7，周一为 1。没有 `schedule` 表示草稿。
-- `schedule.id` 指向原生任务，`workspaceId` 指向目标工作区。`nextAt` 为下次计划时间，`updatedAt` 用于检测原生修改，`lastAt` 为最近一次确认送达时间，`lastOccurrence` 为该次原计划时间。`failure`、`problem` 和 `missing` 表示同步故障类型、说明与任务缺失标志。`deliveryError` 可提示逾期未确认。时段绑定与投递记录分开保存，模型目录和页面的 `deliveries` 汇总按需生成。
+- `schedule.id` 指向原生任务，`workspaceId` 必须保存原目标工作区 ID。读取原生任务时不能反向补入或改绑这个 ID。`nextAt` 为下次计划时间，`updatedAt` 用于检测原生修改，`lastAt` 为最近一次确认送达时间，`lastOccurrence` 为该次原计划时间。`failure`、`problem` 和 `missing` 表示同步故障类型、说明与任务缺失标志。`deliveryError` 可提示逾期未确认。时段绑定与投递记录分开保存，模型目录和页面的 `deliveries` 汇总按需生成。
 
 ## 3. `briefroom_deliveries` · 定时投递
 
@@ -551,7 +551,7 @@ type ScheduleRequest = {
 type Daily = {time: string, time_zone: string}
 ```
 
-`title` 来自时段名称，`prompt` 含时段 ID 和固定投递指令。`time` 传入原生调度服务时保留秒，`time_zone` 对应时段的 `timeZone`。覆盖七天时用 `daily`，其余用 `weekly` 和排序后的星期数组。宿主把任务 ID、实际时间、状态、最近投递等信息回传给插件，插件按第 2、3 节的结构保存绑定和投递结果。
+`title` 来自时段名称，`prompt` 含时段 ID 和固定投递指令。任务、投递回执和收件箱中的提示都必须与 `schedulePrompt(slotId)` 完全一致，切换界面语言不会改变它。`time` 传入原生调度服务时保留秒，`time_zone` 对应时段的 `timeZone`。覆盖七天时用 `daily`，其余用 `weekly` 和排序后的星期数组。宿主把任务 ID、实际时间、状态、最近投递等信息回传给插件，插件按第 2、3 节的结构保存绑定和投递结果。
 
 [工作目录](../src/host/work-directory.ts) · [原生会话](../src/host/sessions.ts) · [采编环境](../src/host/edition-environment.ts) · [记忆请求](../src/host/memory-session.ts) · [任务绑定](../src/host/schedule-bridge.ts)
 

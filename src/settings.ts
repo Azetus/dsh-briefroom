@@ -30,7 +30,7 @@ export interface SettingsSlot {
   days: number[]
   overrides: Partial<SettingsFields>
   schedule?: {
-    id:string; workspaceId?:string; enabled:boolean; nextAt?:string; updatedAt?:string
+    id:string; workspaceId:string; enabled:boolean; nextAt?:string; updatedAt?:string
     failure?:typeof scheduleFailures[number]
     problem?:string; missing?:boolean; lastAt?:string; lastOccurrence?:string; deliveryError?:string
   }
