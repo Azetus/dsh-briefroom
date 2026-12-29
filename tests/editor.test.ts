@@ -148,8 +148,12 @@ test('单期要求只传给该次采编，生成工具不接收长期设置', as
 
 test('普通会话仅委托采编，不能冒充编辑交稿，编辑也不能递归开新任务', async () => {
   const { issues, call } = setup()
-  assert.match(editorPrompt('run-1'), /runId=run-1/)
-  assert.match(editorPrompt('run-1'), /skill\(\{name:"briefroom"\}\)/)
+  const prompt=editorPrompt('run-1')
+  assert.match(prompt, /runId=run-1/)
+  assert.match(prompt, /assigned lead/)
+  assert.doesNotMatch(prompt,/skill\s*\(|briefroom-(editorial|investigation|source-learning|event-review)/)
+  assert.match(prompt,/successful web_fetch in this attempt/)
+  assert.match(prompt,/briefroom_publish/)
   assert.deepEqual(await call('generate', {}, 'reader'), { status: 'requested', runId: 'requested-id' })
   await assert.rejects(call('generate', {}), /递归/)
   await assert.rejects(call('publish', draft, 'reader'), /采编任务/)
@@ -257,6 +261,8 @@ test('协作说明匹配原生能力，关闭任务板仍鼓励委派，缺少�
   assert.match(team,/subagent/)
   assert.match(team,/team_task_create/)
   assert.match(team,/independent verification/)
+  assert.match(team,/self-contained question/)
+  assert.match(team,/Contact contributors directly/)
   const delegate=editorPrompt('run-2',undefined,{...defaults,team:false},{...env,board:false})
   assert.match(delegate,/subagent/)
   assert.doesNotMatch(delegate,/team_task_create/)

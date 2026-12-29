@@ -1,0 +1,114 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync,mkdirSync,readFileSync,rmdirSync,writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { syncBuiltinESMExports } from 'node:module'
+import fs from 'node:fs/promises'
+import type { SkillLookupOptions } from '@deepseek-ai/dsh-skill'
+import { briefroomSkills } from '../src/skills.ts'
+import { directory,home } from './workspace-fixture.ts'
+
+const names=['briefroom','briefroom-editorial','briefroom-investigation','briefroom-event-review','briefroom-source-learning']
+
+function fixture(base?:URL) {
+  const stop=new AbortController()
+  let resets=0
+  const provider=briefroomSkills({signal:stop.signal,invalidate:()=>{resets++}},base)
+  async function catalog(options:SkillLookupOptions={cwd:directory}) {
+    const result=await provider.list(options)
+    assert('candidates' in result)
+    return {...result,names:result.candidates.map(c=>c.name)}
+  }
+  return {provider,catalog,stop,invalidations:()=>resets}
+}
+
+test('同一本机目录发现五项，手工菜单只有一项，描述独立，正文按候选逐字读取',async t=>{
+  const {provider,catalog,stop}=fixture()
+  t.after(()=>stop.abort())
+  const list=await catalog()
+  assert(list.complete)
+  assert.deepEqual(list.names,names)
+  assert.deepEqual(list.candidates.filter(c=>c.invocation.userInvocable).map(c=>c.name),['briefroom'])
+  for(const c of list.candidates) {
+    assert(c.invocation.modelInvocable)
+    assert.equal(c.provider,provider.name)
+    assert(c.description.length<=500 && c.description.trim().length>40)
+    const body=await provider.get(c,{cwd:directory})
+    assert.equal(body?.content,readFileSync(new URL('../skills/'+c.name+'/SKILL.md',import.meta.url),'utf8'))
+    assert(!body?.content.includes('## Observe an interest in this reader question'))
+  }
+  assert.match(list.candidates[1].description,/runId/)
+  assert.match(list.candidates[2].description,/public information/)
+  assert.match(list.candidates[3].description,/timeline/)
+  assert.match(list.candidates[4].description,/reusable/)
+})
+
+test('同名远端、普通目录、子目录和无目录只有读者入口，禁止用过期候选越过目录边界',async t=>{
+  const {provider,catalog,stop}=fixture()
+  t.after(()=>stop.abort())
+  const {candidates:[reader,editor]}=await catalog()
+  const child=join(directory,'child')
+  mkdirSync(child)
+  try {
+    for(const options of [{},{cwd:home},{cwd:child},{cwd:directory,host:'remote',hostIsOnlyMachine:true}]) {
+      assert.deepEqual((await catalog(options)).names,['briefroom'])
+      assert.equal((await provider.get(reader,options))?.name,'briefroom')
+      assert.equal(await provider.get(editor,options),undefined)
+    }
+    assert.equal(await provider.get({...editor,locator:'../../other'},{cwd:directory}),undefined)
+  } finally { rmdirSync(child) }
+})
+
+test('目录缺失时仅提供全局入口且不缓存缺项，查看无写入，原路径恢复后重新可用',async t=>{
+  const {catalog,provider,invalidations,stop}=fixture()
+  t.after(()=>stop.abort())
+  const item=(await catalog()).candidates[1]
+  rmdirSync(directory)
+  try {
+    const observed=await catalog()
+    assert.equal(observed.complete,false)
+    assert.deepEqual(observed.names,['briefroom'])
+    assert.equal(await provider.get(item,{cwd:directory}),undefined)
+    assert(invalidations()>0)
+    assert(!existsSync(directory))
+  } finally { mkdirSync(directory,{recursive:true}) }
+  assert.deepEqual((await catalog()).names,names)
+  assert.equal((await provider.get(item,{cwd:directory}))?.name,item.name)
+})
+
+test('单个文件缺失或损坏时其他正文仍能独立加载，下一次读取可见新内容',async t=>{
+  const base=join(home,'skills')
+  const {catalog,provider,stop}=fixture(pathToFileURL(base+'/'))
+  t.after(()=>stop.abort())
+  const options={cwd:directory}
+  const {candidates:[reader,editor]}=await catalog()
+  const dir=join(base,editor.name)
+  mkdirSync(dir,{recursive:true})
+  assert.equal(await provider.get(reader,options),undefined)
+  for (const content of ['first','   ','second']) {
+    writeFileSync(join(dir,'SKILL.md'),content)
+    assert.equal((await provider.get(editor,options))?.content,content.trim()||undefined)
+  }
+  const signal=AbortSignal.abort()
+  await assert.rejects(catalog({signal}),{name:'AbortError'})
+  await assert.rejects(provider.get(editor,{...options,signal}),{name:'AbortError'})
+})
+
+test('目录暂时拒绝访问时不泄露专业项也不缓存错误，恢复读取后无需重启',async t=>{
+  const {catalog,provider,stop}=fixture()
+  t.after(()=>stop.abort())
+  const editor=(await catalog()).candidates[1]
+  const denied=t.mock.method(fs,'realpath',async()=>{throw Object.assign(new Error('Denied'),{code:'EACCES'})})
+  syncBuiltinESMExports()
+  try {
+    const result=await catalog()
+    assert.equal(result.complete,false)
+    assert.deepEqual(result.names,['briefroom'])
+    assert.equal(await provider.get(editor,{cwd:directory}),undefined)
+  } finally {
+    denied.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.deepEqual((await catalog()).names,names)
+})

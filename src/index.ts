@@ -1,7 +1,5 @@
-import { readFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import type { BUNDLED_SKILL_RANK, SkillSummary } from '@deepseek-ai/dsh-skill'
+import { briefroomSkills } from './skills.ts'
 import { BriefroomSessions } from './host/sessions.ts'
 import { Newsroom } from './host/newsroom.ts'
 import { registerEditor, editorPrompt } from './host/editor.ts'
@@ -28,19 +26,6 @@ import { sourceView } from './host/source-learning.ts'
 
 export const name = 'briefroom'
 export const inject = ['skills']
-
-const directory = new URL('../skills/briefroom/', import.meta.url)
-const instructions = new URL('SKILL.md', directory)
-// Check the bundled rank against DSH's types without shipping a second copy of its registry.
-const rank: typeof BUNDLED_SKILL_RANK = 600
-const skill: SkillSummary = {
-  name,
-  provider: 'dsh-briefroom',
-  source: 'bundled',
-  invocation: { modelInvocable: true, userInvocable: true },
-  description: 'Briefroom (简报室) personal news editor. Track events, manage memory, briefing schedules, topics, editorial preferences, language, style, models and teams. Generate a briefing, find published stories or ask follow-up questions.',
-  resourceBase: { kind: 'directory', path: fileURLToPath(directory) },
-}
 
 async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<void> {
   // Schedule can drive overdue tasks as soon as the controller starts. Hold
@@ -126,11 +111,7 @@ async function mountSettings(ctx: Context): Promise<void> {
 }
 
 export function apply(ctx: Context): void {
-  ctx.skills.registerProvider(() => ({
-    name: skill.provider,
-    list: async () => [{ ...skill, rank, locator: instructions }],
-    get: async () => ({ ...skill, content: await readFile(instructions, 'utf8') }),
-  }))
+  ctx.skills.registerProvider(briefroomSkills)
   // Profiles without a Session Controller can still load the bundled Skill.
   ctx.inject(['storageDomain'], mountSettings)
 }

@@ -24,7 +24,7 @@ export function registerTracking(ctx:Context,events:EventService,room:Newsroom,s
 
   registerUserTool(ctx,room,{
     name:'briefroom_follow',schema:eventActionSchema,
-    description:'Manage Briefroom event tracking. Start with list or get. Writes require the latest version and this turn’s exact reader instruction as quote. On explicit request, add a previously unreported project or event by name and condition without generating or searching first. For a story use storyId. Handle each condition separately with update, pause, resume or stop. Use split with storyId to separate an incorrectly grouped story. A status question does not authorize tracking. Do not write during editing or on behalf of others.',
+    description:'Reader requests only. Manage Briefroom event tracking. Even list and get are unavailable during editing. Assigned leads receive due conditions in the assignment and record findings via briefroom_check. For the reader, start with list or get. Copy its version to the top level of every write with this turn’s exact instruction as quote. On explicit request, add a previously unreported event by name and condition or use a published storyId. Handle each condition separately with update, pause, resume or stop. Use split with storyId to correct grouping. A status question does not authorize tracking.',
     confirm:args=>['split','stop'].includes(String(args.action)),
     review:args=>reviewData(ctx,'follow',args),
     apply,
@@ -40,7 +40,7 @@ export function registerTracking(ctx:Context,events:EventService,room:Newsroom,s
   const tools:{register(definition:unknown):void}=ctx.get('tools')
   tools.register({
     name:'briefroom_check',host:'independent',parameters,
-    description:'Current lead before publication. Submit assigned conditions in one or more batches with runId, eventId and results. Each needs conditionId, kind, summary and fetched final URLs in sources unless failed. Each returns checkId, plus changeId if pending. To revise, set results[].replaces to that condition’s current checkId and resubmit the complete assessment. For a shared outcome omit results and use top-level fields with conditionIds.',
+    description:'Assigned lead before publication only. Record investigated conditions from this edition’s assignment in one or more batches with runId, eventId and results. Each needs conditionId, kind, summary and fetched final URLs in sources unless failed. Each returns checkId, plus changeId if pending. To revise, set results[].replaces to the current checkId with full evidence. For a shared outcome omit results and use top-level fields with conditionIds.',
     output:{schema:{type:'object',additionalProperties:true},render:(_:unknown,value:unknown)=>[{type:'text',text:JSON.stringify(value)}]},
     execute(input:unknown,{agent,signal}:CheckCall){
       if (agent.session.header.origin==='subagent') throw new Error('仅允许当期主编提交查证。')
