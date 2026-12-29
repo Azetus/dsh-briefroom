@@ -61,7 +61,7 @@
   "reader.team": "{count} 名成员参与",
   "reader.open": "打开本期",
   "reader.stopFinishing": "停止收尾",
-  "reader.retryHint": "沿用本期原有设置和临时要求，重新核实来源",
+  "reader.retryHint": "保留本期设置和临时要求，重新核实来源。原会话可安全复用时在其中继续，否则新建会话。",
   "reader.publishedNotice": "{issue} 已发布",
   "reader.openLatest": "打开最新一期",
   "reader.otherApproval": "另一期的追问正在等待确认",

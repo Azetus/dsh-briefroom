@@ -27,6 +27,14 @@ export class EditionControl {
   outcome?:Outcome
   writing=false
   takeover=false
+  changed=false
+  // Only an in-process, quiescent root can supply continuity after failure.
+  checkpoint?:{root:WeakRef<Editor>;seq:number}
+  retirement?:Promise<void>
+  resume?:{checkpoint:NonNullable<EditionControl['checkpoint']>;privateContextValid:()=>boolean}
+  recovery?:string
+  memory?:number
+  sources?:number
   constructor(runId:string,attemptId:string) {
     this.runId=runId
     this.attemptId=attemptId
@@ -69,13 +77,17 @@ function guidance(control:EditionControl,ids:string[]) {
 // provenance, so its native inbox is always preserved.
 export class EditionNotices {
   private readonly roots=new WeakMap<Editor,EditionControl>()
-  bind(root:Editor,control:EditionControl) {this.roots.set(root,control)}
+  bind(root:Editor,control:EditionControl) {
+    control.resume=undefined
+    this.roots.set(root,control)
+  }
   listen(ctx:Context) {
     const host=ctx as unknown as Host
     const off=[
       host.on('agent/inbox/inserted',({agent,message})=>{
         const control=this.roots.get(agent)
         if(control?.recognizes(message)) control.reports.add(message.id)
+        else if(control?.outcome && message.source.kind!=='briefroom-context') control.takeover=true
       }),
       host.on('subagent/start',({parentSessionId,id,runId})=>{
         const parent=host.agents.get(parentSessionId)

@@ -61,7 +61,7 @@
   "reader.team": "Participantes · {count}",
   "reader.open": "Abrir edición",
   "reader.stopFinishing": "Detener finalización",
-  "reader.retryHint": "Verificar las fuentes con los ajustes y solicitudes originales de esta edición",
+  "reader.retryHint": "Conservar los ajustes y las solicitudes de esta edición y verificar las fuentes de nuevo. Usar el chat original si es seguro o abrir otro.",
   "reader.publishedNotice": "{issue} ya está disponible",
   "reader.openLatest": "Abrir la última",
   "reader.otherApproval": "Hay una pregunta pendiente de aprobación en otra edición",

@@ -313,7 +313,7 @@ test('两期分配不同采编，按期续问，重启后可继续访问旧编�
   assert.equal(titles.length,4)
 })
 
-test('中断后仅显式重试复用采编会话，换 DSH 请求号，重新核实后只刊出一份',async()=>{
+test('重启后无法验证旧主编，显式重试换会话和 DSH 请求号，重新核实后只刊出一份',async()=>{
   const store = storage()
   const id = randomUUID()
   await store.jobs.put('editor',{id,attemptId:id,sessionId:'mine',status:'running',startedAt:1,tools:[]})
@@ -328,11 +328,13 @@ test('中断后仅显式重试复用采编会话，换 DSH 请求号，重新核
   assert.notEqual(retry.attemptId,id)
   assert.equal(retry.id,id)
   await room.cancel(id) // A delayed stop from the previous attempt cannot cancel this one.
-  assert.equal(room.current('mine'),id)
+  assert.equal(room.current('mine'),undefined)
+  assert.equal(room.current(sent[0]),id)
   await assert.rejects(room.retry(id),/已更新/)
-  assert.deepEqual(sent,['mine'])
+  assert.equal(sent.length,1)
+  assert.notEqual(sent[0],'mine')
   const issue = {...issues[0],id,stories:[issues[0].stories[0]]}
-  await room.publish('mine',id,issue)
+  await room.publish(sent[0],id,issue)
   finish('已发布')
   await room.close()
   const restarted = fixture(store)
@@ -379,7 +381,7 @@ test('旧编辑部的失败任务重试时隔离，后一次尝试不继承前�
   await waitForIdle(room)
   assert.equal(new Set([id,...attempts]).size,3)
   assert.notEqual(sessions[0],'legacy')
-  assert.equal(sessions[0],sessions[1])
+  assert.notEqual(sessions[0],sessions[1])
   assert.deepEqual(room.getIssues().map(i=>i.id),[id])
   await room.close()
 })

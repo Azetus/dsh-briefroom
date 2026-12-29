@@ -61,7 +61,7 @@
   "reader.team": "参加メンバー {count} 名",
   "reader.open": "この号を開く",
   "reader.stopFinishing": "最終処理を停止",
-  "reader.retryHint": "この号の当初の設定と個別の指示で出典を再確認",
+  "reader.retryHint": "今回の設定と個別の指示を保ち、出典を再確認します。元の会話を安全に再利用できない場合は新しい会話を開始します。",
   "reader.publishedNotice": "{issue} を公開しました",
   "reader.openLatest": "最新号を開く",
   "reader.otherApproval": "別の号の質問に確認が必要です",

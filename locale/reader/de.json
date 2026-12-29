@@ -61,7 +61,7 @@
   "reader.team": "Mitwirkende · {count}",
   "reader.open": "Ausgabe öffnen",
   "reader.stopFinishing": "Abschluss stoppen",
-  "reader.retryHint": "Quellen mit den ursprünglichen Einstellungen und einmaligen Vorgaben erneut prüfen",
+  "reader.retryHint": "Einstellungen und Vorgaben beibehalten und Quellen erneut prüfen. Wenn möglich im bisherigen Chat fortfahren, sonst einen neuen öffnen.",
   "reader.publishedNotice": "{issue} ist verfügbar",
   "reader.openLatest": "Neueste öffnen",
   "reader.otherApproval": "Eine Frage in einer anderen Ausgabe erfordert Ihre Bestätigung",

@@ -48,7 +48,8 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
   let hold:Promise<void>,release!:()=>void,admitted!:()=>void
   let turn=0,prompt='',rootId='',board=false
   function agent(id:string) {
-    return {id,status:'idle',session:{id,seq:0,header:{}},model:{select(){}},whenIdle:()=>hold,
+    return {id,status:'idle',session:{id,seq:0,header:{}},
+      model:{select(){},current:()=>({...fields.model,reasoningEffort:fields.effort})},whenIdle:()=>hold,
       inbox:{nextTurn:[] as {id:string;source:{kind:string}}[],nextStep:[],remove(){}}}
   }
   function create() {
@@ -90,6 +91,7 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
     },
   } as unknown as Context
   const sessions=new BriefroomSessions(ctx)
+  sessions.binding=async()=>'ready'
   sessions.ensure=async existing=>existing ?? create().id
   const room=new Newsroom(storage,sessions,editorPrompt,()=>({version:0,global:{...fields,team:delegation==='team'},slots:[]}))
   let state:EventSnapshot={version:0,events:[]}
@@ -156,7 +158,7 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
       research:(args:object=lookup,id=session.id,origin='user')=>call('sources',{runId,...args},id,origin),
     }
   }
-  return {room,events,store,memory,storage,start,view:()=>sourceView(store,room.hasEvidence)}
+  return {room,events,store,memory,storage,start,agents,sessions,view:()=>sourceView(store,room.hasEvidence)}
 }
 
 test('主编在交稿前复核本地成员的观察，定时与委托入口补证，不查记忆仍可正常交稿',async t=>{
@@ -350,6 +352,7 @@ test('受托、定时与团队只在当次有效搜索后向主编提供兴趣�
     assert.deepEqual(f.room.personalize(next.session,input),{status:'ok',hints:'Private reminder'})
     if(mode==='manual') {
       await next.finish('failed')
+      library.ticket=()=>1 // The prior personalized context has been cleared.
       const retry=await f.start('retry')
       assert.notEqual(retry.session,next.session)
       assert(!retry.prompt.includes('Private reminder'))
@@ -384,6 +387,43 @@ test('本地成员和团队查得的线索对主编有效，同一报道多次�
     const refs=visits.flatMap(v=>v.refs)
     assert.equal(refs.length,1)
     assert.equal(refs[0].candidates.length,visits.length)
+  }
+})
+
+test('委派完成后可沿用空闲主编，重试保留要求、单独授权和重新取页',async t=>{
+  for(const mode of ['delegated','scheduled'] as const) {
+    const f=await setup(t,'team')
+    const a=await f.start(mode)
+    a.memberFetch()
+    await a.finish('failed')
+    const b=await f.start('retry')
+    assert.equal(b.session,a.session)
+    assert.equal(b.runId,a.runId)
+    assert.notEqual(b.attempt,a.attempt)
+    assert.ok(b.prompt.includes(b.attempt!))
+    if(mode==='delegated') assert.match(b.prompt,/ONE_ISSUE_ONLY/)
+    else assert.equal(f.room.snapshot().edition?.configuration?.coverage?.[0].slotId,'daily')
+    await assert.rejects(b.publish(),/web_fetch/)
+    b.web()
+    await b.publish()
+    await b.finish()
+  }
+})
+
+test('旧主编被接管、有待处理消息、已归档或模型改变时重试新建会话',async t=>{
+  for(const reason of ['used','pending','archived','model','busy']) {
+    const f=await setup(t,'member')
+    const a=await f.start()
+    await a.finish('failed')
+    const agent=f.agents.get(a.session)!
+    if(reason==='used') agent.session.seq++
+    if(reason==='pending') agent.inbox.nextTurn.push({id:'user',source:{kind:'user'}})
+    if(reason==='archived') f.sessions.binding=async()=>'archived'
+    if(reason==='model') agent.model.current=()=>({model:'other',reasoningEffort:'high'})
+    if(reason==='busy') agent.status='running'
+    const b=await f.start('retry')
+    assert.notEqual(a.session,b.session)
+    await b.finish('failed')
   }
 })
 

@@ -204,6 +204,19 @@ export class BriefroomSessions {
     return this.host.workspaceRegistry.archivedSessionIds.includes(sessionId)
   }
 
+  async canResume(sessionId:string,prior:EditionControl,environment:EditionEnvironment) {
+    const point=prior.checkpoint
+    const root=point?.root.deref()
+    if(!point || !root || prior.changed || prior.takeover || this.active.has(sessionId)) return false
+    if(await this.binding(sessionId,true,environment.provider)!=='ready') return false
+    const agent=this.host.agents.get(sessionId)
+    if(root!==agent || root.status!=='idle' || root.session.seq!==point.seq ||
+      agent.inbox.nextStep.length || agent.inbox.nextTurn.length) return false
+    const current=(agent as Agent & {model?:{current():{provider:string;model:string;reasoningEffort?:string}|undefined}}).model?.current()
+    return current?.provider===environment.provider && current.model===environment.model &&
+      current.reasoningEffort===environment.effort
+  }
+
   private checkArchive(sessionId: string) {
     if (this.isArchived(sessionId)) {
       throw new Error('关联的 DSH 会话已归档，请在原生工作区恢复后重试。')
@@ -337,9 +350,17 @@ export class BriefroomSessions {
       }
       checkIdle()
       if (edition) {
+        const resume=edition.control?.resume
+        if(resume && (resume.checkpoint.root.deref()!==agent || agent.inbox.nextStep.length ||
+          resume.checkpoint.seq!==(agent.session as {seq:number}).seq || !resume.privateContextValid())) {
+          throw new Error('采编会话未就绪，请稍后重试。')
+        }
         const environment=await prepareEdition(this.ctx,sessionId,edition.fields,stop.signal)
         await this.verifyLive(sessionId,agent)
         checkIdle()
+        if(resume && (agent.inbox.nextStep.length || !resume.privateContextValid())) {
+          throw new Error('采编会话未就绪，请稍后重试。')
+        }
         onProgress({environment})
         return await runEdition(this.ctx,sessionId,requestId,edition.render(environment),onProgress,stop.signal,
           undefined,edition.observe,edition.control,this.notices)

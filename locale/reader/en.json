@@ -61,7 +61,7 @@
   "reader.team": "Contributors · {count}",
   "reader.open": "Open briefing",
   "reader.stopFinishing": "Stop finishing up",
-  "reader.retryHint": "Recheck sources with this briefing’s original settings and one-time requests",
+  "reader.retryHint": "Keep the original settings and requests and recheck sources. Resume in the original chat when safe, otherwise start a new one.",
   "reader.publishedNotice": "{issue} is ready",
   "reader.openLatest": "Open latest",
   "reader.otherApproval": "A question in another briefing needs your approval",

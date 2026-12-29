@@ -14,6 +14,7 @@ type Event =
   | CallEvent
   | ResultEvent
   | { type:'approval/asked'|'approval/decided'; data:{id:string} }
+  | { type:'permission/preset'|'sandbox/mode'|'approval/policy'|'agent-preset/selected'|'model/selection';data:unknown }
 interface Subagents {
   rootOf(agent:Agent):Agent
   waitForTreeWork(root:Agent):Promise<boolean>
@@ -88,6 +89,20 @@ export async function runEdition(
   if (!root || (incoming ? root.inbox.nextTurn.length!==1 || !ownInput(root.inbox.nextTurn[0])
     : root.status!=='idle' || root.inbox.nextTurn.length)) throw new Error('采编会话未就绪，请稍后重试。')
   const tree=host.get('subagents')
+  // A child may wake its parent before the final member event is delivered.
+  // Take a reuse checkpoint only after a whole pass with no new native work.
+  async function join(agent:Agent,signal?:AbortSignal) {
+    while(true) {
+      signal?.throwIfAborted()
+      await agent.whenIdle()
+      signal?.throwIfAborted()
+      if(!claimed) throw new Error('主编未接收本次采编请求，请检查原生会话。')
+      const seq=agent.session.seq
+      const joined=await tree?.waitForTreeWork(agent)
+      signal?.throwIfAborted()
+      if(!joined && agent.status==='idle' && agent.session.seq===seq) return
+    }
+  }
   const editor=new Participant(root,requestId)
   const participants=new Map([[sessionId,editor]])
   // A settlement can reach the parent after its sender is no longer resident.
@@ -165,6 +180,8 @@ export async function runEdition(
       progress(activity(participants,editor))
     }),
     host.on('session/event',(session,event)=>{
+      if(control && session===root.session && ['permission/preset','sandbox/mode','approval/policy',
+        'agent-preset/selected','model/selection'].includes(event.type)) control.changed=true
       if (!claimed || stop.aborted || control?.outcome) return
       const member=participants.get(session.id)
       if (!member || member.agent?.session!==session) return
@@ -259,18 +276,7 @@ export async function runEdition(
       admitting=false
       offLateAdmission?.()
     }
-    // Match DSH headless's join protocol. A child's last message may wake the
-    // editor before waitForTreeWork returns, even if it observed no live child.
-    while (true) {
-      stop.throwIfAborted()
-      await root.whenIdle()
-      stop.throwIfAborted()
-      if (!claimed) throw new Error('主编未接收本次采编请求，请检查原生会话。')
-      const seq=root.session.seq
-      const joined=await tree?.waitForTreeWork(root)
-      stop.throwIfAborted()
-      if (!joined && root.status==='idle' && root.session.seq===seq) break
-    }
+    await join(root,stop)
     return '' // Only Newsroom's durable publication receipt establishes success.
   }
   stop.addEventListener('abort',cancel,{once:true})
@@ -285,5 +291,14 @@ export async function runEdition(
     stop.removeEventListener('abort',cancel)
     for (const dispose of off) dispose()
     retract()
+    if(control && claimed && !control.takeover && control.outcome!=='published') {
+      control.retirement=join(root).then(()=>{
+        if(!control.changed && !control.takeover && host.agents.get(sessionId)===root &&
+          !root.inbox.nextTurn.length && !root.inbox.nextStep?.length) {
+          control.checkpoint={root:new WeakRef(root),seq:root.session.seq}
+        }
+      })
+      void control.retirement.catch(()=>{control.changed=true})
+    }
   }
 }

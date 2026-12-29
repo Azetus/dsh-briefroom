@@ -61,7 +61,7 @@
   "reader.team": "Participantes · {count}",
   "reader.open": "Abrir edição",
   "reader.stopFinishing": "Parar finalização",
-  "reader.retryHint": "Verificar as fontes com as configurações e instruções originais da edição",
+  "reader.retryHint": "Manter os ajustes e pedidos desta edição e verificar as fontes novamente. Retomar a conversa original se for seguro ou abrir uma nova.",
   "reader.publishedNotice": "{issue} está disponível",
   "reader.openLatest": "Abrir a última",
   "reader.otherApproval": "Uma pergunta de outra edição requer confirmação",

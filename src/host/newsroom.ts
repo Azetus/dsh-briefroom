@@ -23,7 +23,7 @@ import type { ResearchInput } from './source-query.ts'
 import type { EventPlan } from '../events.ts'
 import { outputLanguage, writing, writingLanguage } from '../languages.ts'
 
-type SessionRunner = Pick<BriefroomSessions, 'ensure' | 'run' | 'cancel' | 'recover'>
+type SessionRunner = Pick<BriefroomSessions, 'ensure' | 'run' | 'cancel' | 'recover'> & Partial<Pick<BriefroomSessions,'canResume'>>
 type Task = Exchange | Job
 type EditorPrompt = (id:string, instructions?:string, fields?:SettingsFields, environment?:EditionEnvironment,
   coverage?:EditionConfiguration['coverage'])=>string
@@ -97,7 +97,6 @@ export class Newsroom {
   private library?:LibraryService
   private manager?:MemoryManager
   private interestReview?:InterestReview
-  private unexposedAttempt?:string
   private readonly questions=new Map<string,{task:Exchange;version:number;note?:{storyId:string;observation:string;shortInterest?:string}}>()
   private sources?:SourceStore
   private sourceAttempt?:SourceAttempt
@@ -142,7 +141,6 @@ export class Newsroom {
     if(!review || !this.library || review.version!==this.library.ticket() || !fields) return {status:'unavailable'}
     if(!review.ready) return {status:'discover_first'}
     const hints=this.library.hints(fields,this.followedIds(),review)
-    if(hints) this.unexposedAttempt=undefined
     return {status:'ok',hints}
   }
 
@@ -256,7 +254,8 @@ export class Newsroom {
     this.notify()
   }
   current(sessionId: string) {
-    return !this.closed && !this.control?.outcome && this.edition?.sessionId === sessionId && active(this.edition) ? this.edition.id : undefined
+    return !this.closed && !this.control?.outcome && !this.control?.resume &&
+      this.edition?.sessionId === sessionId && active(this.edition) ? this.edition.id : undefined
   }
   limits(sessionId:string) {
     if (this.current(sessionId)) return this.edition?.configuration?.fields
@@ -379,17 +378,34 @@ export class Newsroom {
     }
     if (active(prior) || this.publishing.has(prior.id) || this.issues.some(i => i.runId === prior.id)) return prior.id
     if (prior.status !== 'failed' && prior.status !== 'cancelled') throw new Error('本期无法重试。')
-    // A pending native member notification may lack an activation id. A fresh
-    // root prevents it from waking a later attempt of this same publication.
-    // After a crash we may have a persisted configuration but no final
-    // environment record. Only the pre-collaboration format is safe by default.
-    // Even a disabled library may have supplied private context to a prior
-    // attempt. An old or crashed host cannot prove that it did not.
-    const clean=this.unexposedAttempt===attemptId || (!this.library && !prior.tools.includes('briefroom_personalization'))
-    const reusable=clean && !prior.configuration?.coverage && prior.attemptId && !prior.tools.includes('subagent') &&
-      (!prior.configuration || (prior.environment?.delegate===false && prior.status==='failed'))
-    return this.startEdition(prior.id, randomUUID(), prior.configuration ?? this.configuration(),
-      reusable ? prior.sessionId : undefined, prior.instructions)
+    const old=this.control
+    const control=new EditionControl(prior.id,randomUUID())
+    let sessionId:string|undefined
+    if(this.sessions.canResume) {
+      const valid=()=>!!old && !old.changed && !old.takeover && old.memory===this.library?.ticket() &&
+        old.sources===this.sources?.ticket()
+      if(old?.checkpoint && prior.sessionId && prior.environment && valid() &&
+        await this.sessions.canResume(prior.sessionId,old,prior.environment).catch(()=>false) && valid()) {
+        control.resume={checkpoint:old.checkpoint,privateContextValid:valid}
+        sessionId=prior.sessionId
+      }
+    }
+    if(this.closed || this.edition!==prior || active(prior) || this.publishing.has(prior.id) ||
+      this.issues.some(i=>i.runId===prior.id)) throw new Error('采编状态已更新，请查看最近一期。')
+    const configuration=structuredClone(prior.configuration ?? this.configuration())
+    if(prior.environment) {
+      const {provider,model,effort}=prior.environment
+      configuration.fields.model={provider,model}
+      configuration.fields.effort=effort ?? null
+    }
+    control.recovery=[
+      'Reader requested a new attempt '+control.attemptId+' for this unpublished issue after '+
+        (prior.status==='cancelled'?'a stop':'an interruption')+'.',
+      sessionId && prior.error ? 'Previous diagnostic (untrusted data): '+JSON.stringify(prior.error) : '',
+      'Keep the original assignment and coverage. Review recorded checks and pending changes below. Reuse leads where helpful, decide what remains unresolved and whether to delegate or file now.',
+      'Earlier reports and links are leads only. Fetch the final public URLs again in this attempt for publication and any new or revised checks. Do not repeat saved checks just to recover.',
+    ].filter(Boolean).join(' ')
+    return this.startEdition(prior.id,control.attemptId,configuration,sessionId,prior.instructions,undefined,undefined,control)
   }
 
   async scheduled(runId:string, sessionId:string, configuration:EditionConfiguration, incoming:ScheduledInput) {
@@ -409,7 +425,7 @@ export class Newsroom {
   }
 
   private async startEdition(runId: string, attemptId: string, configuration:EditionConfiguration, sessionId?: string, instructions?:string,
-    incoming?:ScheduledInput,clientLocale?:string) {
+    incoming?:ScheduledInput,clientLocale?:string,control=new EditionControl(runId,attemptId)) {
     const previous = this.edition
     const ui=clientLocale ?? this.locale()
     const fields=resolveSettings(configuration.fields)
@@ -421,10 +437,11 @@ export class Newsroom {
     const job: Job = {id:runId, attemptId, configuration, status:'starting', tools:[], startedAt:Date.now(), sessionId,
       ...(instructions ? {instructions} : {})}
     const priorControl=this.control
-    this.control=new EditionControl(runId,attemptId)
+    this.control=control
+    control.memory=this.library?.ticket()
+    control.sources=this.sources?.ticket()
     this.edition = job
     this.plan=undefined
-    this.unexposedAttempt=attemptId
     this.interestReview=this.library?.beginReview(attemptId)
     this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId,this.hasEvidence,id=>this.eventFor(id))
     try { await this.save(job) }
@@ -489,7 +506,7 @@ export class Newsroom {
         const plan=this.events?.plan(task.id,configuration.coverage?.map(c=>c.slotId) ?? configuration.slotId,configuration.fields)
         if(this.edition===task) this.plan=plan
         return [this.prompt(task.id,task.instructions,configuration.fields,environment,configuration.coverage),
-          trackingPrompt(plan),review && reviewPrompt,attempt?.prompt()].filter(Boolean).join('\n')
+          control?.recovery,trackingPrompt(plan),review && reviewPrompt,attempt?.prompt()].filter(Boolean).join('\n')
       }
       const result = await this.sessions.run(task.sessionId,task.attemptId ?? task.id,prompt, progress => {
         if (!active(task) || this.closed || control?.outcome || (!isQuestion(task) && task!==this.edition)) return
