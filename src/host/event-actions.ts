@@ -6,19 +6,21 @@ const id=z.string().trim().min(1).max(256)
 const name=z.string().trim().min(1).max(300)
 const date=z.iso.datetime({offset:true}).nullable().optional()
 export const eventActionSchema=z.strictObject({
-  action:z.enum(['list','get','add','update','pause','resume','stop','split']),
+  action:z.enum(['list','get','add','update','pause','resume','stop','split'])
+    .describe('List tracked events, get one, add or update a condition, pause, resume, permanently stop it, or split a story into a new event.'),
   version:z.number().int().nonnegative().optional().describe('Read the version with list or get before writing. Return that version with the write.'),
-  eventId:id.optional().describe('Event ID. You may add an unreported event by name.'),
-  storyId:id.optional().describe('Published story ID. For split, include both storyId and the new event name.'),
-  followId:id.optional().describe('ID of the specific follow to update or pause when the event has multiple conditions.'),
-  name:name.optional().describe('Short event or project name, description or public URL.'),
-  aliases:z.array(name).max(16).optional().describe('Other names or public URLs for the same event.'),
-  condition:z.string().trim().min(1).max(600).optional().describe('Specific development requested by the reader. Exclude unrelated conversation.'),
-  priority:z.enum(['normal','high']).optional(),
-  slotId:id.nullable().optional().describe('Check only in this slot. Use null for any slot.'),
-  intervalDays:z.number().int().min(1).max(365).nullable().optional().describe('Explicit check interval. Use null for automatic backoff.'),
-  milestone:date.describe('Milestone as an ISO date-time with zone. Use null to remove.'),
-  until:date.describe('Follow until this ISO date-time with zone. Use null to remove.'),
+  eventId:id.optional().describe('Event ID from list, get or story search. All supplied IDs must agree.'),
+  storyId:id.optional().describe('Published story ID from search or the reader’s selection. Required with a new name for split.'),
+  followId:id.optional().describe('Condition ID from list or get. Required to manage one of several conditions. Omit for add.'),
+  name:name.optional().describe('Event name or public URL for lookup without IDs, a new event on add or the new name on split.'),
+  aliases:z.array(name.describe('Alternate event name or public URL.')).max(16).optional()
+    .describe('Merge names on add. Replace the list on update, omit to keep it.'),
+  condition:z.string().trim().min(1).max(600).optional().describe('Development the reader wants tracked. Defaults to material progress on add.'),
+  priority:z.enum(['normal','high']).optional().describe('Scheduling priority. Normal by default, high for earlier review.'),
+  slotId:id.nullable().optional().describe('Only check in this slot from briefroom_settings. Null for any slot, omit to keep.'),
+  intervalDays:z.number().int().min(1).max(365).nullable().optional().describe('Check interval in days. Null for automatic backoff, omit to keep.'),
+  milestone:date.describe('Milestone as an ISO date-time with zone. Null to remove, omit to keep.'),
+  until:date.describe('Follow until this ISO date-time with zone. Null to remove, omit to keep.'),
   offset:z.number().int().nonnegative().optional().describe('For list only. Skip this many events.'),
 })
 
@@ -136,7 +138,7 @@ export function act(state:EventSnapshot,input:unknown,now:number):EventResult {
   })) return reply('invalid','链接必须是没有登录凭据的公开 HTTP(S) 地址。')
   const found=lookup(state,command)
   if (found.length>1) return reply('ambiguous','有多个同名事件，请确认后按 eventId 选择。',{
-    matches:found.map(({id,name})=>({id,name})),
+    matches:found.map(({id,name})=>({eventId:id,name})),
   })
   let event=found[0]
   if (!event) {
@@ -179,7 +181,7 @@ export function act(state:EventSnapshot,input:unknown,now:number):EventResult {
   const choices=event.follows.filter(f=>followId ? f.id===followId : f.status!=='stopped')
   if (!choices.length) return reply('not_found','找不到对应的追踪条件。')
   if (choices.length>1) return reply('ambiguous','这个事件有多项条件，请按 followId 选择。',{
-    matches:choices.map(f=>({id:f.id,name:f.condition})),
+    matches:choices.map(f=>({followId:f.id,condition:f.condition})),
   })
   const follow=choices[0]
   if (follow.status==='stopped' && action!=='stop') return reply('invalid','追踪已停止，需要继续时请重新添加条件。')

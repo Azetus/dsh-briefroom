@@ -20,12 +20,12 @@ const follow=z.strictObject({
   createdAt:time,nextAt:time,lastCheckedAt:time.optional(),unchangedCount:z.number().int().nonnegative(),
 })
 const check=z.strictObject({
-  id:str,runId:str,checkedAt:time,conditionIds:z.array(str),conditionLabels:z.array(str).optional(),
+  id:str,runId:str,checkedAt:time,conditionIds:z.array(str).min(1),conditionLabels:z.array(str).min(1),
   kind:z.enum(['baseline','unchanged','repost','progress','met','correction','failed']),
-  summary:str,sources:z.array(str),pending:z.boolean(),pendingFor:z.array(str).optional(),reportedStoryId:str.optional(),
+  summary:str,sources:z.array(citationNote),pending:z.boolean(),pendingFor:z.array(str).optional(),reportedStoryId:str.optional(),
   replaces:str.optional(),noteDigest:str.optional(),
-  notes:z.array(citationNote).optional(),delta:str.optional(),unresolved:str.optional(),
-})
+  unresolved:str.optional(),
+}).refine(c=>c.conditionIds.length===c.conditionLabels.length,'Each condition needs its original text.')
 const story=z.strictObject({
   storyId:str,issueId:str,title:str,topic:str,publishedAt:time,previousId:str.optional(),correction:str.optional(),
 })

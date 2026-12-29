@@ -285,13 +285,11 @@ type EventCheck = {
   runId: string
   checkedAt: Millis
   conditionIds: string[]
-  conditionLabels?: string[]
+  conditionLabels: string[]
   kind: 'baseline' | 'unchanged' | 'repost' | 'progress' | 'met' | 'correction' | 'failed'
   summary: string
-  delta?: string
   unresolved?: string
-  sources: string[]
-  notes?: (Citation & {href: string})[]
+  sources: (Citation & {href: string})[]
   noteDigest?: string
   replaces?: string
   pending: boolean
@@ -312,7 +310,7 @@ type EventStory = {
 - 全局初始版本为 0，事件列表为空。`assignment` 保存可重试一期的原始指派及条件快照，用来核对重试、修订和用户编辑。仅保留该快照时无需推进读者看到的事件版本。
 - 事件含名称、别名、多条追踪条件、核查和已刊报道索引。每个 `Follow.id` 标识一条条件。`slotId` 可限定时段，`intervalDays` 可覆盖自动退避，`milestone` 与 `until` 为目标节点和截止时间。`nextAt` 控制下次核查，`unchangedCount` 记录连续未变化或重复报道的次数。
 - `EventCheck.id` 是一次核查的 ID，产生待刊变化时也用作 `changeId`。`conditionIds` 与同序 `conditionLabels` 保存当时的条件和文字。`pendingFor` 为仍适用的条件子集，缺省时沿用原集合。`replaces` 指向本期被修订的核查。`progress`、`met`、`correction` 可成为待刊变化，`pending` 表示尚待报道。刊出后写入 `reportedStoryId`。
-- `summary` 为已核实事实或失败说明，`delta` 记录变化，`unresolved` 记录未决问题。`sources` 保存 URL，`notes` 可按 `href` 关联引用说明。`noteDigest` 用于比对核查中额外的来源学习字段，避免把整份学习数据复制进时间线。
+- `summary` 记录已核实事实及变化或失败说明，`unresolved` 记录未决问题。下次分派可同时给出此前可靠事实和最近未决问题，共同判断按适用范围分组。`sources` 的每项包含公开终址和可选证据说明。仅当额外提交了渠道学习字段时保存 `noteDigest`，用于判定重放，避免把整份学习数据复制进时间线。
 - `EventStory` 只存报道索引、前情 ID 和更正说明。事件拆分后的归属以当前索引为准。交稿先保存整期，之后更新事件索引。若后者失败，仍可根据已刊记录补齐缺失的索引。
 
 ## 5. `briefroom_library` · 阅读与个性化

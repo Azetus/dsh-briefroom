@@ -20,18 +20,16 @@ export interface EventCheck {
   runId:string
   checkedAt:number
   conditionIds:string[]
-  /** Snapshot in the same order as conditionIds. Older checks had no labels. */
-  conditionLabels?:string[]
+  /** Snapshot in the same order as conditionIds. */
+  conditionLabels:string[]
   /** Earlier assessment revised for these conditions in the same edition. */
   replaces?:string
   /** Compare submitted channel notes without copying source memory into the timeline. */
   noteDigest?:string
   kind:CheckKind
   summary:string
-  delta?:string
   unresolved?:string
-  sources:string[]
-  notes?:({href:string} & import('./sources.ts').EvidenceNote)[]
+  sources:({href:string} & import('./sources.ts').EvidenceNote)[]
   /** Only a material change can be pending. */
   pending:boolean
   /** Conditions still applicable after edits. Original conditionIds stay immutable. */
@@ -100,15 +98,15 @@ export interface EventResult {
   message:string
   event?:EventPreview
   events?:EventPreview[]
-  matches?:{id:string;name:string}[]
+  matches?:{eventId:string;name:string}[] | {followId:string;condition:string}[]
 }
 
 export interface EventCandidate {
   eventId:string
   name:string
   conditions:{
-    id:string;condition:string;milestone?:string
-    latest?:string;delta?:string;unresolved?:string
+    conditionId:string;condition:string;milestone?:string
+    latest?:string;unresolved?:string
     reported?:{storyId:string;summary:string}
   }[]
   /** Already checked in this edition. Returned separately on retry. */
@@ -116,9 +114,8 @@ export interface EventCandidate {
     checkId:string;conditionIds:string[];conditionLabels:string[];kind:CheckKind
     summary:string;changeId?:string
   }[]
-  /** A shared legacy result cannot be attributed to a specific condition. */
-  latest?:string
-  latestConditionIds?:string[]
+  /** A shared result cannot be attributed to a specific condition. */
+  shared?:{conditionIds:string[];latest?:string;unresolved?:string}[]
   lastStoryId?:string
   lastTitle?:string
 }
@@ -129,7 +126,6 @@ export interface EventPending {
   conditionIds?:string[]
   conditionLabels?:string[]
   summary:string
-  delta?:string
   unresolved?:string
   sources:string[]
   kind:CheckKind

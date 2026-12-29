@@ -489,11 +489,12 @@ test('单人重试沿用会话，但重新发现线索和取页后才能查询�
 
 test('记忆关闭后主编仍能凭已分配的待刊变化回查历史证据，历史不能代替当期读取',async t=>{
   const f=await setup(t)
-  const eventId=(await f.events.action({action:'add',name:'Upcoming release',condition:'Once released'})).event!.id
+  const {id:eventId,follows}=(await f.events.action({action:'add',name:'Upcoming release',condition:'Once released'})).event!
   const a=await f.start()
   a.web()
   const change=await f.room.checkEvent(a.session,a.runId,{
-    kind:'met',eventId,summary:'Available now',sources:[href],notes:[{href,channel,reading:'full',insight:citation.insight}],
+    eventId,results:[{conditionIds:[follows[0].id],kind:'met',summary:'Available now',
+      sources:[{href,channel,reading:'full',insight:citation.insight}]}],
   },signal)
   assert.ok(change.changeId)
   await a.finish('failed')
@@ -523,8 +524,8 @@ test('补核重放逐项去重，重试修订须重取页且只撤回对应核�
     await f.events.action({action:'add',name:'Release',condition})
   const {id:eventId,follows}=f.events.snapshot().events[0]
   const [date,price]=follows.map(({id},i)=>({
-    conditionId:id,kind:'progress',summary:i?'Price announced':'Date announced',sources:[href],
-    notes:[{href,channel,insight:i?'Price table':'Release date table'}],
+    conditionIds:[id],kind:'progress',summary:i?'Price announced':'Date announced',
+    sources:[{href,channel,insight:i?'Price table':'Release date table'}],
   }))
   const a=await f.start()
   a.web()
@@ -537,7 +538,7 @@ test('补核重放逐项去重，重试修订须重取页且只撤回对应核�
   const historical={action:'pending',eventId,changeId:first.changeId}
   assert.deepEqual(await b.research(historical),{historical:true,sources:[href]})
   const update={eventId,results:[{...date,replaces:first.changeId,kind:'unchanged',summary:'Not confirmed',
-    notes:[{href,channel,insight:'The date is a placeholder.'}]}]}
+    sources:[{href,channel,insight:'The date is a placeholder.'}]}]}
   await assert.rejects(f.room.checkEvent(b.session,b.runId,update,signal),/web_fetch/)
   b.web()
   assert.ok((await f.room.checkEvent(b.session,b.runId,update,signal)).ok)
@@ -559,15 +560,15 @@ test('本地成员先后带回材料，主编可先报未核实，按新证据�
   const [approval,price]=follows.map(f=>f.id)
   const a=await f.start()
   const submit=(results:object[])=>f.room.checkEvent(a.session,a.runId,{eventId,results},signal)
-  const initial=await submit([{conditionId:approval,kind:'failed',summary:'No official statement yet'}])
+  const initial=await submit([{conditionIds:[approval],kind:'failed',summary:'No official statement yet'}])
   assert(initial.checkId && !initial.changeId)
-  const decision={conditionId:approval,replaces:initial.checkId,kind:'met',summary:'Approved',sources:[href]}
+  const decision={conditionIds:[approval],replaces:initial.checkId,kind:'met',summary:'Approved',sources:[{href}]}
   await assert.rejects(submit([decision]),/web_fetch/)
   a.memberFetch()
   const approved=await submit([decision])
   assert(approved.changeId)
   a.memberFetch()
-  const increased=await submit([{conditionId:price,kind:'progress',summary:'Offer increased',sources:[href]}])
+  const increased=await submit([{conditionIds:[price],kind:'progress',summary:'Offer increased',sources:[{href}]}])
   assert(increased.changeId)
   await a.publish({eventId,changeId:increased.changeId})
   await assert.rejects(submit([{...decision,replaces:approved.checkId}]),/主编/)
@@ -577,10 +578,12 @@ test('本地成员先后带回材料，主编可先报未核实，按新证据�
 
 test('已排队的核查在实际写入前取消采编，不得记录结果',async t=>{
   const f=await setup(t)
-  const eventId=(await f.events.action({action:'add',name:'Release',condition:'Price'})).event!.id
+  const {id:eventId,follows}=(await f.events.action({action:'add',name:'Release',condition:'Price'})).event!
   const a=await f.start()
   a.web()
-  const queued=f.room.checkEvent(a.session,a.runId,{eventId,kind:'met',summary:'Available',sources:[href]},signal)
+  const queued=f.room.checkEvent(a.session,a.runId,{eventId,results:[{
+    conditionIds:[follows[0].id],kind:'met',summary:'Available',sources:[{href}],
+  }]},signal)
   await Promise.all([assert.rejects(queued,/主编/), f.room.cancel(a.attempt!)])
   await a.finish('cancelled')
   assert.deepEqual(f.events.snapshot().events[0].checks,[])

@@ -191,12 +191,11 @@ export function Tracker({storyId,jump}:{storyId?:string;jump?:(id:string)=>void}
             {superseded && <p className="br-help">{superseded}</p>}
             {retired && <p className="br-help">{retired}</p>}
             <p>{item.summary}</p>
-            {item.delta && item.delta!==item.summary && <p>{item.delta}</p>}
             {item.unresolved && <p>{t('reader.check.failed')} · {item.unresolved}</p>}
-            {item.sources.map((url,i)=>webLink(url)&&<Citation key={url} note={item.notes?.find(n=>n.href===url)}>
-              <a href={url} target="_blank" rel="noopener noreferrer">{t('reader.source',{n:i+1})}</a>
+            {item.sources.map((source,i)=>webLink(source.href)&&<Citation key={source.href} note={source}>
+              <a href={source.href} target="_blank" rel="noopener noreferrer">{t('reader.source',{n:i+1})}</a>
             </Citation>)}
-            {item.notes && hasUpstream(item.notes) && <p className="br-help">{t('reader.upstreamHint')}</p>}
+            {hasUpstream(item.sources) && <p className="br-help">{t('reader.upstreamHint')}</p>}
           </article>
         })}
       </> : <>

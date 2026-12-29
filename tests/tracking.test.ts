@@ -8,6 +8,7 @@ import { Newsroom } from '../src/host/newsroom.ts'
 import { editorPrompt,registerEditor } from '../src/host/editor.ts'
 import type { Table } from '../src/host/storage.ts'
 import type { EventSnapshot } from '../src/events.ts'
+import { defaults } from '../src/settings.ts'
 
 function table<T>():Table<T>{
   const map=new Map<string,T>()
@@ -16,6 +17,64 @@ function table<T>():Table<T>{
 const source={publisher:'研究团队',title:'原文',href:'https://example.org/report'}
 const story={topic:'科技',title:'计划开放',label:'计划',intro:'今天发布。',questions:['进度如何？','何时落地？'],details:['详情。'],sources:[source]}
 const signal=new AbortController().signal
+
+test('注册后的追踪与核查回执区分对象、实际保存和待刊，复杂字段只说明一次',async()=>{
+  const events=new EventService({global:{get:()=>({version:0,events:[]}),async set(){}},async close(){}})
+  type Tool={
+    name:string
+    execute(input:object,exec:object):Promise<unknown>
+    output:{render(args:object,value:unknown):{text:string}[]}
+  }
+  const tools=new Map<string,Tool>()
+  const registry={register(tool:Tool){tools.set(tool.name,tool)}}
+  const hooks=new Map<string,(...args:unknown[])=>unknown>()
+  const ctx={get:()=>registry,tools:registry,inject(){},on:(name:string,fn:(...args:unknown[])=>unknown)=>hooks.set(name,fn)}
+  registerTracking(ctx as unknown as Context,events,{
+    settingsRequest:()=> '查看追踪记录',
+    checkEvent:(_session:string,runId:string,data:unknown)=>events.check(runId,data),
+  } as unknown as Newsroom)
+  const agent={id:'reader',session:{id:'reader',header:{}}}
+  hooks.get('agent/inbox/claimed')!({agent,message:{source:{kind:'user',rpcId:'r'},content:[{type:'text',text:'查看追踪记录'}]}})
+  async function invoke(name:'follow'|'check',args:object) {
+    const tool=tools.get('briefroom_'+name)!
+    const exec={agent,signal,toolStep:{},name:tool.name,token:Symbol(),arguments:args}
+    if(name==='follow') await hooks.get('tools/pre-execute')!(exec,async()=>({kind:'allow'}))
+    const value=await tool.execute(args,exec)
+    const text=tool.output.render(args,value)[0].text
+    if(text.startsWith('Fields')) assert.deepEqual(JSON.parse(text.split('\n').at(-1)!),value)
+    return text
+  }
+  assert.match(await invoke('follow',{action:'list'}),/No tracked events.*version: 0/)
+  assert.match(await invoke('follow',{action:'get',eventId:'missing'}),/not_found/)
+  for(const condition of ['日期','售价','终端']) await events.action({action:'add',name:'游戏',condition})
+  const {id:eventId,follows}=events.snapshot().events[0]
+  const [date,price,platform]=follows.map(f=>f.id)
+  const runId='edition'
+  events.plan(runId,undefined,defaults)
+  const check=(...results:object[])=>invoke('check',{runId,eventId,results})
+  const failed={conditionIds:[date],kind:'failed',summary:'官方没有回应'}
+  assert.match(await check(failed),/Check saved.*Verification failed.*checkId.*No pending change/)
+  assert.match(await check(failed),/Already recorded/)
+  const shared={conditionIds:[price,platform],kind:'met',summary:'售价与平台已公布',
+    sources:[{href:source.href,reading:'partial',claims:[{supports:'平台',upstream:'https://studio.example/notice'}]}]}
+  assert.match(await check({...shared,sources:[]}),/No checks saved.*invalid/)
+  const batch=await check(failed,shared)
+  assert.match(batch,/results\[\]\.duplicate/)
+  assert.match(batch,/results\[\]\.changeId/)
+  assert.match(await check(shared),/Pending, not published/)
+  assert.match(await check({...shared,summary:'改价'}),/Current conflicting assessments/)
+  const list=await invoke('follow',{action:'list'})
+  assert.match(list,/events\[\]\.eventId/)
+  assert.match(list,/events\[\]\.follows\[\]\.followId/)
+  assert.match(list,/events\[\]\.checks\[\]\.sources\[\]\.claims\[\]\.upstream/)
+  assert.equal(list.split(shared.summary).length,2)
+  const detail=await invoke('follow',{action:'get',eventId})
+  assert.match(detail,/event\.checks\[\]\.checkId/)
+  assert.match(detail,/event\.follows\[\]\.latestCheckId/)
+  assert.doesNotMatch(detail,/noteDigest|查看追踪记录/)
+  await events.close()
+})
+
 test('跨会话零期刊追踪、首报、同一主编取页证明及事件与时间检索',async()=>{
   let state:EventSnapshot={version:0,events:[]}
   const events=new EventService({global:{get:()=>state,async set(next){state=next}},async close(){}})
@@ -54,9 +113,10 @@ test('跨会话零期刊追踪、首报、同一主编取页证明及事件与�
   const hints=room.personalize('editor',{runId:run,action:'review'})
   assert.match(JSON.stringify(hints),new RegExp('忽略收藏 .*'+pausedEvent.id))
   assert.doesNotMatch(prompt,/乙计划/)
-  const progress={eventId,kind:'met',summary:'开源了',sources:[source.href]}
+  const row={conditionIds:[added.event!.follows[0].id],kind:'met',summary:'开源了',sources:[{href:source.href}]}
+  const progress={eventId,results:[row]}
   await assert.rejects(room.checkEvent('other',run,progress,signal),/主编/)
-  await assert.rejects(room.checkEvent('editor',run,{...progress,sources:['https://example.org/unread']},signal),/web_fetch/)
+  await assert.rejects(room.checkEvent('editor',run,{eventId,results:[{...row,sources:[{href:'https://example.org/unread'}]}]},signal),/web_fetch/)
   const change=await room.checkEvent('editor',run,progress,signal)
   assert(change.changeId)
   await assert.rejects(call('publish',{runId:run,stories:[{...story,eventId,changeId:'invented'}]}),/待刊/)
@@ -101,16 +161,16 @@ test('真实注册的工具对每项结果核实当次取页；批次重放幂�
   assert.match(await started,/conditionId/)
   const call=async(name:string,args:object,origin?:string)=>tools.get('briefroom_'+name)!.execute(
     {runId,...args},{signal,agent:{session:{id:'editor',header:{origin}}}})
-  const results=follows.map(f=>({conditionId:f.id,kind:'met',summary:f.condition+'已发布',sources:[source.href]}))
+  const results=follows.map(f=>({conditionIds:[f.id],kind:'met',summary:f.condition+'已发布',sources:[{href:source.href}]}))
   await assert.rejects(call('check',{eventId,results},'subagent'),/主编/)
-  await assert.rejects(call('check',{eventId,results:[results[0],{...results[1],sources:['https://other.example/']}]}),/web_fetch/)
-  await assert.rejects(call('check',{eventId,kind:'progress',results}),/never both/)
+  await assert.rejects(call('check',{eventId,results:[results[0],{...results[1],sources:[{href:'https://other.example/'}]}]}),/web_fetch/)
+  await assert.rejects(call('check',{eventId,kind:'progress',results}),/Unrecognized key.*kind/)
   assert.equal(state.events[0].checks.length,0)
   const change=await call('check',{eventId,results}) as {results:{changeId:string}[]}
   assert.deepEqual(change,JSON.parse(JSON.stringify(change)))
   const changeIds=change.results.map(r=>r.changeId)
   assert.equal(new Set(changeIds).size,2)
-  await assert.rejects(call('check',{eventId,results:[results[0]],replaces:changeIds[0]}),/put replaces.*inside each item/)
+  await assert.rejects(call('check',{eventId,results:[results[0]],replaces:changeIds[0]}),/Unrecognized key.*replaces/)
   const replay=await call('check',{eventId,results}) as {duplicate:boolean}
   assert(replay.duplicate)
   assert.equal(state.events[0].checks.length,2)

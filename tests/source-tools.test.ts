@@ -33,12 +33,12 @@ function registeredTools() {
   return (name: string) => tools.get('briefroom_' + name)!
 }
 
-test('交稿、共享核查、分项核查都注明可选原链及文字归属', () => {
+test('交稿、共享核查和分项核查都注明可选原链及文字归属', () => {
   const tool = registeredTools()
   const publish = tool('publish')
   const citation = publish.parameters.properties.stories.items.properties.sources.items
   const check = tool('check').parameters.properties
-  for (const schema of [citation, check.notes.items, check.results.items.properties.notes.items]) {
+  for (const schema of [citation, check.results.items.properties.sources.items]) {
     assert(!schema.required?.includes('claims'))
     assert(!schema.required?.includes('supports'))
     for (const entry of [schema, schema.properties.claims.items]) {
@@ -64,17 +64,13 @@ test('核查指出原链的完整位置，纠错提示不回显输入', async ()
   const tool = registeredTools()
   const exec = { signal: new AbortController().signal, agent: { session: { id: 'editor', header: {} } } }
   const href = 'https://city.example/report'
-  const event = { eventId: 'event' }
-  const outcome = { kind: 'progress', summary: '搬迁期限待定', sources: [href] }
+  const outcome = { kind: 'progress', summary: '搬迁期限待定' }
   for (const upstream of ['白鹭通讯社', 'https://user:secret@city.example/', 'X'.repeat(4097), null]) {
     const note = { href, upstream, claims: [{ supports: '通知', upstream }] }
-    const row = { ...outcome, notes: [note] }
-    const inputs = [
-      ['check', { ...event, ...row }, 'notes[0]'],
-      ['check', { ...event, results: [{ ...row, conditionId: 'c1' }] }, 'results[0].notes[0]'],
-    ] as const
-    for (const [name, args, path] of inputs) {
-      await assert.rejects(async () => tool(name).execute({ runId: 'run', ...args }, exec), (e: Error) => {
+    const path = 'results[0].sources[0]'
+    for (const conditionIds of [['c1'], ['c1', 'c2']]) {
+      const results = [{ ...outcome, conditionIds, sources: [note] }]
+      await assert.rejects(async () => tool('check').execute({ runId: 'run', eventId: 'event', results }, exec), (e: Error) => {
         assert.ok(e.message.includes(path + '.upstream'))
         assert.ok(e.message.includes(path + '.claims[0].upstream'))
         assert.match(e.message, /supports/)

@@ -75,7 +75,7 @@ export function reviewData(ctx:Context,key:'follow'|'memory',{quote:_,action,...
 }
 
 interface UserTool {
-  render?:Render
+  render:Render
   name:string
   description:string
   schema:z.ZodObject
@@ -162,7 +162,7 @@ export function registerUserTool(ctx:Context,room:Pick<Newsroom,'settingsRequest
 
   host.tools.register({
     name,host:'independent',parameters,description,
-    output:toolOutput(config.render ?? ((_,value)=>JSON.stringify(value))),
+    output:toolOutput(config.render),
     async execute(input,exec) {
       const args=(input ?? {}) as InputArgs
       const request=admitted.get(exec.token)

@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { appliesTo, type EventCheck, type EventPending, type EventPlan, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
+import { appliesTo, type EventCandidate, type EventCheck, type EventPending, type EventPlan, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
 import type { SettingsFields } from '../settings.ts'
 import { containsScope } from '../topics.ts'
 import { normalized } from './event-actions.ts'
 import { annotated,citationNote } from './source-notes.ts'
+import { webKey } from './source-store.ts'
 
 const day=86_400_000
 const backoff=[1,3,7,14]
@@ -14,37 +15,21 @@ const conditionLimit=4
 const pendingLimit=4
 const reference=z.string().trim().min(1).max(256)
 const outcome=z.strictObject({
+  conditionIds:z.array(reference.describe('Condition ID from this event’s assignment.')).min(1).max(conditionLimit)
+    .describe('Exactly the conditions sharing this judgment. Use one ID for an individual result. Omit uninvestigated conditions.'),
   replaces:reference.optional().describe('To amend this edition’s current assessment, supply its checkId and a complete replacement including all applicable evidence.'),
-  notes:z.array(annotated).max(4).optional().describe('Optional channel and evidence notes for the same URLs as sources.'),
   kind:z.enum(['baseline','unchanged','repost','progress','met','correction','failed'])
-    .describe('Only progress, met (condition satisfied) and correction qualify as pending news. Distinguish a first baseline from unchanged facts, reposts or failed verification.'),
-  summary:z.string().trim().min(1).max(600).describe('Verified facts, or why verification failed. Omit research steps.'),
-  delta:z.string().trim().min(1).max(400).optional().describe('What changed relative to the last known facts, including reversals.'),
-  unresolved:z.string().trim().min(1).max(400).optional().describe('What is still unknown.'),
-  sources:z.array(z.url({protocol:/^https?$/}).max(4096).refine(href=>{
-    const url=URL.parse(href)
-    return url && /^https?:\/\//i.test(href) && !url.username && !url.password && !/[\s\\]/.test(href)
-  })).max(4).optional().describe('Include at least one final public URL successfully fetched via web_fetch this run unless kind is failed.'),
-})
-const shared=outcome.extend({
-  conditionIds:z.array(reference).min(1).max(conditionLimit).optional()
-    .describe('For a shared outcome only. Omit to cover all assigned conditions.'),
+    .describe('First baseline, unchanged facts, repost or failed verification. Only material progress, met conditions and corrections to published facts become pending.'),
+  summary:z.string().trim().min(1).max(600).describe('Verified state including changes or reversals since the last check, or why verification failed.'),
+  unresolved:z.string().trim().min(1).max(400).optional().describe('Outstanding questions for the next check.'),
+  sources:z.array(annotated.strict().describe('One public final URL and its optional evidence and channel details.')).max(4).optional()
+    .describe('Cite each body page fetched via web_fetch this attempt once. At least one unless kind is failed. Exclude title-only and blocked pages.'),
 })
 export const eventCheckSchema=z.strictObject({
-  ...shared.partial().shape,
-  eventId:reference,
-  results:z.array(outcome.extend({conditionId:reference})).min(1).max(conditionLimit).optional()
-    .describe('One result per investigated condition. Put replaces inside each revised result. Omit all top-level outcome fields and unchecked conditions.'),
-}).refine(data=>data.results
-  ? !Object.keys(shared.shape).some(key=>Object.hasOwn(data,key))
-  : !!data.kind && !!data.summary,
-{message:'Submit either results or a shared top-level outcome, never both. When using results, put replaces and all other assessment fields inside each item.'})
-
-export function checkOutcomes(input:z.infer<typeof eventCheckSchema>):z.infer<typeof shared>[] {
-  if (input.results) return input.results.map(({conditionId,...result})=>({...result,conditionIds:[conditionId]}))
-  const {eventId:_,results:__,...result}=input
-  return [shared.parse(result)]
-}
+  eventId:reference.describe('Event ID from this edition’s assigned checks.'),
+  results:z.array(outcome.describe('One assessment for one or more assigned conditions.')).min(1).max(conditionLimit)
+    .describe('Assessments to save together. Each investigated condition may occur only once per batch.'),
+})
 
 export type Slots=string|readonly string[]|undefined
 export function active(f:Follow,now:number,slotId:Slots) {
@@ -72,18 +57,36 @@ function evidenceKey(summary:string) {
   return normalized(summary).replace(/[\s。！.!；;]+$/u,'')
 }
 
-function context(event:NewsEvent,{id,condition,milestone}:Follow) {
-  const history=event.checks.filter(c=>c.conditionIds.length===1 && appliesTo(c,id))
-  const latest=history.find(c=>['baseline','progress','met','correction'].includes(c.kind))
-    ?? history.find(c=>c.kind==='unchanged')
-  const reported=history.find(c=>c.reportedStoryId)
-  const unresolved=history[0]?.unresolved
-  return {
-    id,condition,...(milestone && {milestone}),
-    ...(latest && {latest:latest.summary}),...(latest?.delta && {delta:latest.delta}),
-    ...(unresolved && {unresolved}),
-    ...(reported?.reportedStoryId && {reported:{storyId:reported.reportedStoryId,summary:reported.summary}}),
-  }
+function context(event:NewsEvent,remaining:Follow[]) {
+  // An edition may have several different joint assessments. Keep each one
+  // together, scoped to the conditions for which it is still current.
+  const shared=new Map<string,NonNullable<EventCandidate['shared']>[number]>()
+  const conditions=remaining.map(({id,condition,milestone})=>{
+    const history=event.checks.filter(c=>appliesTo(c,id))
+    const latest=history.find(c=>['baseline','progress','met','correction'].includes(c.kind))
+      ?? history.find(c=>c.kind==='unchanged')
+    const reported=history.find(c=>c.conditionIds.length===1 && c.reportedStoryId)
+    const last=history[0]
+    const facts:Pick<EventCandidate['conditions'][number],'latest'|'unresolved'>={}
+    function remember(check:EventCheck,key:'latest'|'unresolved',text:string) {
+      if(check.conditionIds.length===1) facts[key]=text
+      else {
+        // A later failed check can replace an open question for just one
+        // condition while the shared verified state still applies to all.
+        const groupId=check.id+':'+key
+        const group=shared.get(groupId) ?? {conditionIds:[] as string[],[key]:text}
+        group.conditionIds.push(id)
+        shared.set(groupId,group)
+      }
+    }
+    if(latest) remember(latest,'latest',latest.summary)
+    if(last?.unresolved || last?.kind==='failed') remember(last,'unresolved',last.unresolved ?? last.summary)
+    return {
+      conditionId:id,condition,...(milestone && {milestone}),...facts,
+      ...(reported?.reportedStoryId && {reported:{storyId:reported.reportedStoryId,summary:reported.summary}}),
+    }
+  })
+  return {conditions,...(shared.size && {shared:[...shared.values()]})}
 }
 
 export function publishable(event:NewsEvent,check:EventCheck,now:number,slots:Slots) {
@@ -124,20 +127,20 @@ function stillAssigned(event:NewsEvent,runId:string,before:Follow,now:number,slo
   return isDeepStrictEqual(follow,expected)
 }
 
-type Outcome=z.infer<typeof shared>
+type Outcome=z.infer<typeof outcome>
 
 function submission(row:Outcome) {
-  const notes=row.notes?.map(n=>citationNote.parse(n))
-  // Only the extra learning fields need a digest. Older citation-only
-  // assessments can still be compared without knowing these fields.
-  const extra=notes?.length && !isDeepStrictEqual(row.notes,notes)
+  // Keep channel learning data out of the timeline without treating changes
+  // to it as an identical retry. Reordering pages is not a revision.
+  const submitted=row.sources ?? []
+  const sources=submitted.map(n=>citationNote.parse(n))
+  const extra=!isDeepStrictEqual(submitted,sources)
   return {
     kind:row.kind,summary:row.summary,
     ...(row.replaces && {replaces:row.replaces}),
-    ...(row.delta && {delta:row.delta}),...(row.unresolved && {unresolved:row.unresolved}),
-    sources:[...new Set(row.sources ?? [])],
-    ...(notes?.length && {notes}),
-    ...(extra && {noteDigest:createHash('sha256').update(JSON.stringify(row.notes!.toSorted(byHref))).digest('hex')}),
+    ...(row.unresolved && {unresolved:row.unresolved}),
+    sources,
+    ...(extra && {noteDigest:createHash('sha256').update(JSON.stringify(submitted.toSorted(byHref))).digest('hex')}),
   }
 }
 
@@ -147,10 +150,9 @@ function byHref(a:{href:string},b:{href:string}) {
 
 function identical(check:EventCheck,ids:string[],data:ReturnType<typeof submission>) {
   return check.kind===data.kind && check.summary===data.summary && check.replaces===data.replaces &&
-    check.delta===data.delta && check.unresolved===data.unresolved &&
+    check.unresolved===data.unresolved && check.noteDigest===data.noteDigest &&
     isDeepStrictEqual(check.conditionIds.toSorted(),ids.toSorted()) &&
-    isDeepStrictEqual(check.sources.toSorted(),data.sources.toSorted()) &&
-    check.noteDigest===data.noteDigest && isDeepStrictEqual(check.notes?.toSorted(byHref),data.notes?.toSorted(byHref))
+    isDeepStrictEqual(check.sources.toSorted(byHref),data.sources.toSorted(byHref))
 }
 
 export interface CheckResult {
@@ -253,7 +255,7 @@ export class EventPlanner {
         if (conditions?.length) candidates.push({event,conditions,score:0})
         continue
       }
-      if (done) continue // legacy edition without a pre-check scheduling snapshot
+      if (done) continue // a superseded edition cannot receive a new assignment
       const conditions=enabled.filter(f=>f.nextAt<=now)
         .sort((a,b)=>urgency(b,now)-urgency(a,now) || a.nextAt-b.nextAt).slice(0,conditionLimit)
       if (!conditions.length) continue
@@ -278,14 +280,11 @@ export class EventPlanner {
           ...(c.pending && {changeId:c.id})}] : []
       })
       const remaining=conditions.filter(f=>!recorded.some(c=>c.conditionIds.includes(f.id)))
-      const latest=event.checks.find(c=>c.conditionIds.length>1 && remaining.some(f=>appliesTo(c,f.id))
-        && ['baseline','progress','met','correction'].includes(c.kind))
       const last=event.stories[0]
       return {
         eventId:event.id,name:event.name,
-        conditions:remaining.map(f=>context(event,f)),
+        ...context(event,remaining),
         ...(recorded.length && {recorded}),
-        ...(latest && {latest:latest.summary,latestConditionIds:remaining.filter(f=>appliesTo(latest,f.id)).map(f=>f.id)}),
         ...(last && {lastStoryId:last.storyId,lastTitle:last.title}),
       }
     })
@@ -294,8 +293,8 @@ export class EventPlanner {
         return {
           eventId:event.id,name:event.name,changeId:check.id,kind:check.kind,
           conditionIds:applicable.map(f=>f.id),conditionLabels:applicable.map(f=>f.condition),
-          summary:check.summary,sources:[...check.sources],
-          ...(check.delta && {delta:check.delta}),...(check.unresolved && {unresolved:check.unresolved}),
+          summary:check.summary,sources:check.sources.map(source=>source.href),
+          ...(check.unresolved && {unresolved:check.unresolved}),
           ...(event.stories.length && {previousId:event.stories[0].storyId}),
         }
       })}
@@ -316,23 +315,23 @@ export class EventPlanner {
     const reserved=state.assignment?.runId===runId
       ? state.assignment.events.find(e=>e.eventId===event.id)?.conditions : undefined
     const assigned=proposed ?? reserved
-    if (!proposed && !prior.length) return invalid('此事件不在本期核查清单内。')
+    if (!assigned) return invalid('此事件不在本期核查清单内。')
     const checks:EventCheck[]=[]
     const replayed=new Set<EventCheck>()
     const checked=new Set<string>()
     let similar=false
-    for (const row of checkOutcomes(data)) {
+    for (const row of data.results) {
       // On restart an identical replay may arrive before the next plan is
       // rendered. A new write still requires the live assignment below.
-      const ids=row.conditionIds ?? assigned?.map(f=>f.id) ?? prior.flatMap(c=>c.pendingFor ?? c.conditionIds)
+      const ids=row.conditionIds
       const conditions=event.follows.filter(f=>ids.includes(f.id))
       if (!ids.length || conditions.length!==ids.length || ids.some(id=>checked.has(id))) return invalid('追踪条件重复或不存在。')
       for (const id of ids) checked.add(id)
       if (row.kind!=='failed' && !row.sources?.length) return invalid('核实结果需要公开来源。无法核实时请提交 failed。')
-      if (row.notes && new Set(row.notes.map(n=>n.href)).size!==row.notes.length) {
+      if (row.sources && new Set(row.sources.map(n=>webKey(n.href))).size!==row.sources.length) {
         return invalid('同一条件的同一来源请合并标注。')
       }
-      if (row.notes?.some(n=>!row.sources?.includes(n.href) || n.reading==='title' || n.reading==='blocked')) {
+      if (row.sources?.some(n=>n.reading==='title' || n.reading==='blocked')) {
         return invalid('只标注本次已核实的正文来源。')
       }
       if (row.kind==='correction' && !event.stories.length) return invalid('此事件尚无可回链的旧报道。')
@@ -342,8 +341,6 @@ export class EventPlanner {
       const replay=old && identical(old,ids,facts) && ids.every(id=>appliesTo(old,id))
       const offered=selection?.plan.checks.some(c=>c.eventId===event.id)
       const eligible=conditions.every(f=>{
-        // Older editions have no saved baseline. Never infer one for a write.
-        if (!assigned) return replay && active(f,now,selection?.slots)
         const before=assigned.find(p=>p.id===f.id)
         return before && stillAssigned(event,runId,before,now,selection?.slots)
       })

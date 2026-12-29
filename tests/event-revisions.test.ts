@@ -7,8 +7,8 @@ import { issues } from './fixtures.ts'
 import { defaults } from '../src/settings.ts'
 
 const day=86_400_000
-const sources=['https://news.example.org/announcement']
-const more='https://news.example.org/doc'
+const sources=[{href:'https://news.example.org/announcement'}]
+const more={href:'https://news.example.org/doc'}
 
 async function fixture() {
   let data:EventSnapshot={version:0,events:[]}
@@ -23,7 +23,7 @@ async function fixture() {
   }
   const {id:eventId,follows}=service.snapshot().events[0]
   const [date,language,platform,price,other]=follows.map(f=>f.id)
-  const check=(conditionId:string,summary:string,kind='met')=>({conditionId,kind,summary,sources})
+  const check=(conditionId:string,summary:string,kind='met')=>({conditionIds:[conditionId],kind,summary,sources})
   const first=check(date,'九月发行')
   const second=check(language,'中文已确认')
   return {service,clock,open,eventId,date,language,platform,price,other,check,first,second}
@@ -43,10 +43,10 @@ test('晚到的同事件条件独立保存，重放原条件与新增条件可�
   assert.deepEqual(s.snapshot().events[0].follows[0],before.follows[0])
   const next=open()
   const plan=next.plan('r',undefined,defaults)
-  assert.deepEqual(plan.checks[0].conditions.map(f=>f.id),before.follows.slice(2,4).map(f=>f.id))
+  assert.deepEqual(plan.checks[0].conditions.map(f=>f.conditionId),before.follows.slice(2,4).map(f=>f.id))
   assert.deepEqual(plan.checks[0].recorded?.map(c=>c.conditionIds[0]).sort(),[date,language].sort())
   assert(!(await next.check('r',{eventId,results:[check(other,'不得扩容')]})).ok)
-  const result=await next.check('r',{eventId,results:[{conditionId:platform,kind:'failed',summary:'待核实'}]})
+  const result=await next.check('r',{eventId,results:[{conditionIds:[platform],kind:'failed',summary:'待核实'}]})
   assert(result.results?.[0].checkId)
   assert.equal(result.results[0].changeId,undefined)
   assert.equal(next.snapshot().events[0].checks.length,3)
@@ -56,11 +56,11 @@ test('晚到的同事件条件独立保存，重放原条件与新增条件可�
 test('不同结论、来源或渠道注解不能冒充重放，批内冲突不产生部分写入',async()=>{
   const {service:s,eventId,first,second}=await fixture()
   s.plan('r',undefined,defaults)
-  const note={href:sources[0],insight:'原始公告'}
-  const row={...first,notes:[note]}
+  const note={...sources[0],insight:'原始公告'}
+  const row={...first,sources:[note]}
   const saved=await s.check('r',{eventId,results:[row]})
   const before=s.snapshot()
-  for(const patch of [{summary:'延期'},{sources:[...sources,more]},{notes:[{...note,insight:'二手转述'}]}]) {
+  for(const patch of [{summary:'延期'},{sources:[...sources,more]},{sources:[{...note,insight:'二手转述'}]}]) {
     const result=await s.check('r',{eventId,results:[second,{...row,...patch}]})
     assert(!result.ok)
     assert.equal(result.status,'conflict')
@@ -87,7 +87,7 @@ test('分派先于核查持久化，重启后不扩充名额或悄悄采用读�
   const after=open()
   const plan=after.plan('r',undefined,defaults)
   assert.equal(plan.checks.length,3)
-  assert(!plan.checks[0].conditions.some(c=>c.id===date || c.id===other))
+  assert(!plan.checks[0].conditions.some(c=>c.conditionId===date || c.conditionId===other))
   assert(!(await after.check('r',{eventId,results:[first]})).ok)
   assert((await after.check('r',{eventId,results:[second]})).ok)
 })
@@ -98,7 +98,7 @@ test('失败、确定、补证再撤回按原始退避重算一次，保存完�
   await s.check('earlier',{eventId,results:[check(date,'仍未公布','unchanged')]})
   clock.now+=day
   s.plan('r',undefined,defaults)
-  const failed=await s.check('r',{eventId,results:[{conditionId:date,kind:'failed',summary:'暂时无法读取'}]})
+  const failed=await s.check('r',{eventId,results:[{conditionIds:[date],kind:'failed',summary:'暂时无法读取'}]})
   assert(failed.checkId && !failed.changeId)
   assert.equal(s.snapshot().events[0].follows[0].nextAt,clock.now+day/4)
   const met={...first,replaces:failed.checkId}
@@ -140,7 +140,7 @@ test('共享进展可以按条件修订，另一项原结论、待刊和调度�
   const {service:s,open,clock,eventId,date,language,first,second}=await fixture()
   await s.action({action:'update',followId:language,priority:'high'})
   s.plan('r',undefined,defaults)
-  const original=await s.check('r',{eventId,conditionIds:[date,language],kind:'progress',summary:'官方预告',sources})
+  const original=await s.check('r',{eventId,results:[{conditionIds:[date,language],kind:'progress',summary:'官方预告',sources}]})
   const before=s.snapshot().events[0].follows[1]
   const revised=await s.check('r',{eventId,results:[{...first,replaces:original.checkId}]})
   assert(revised.changeId)
@@ -152,8 +152,8 @@ test('共享进展可以按条件修订，另一项原结论、待刊和调度�
   assert(again.hasCheck(eventId,'r',original.checkId))
   clock.now+=day
   const next=open().plan('next',undefined,defaults).checks[0]
-  assert.deepEqual(next.latestConditionIds,[language])
-  assert.equal(next.conditions.find(c=>c.id===date)?.latest,first.summary)
+  assert.deepEqual(next.shared,[{conditionIds:[language],latest:'官方预告'}])
+  assert.equal(next.conditions.find(c=>c.conditionId===date)?.latest,first.summary)
   const last=await again.check('r',{eventId,results:[{...second,replaces:original.checkId}]})
   assert(last.ok)
   assert(!again.hasCheck(eventId,'r',original.checkId))
@@ -161,20 +161,31 @@ test('共享进展可以按条件修订，另一项原结论、待刊和调度�
   assert.deepEqual(again.snapshot().events[0].checks[2].conditionIds,[date,language])
 })
 
-test('旧数据没有原分派时保留既有 ID 和可比较的回执，不能猜测修订前的调度',async()=>{
-  const {service:s,clock,eventId,first}=await fixture()
-  s.plan('legacy',undefined,defaults)
-  const row={...first,notes:[{href:sources[0],reading:'full'}]}
-  const saved=await s.check('legacy',{eventId,results:[row]})
-  const legacy=s.snapshot()
-  const old=new EventService({global:{get:()=>legacy,async set(){assert.fail('旧分派不可重写')}},async close(){}},()=>clock.now)
-  assert.deepEqual(old.plan('legacy',undefined,defaults).checks,[])
-  const same=await old.check('legacy',{eventId,results:[row]})
-  assert(same.duplicate && same.checkId===saved.checkId)
-  const extra={...row,notes:[{...row.notes[0],insight:'用另一种语言核实'}]}
-  assert(!(await old.check('legacy',{eventId,results:[extra]})).ok)
-  assert(!(await old.check('legacy',{eventId,results:[{...row,replaces:saved.checkId}]})).ok)
-  assert.deepEqual(old.snapshot(),legacy)
+test('不同共同结论分别保留，后续失败只更新受影响条件的未决问题，不抹去可靠事实',async()=>{
+  const {service:s,clock,eventId,date,language,platform,price,other}=await fixture()
+  await s.action({action:'pause',followId:other})
+  s.plan('a',undefined,defaults)
+  const grouped=await s.check('a',{eventId,results:[
+    {kind:'baseline',conditionIds:[date,language],summary:'九月发售并支持中文',unresolved:'各地差异',sources},
+    {kind:'baseline',conditionIds:[platform,price],summary:'掌机版定价 50 元',sources},
+  ]})
+  assert(grouped.ok)
+  clock.now+=day
+  s.plan('b',undefined,defaults)
+  const failed=await s.check('b',{eventId,results:[
+    {kind:'failed',conditionIds:[date],summary:'公告不可读',unresolved:'各地解锁时间'},
+  ]})
+  assert(failed.ok)
+  clock.now+=day/4
+  const next=s.plan('c',undefined,defaults).checks[0]
+  assert.deepEqual(next.shared,[
+    {conditionIds:[date,language],latest:'九月发售并支持中文'},
+    {conditionIds:[language],unresolved:'各地差异'},
+    {conditionIds:[platform,price],latest:'掌机版定价 50 元'},
+  ])
+  assert.equal(next.conditions.find(c=>c.conditionId===date)?.unresolved,'各地解锁时间')
+  assert.equal(next.conditions.find(c=>c.conditionId===language)?.unresolved,undefined)
+  assert(next.conditions.every(c=>!c.latest))
 })
 
 test('审批从无变化修订到达成再撤回，里程碑和退避只按最终有效结果计算',async()=>{
@@ -199,7 +210,7 @@ test('审批从无变化修订到达成再撤回，里程碑和退避只按最�
 test('单批拆开共享判断，冲突、越权、并发旧版本或用户改期不会覆盖当前记录',async()=>{
   const {service:s,eventId,date,language,first,second}=await fixture()
   s.plan('r',undefined,defaults)
-  const original=await s.check('r',{eventId,conditionIds:[date,language],kind:'progress',summary:'预告',sources})
+  const original=await s.check('r',{eventId,results:[{conditionIds:[date,language],kind:'progress',summary:'预告',sources}]})
   const row={...first,replaces:original.checkId}
   const update={eventId,results:[row,{...second,replaces:original.checkId}]}
   const snapshot=s.snapshot()

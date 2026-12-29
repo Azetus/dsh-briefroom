@@ -3,7 +3,7 @@ import type { Translate } from './dictionaries.ts'
 
 function labels(check:EventCheck,ids:string[],prefix?:string) {
   if (!ids.length) return ''
-  const names=check.conditionLabels?.filter((_,i)=>ids.includes(check.conditionIds[i])) ?? []
+  const names=check.conditionLabels.filter((_,i)=>ids.includes(check.conditionIds[i]))
   return [prefix,...names].filter(Boolean).join(' · ')
 }
 
@@ -15,7 +15,7 @@ function applicable(check:EventCheck,t:Translate) {
 export function checkSummary(check:EventCheck,multiple:boolean,t:Translate) {
   // A shared summary can still mention a finding that no longer applies.
   if (check.pendingFor && check.pendingFor.length<check.conditionIds.length) return applicable(check,t)
-  return multiple && check.conditionLabels?.length===1 ? check.conditionLabels[0]+' · '+check.summary : check.summary
+  return multiple && check.conditionLabels.length===1 ? check.conditionLabels[0]+' · '+check.summary : check.summary
 }
 
 export function checkHistory(checks:EventCheck[],t:Translate) {

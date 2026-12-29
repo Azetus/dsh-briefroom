@@ -316,7 +316,7 @@ test('单人和团队采编不按篇幅分配调查次数，保留用户及本�
 })
 
 test('追踪清单和待刊变化不追加次数，核查与独立进展仍可共享证据',()=>{
-  const checks=[{eventId:'a',name:'Game',conditions:[{id:'date',condition:'Release'},{id:'price',condition:'Cost'}]}]
+  const checks=[{eventId:'a',name:'Game',conditions:[{conditionId:'date',condition:'Release'},{conditionId:'price',condition:'Cost'}]}]
   const pending=[{eventId:'b',name:'Platform',changeId:'offer',kind:'progress' as const,summary:'Bid',sources:[]}]
   for(const plan of [{checks,pending:[]},{checks:[],pending},{checks,pending}]) {
     const prompt=trackingPrompt(plan)

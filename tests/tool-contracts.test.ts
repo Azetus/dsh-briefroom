@@ -11,6 +11,8 @@ import type { LibraryService } from '../src/host/library.ts'
 import { registerResearch } from '../src/host/source-query.ts'
 import { registerSourceManagement } from '../src/host/source-management.ts'
 import type { SourceStore } from '../src/host/source-store.ts'
+import { registerTracking } from '../src/host/tracking.ts'
+import type { EventService } from '../src/host/events.ts'
 import { receipt } from '../src/host/receipt.ts'
 
 interface Schema {
@@ -37,6 +39,7 @@ function registered() {
   registerPersonalization(ctx,room)
   registerResearch(ctx,room)
   registerSourceManagement(ctx,{} as SourceStore,room,()=>assert.fail())
+  registerTracking(ctx,{} as EventService,room)
   return tools
 }
 
@@ -49,7 +52,7 @@ test('注册后的所有工具参数、数组元素、嵌套字段均提供英�
     for(const branch of schema.anyOf ?? schema.oneOf ?? schema.allOf ?? []) inspect(branch,path,false)
   }
   const tools=registered()
-  assert.equal(tools.size,8)
+  assert.equal(tools.size,10)
   for(const [name,tool] of tools) inspect(tool.parameters,name,false)
   assert.deepEqual(missing,[])
 })

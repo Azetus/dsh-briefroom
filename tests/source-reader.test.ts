@@ -53,15 +53,14 @@ test('追踪核查按实际来源保存主张与阅读范围，重启时不依�
     {supports:'厂商预计销量',roles:['relay'],upstream:'https://studio.example/report'},
   ]}
   const record=(citation:unknown)=>service.check('run',{
-    eventId:event.id,kind:'met',summary:'已确定发售日',sources:[href],notes:[citation],
+    eventId:event.id,results:[{conditionIds:[event.follows[0].id],kind:'met',summary:'已确定发售日',sources:[citation]}],
   })
   assert.equal((await record({...note,reading:'title'})).ok,false)
-  assert.equal((await record({...note,href:'https://other.example/'})).ok,false)
+  assert.equal((await record({...note,href:'https://user:secret@other.example/'})).ok,false)
   assert.equal((await record({...note,insight:'internal'})).ok,true)
   await service.close()
   const reopened=open()
   const check=(await reopened.action({action:'get',eventId:event.id})).event!.checks[0]
-  assert.deepEqual(check.notes,[note])
-  assert.deepEqual(check.sources,[href])
+  assert.deepEqual(check.sources,[note])
   await reopened.close()
 })

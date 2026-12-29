@@ -8,7 +8,6 @@ import { EditionControl } from './edition-control.ts'
 import { publicationSchema } from './storage.ts'
 import type { Storage } from './storage.ts'
 import { eventCheckSchema, type EventService } from './events.ts'
-import { checkOutcomes } from './event-plan.ts'
 import { trackingPrompt } from './tracking-prompt.ts'
 import type { LibraryService } from './library.ts'
 import { observePrompt,reviewPrompt,type PersonalizationInput } from './personalization.ts'
@@ -196,18 +195,17 @@ export class Newsroom {
     }
     const events=verify()
     const check=eventCheckSchema.parse(input)
-    const outcomes=checkOutcomes(check)
-    if (outcomes.some(row=>row.sources?.some(href=>!this.fetched.has(evidenceKey(href))))) {
+    if (check.results.some(row=>row.sources?.some(({href})=>!this.fetched.has(evidenceKey(href))))) {
       throw new Error('查证只接受本期主编或成员用 web_fetch 成功读取的公开终址。')
     }
     const attempt=this.sourceAttempt
     const result=await events.check(runId,check,signal,verify)
     if(result.ok && !result.duplicate) {
-      for (const [index,row] of outcomes.entries()) {
+      for (const [index,row] of check.results.entries()) {
         const recorded=result.results?.[index]
         if (!recorded || recorded.duplicate || row.kind==='failed') continue
-        attempt?.note((row.sources ?? []).map(href=>({
-          ...row.notes?.find(n=>n.href===href),href,eventId:check.eventId,checkId:recorded.checkId,title:row.summary,
+        attempt?.note((row.sources ?? []).map(source=>({
+          ...source,eventId:check.eventId,checkId:recorded.checkId,title:row.summary,
         })))
       }
     }

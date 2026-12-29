@@ -23,7 +23,7 @@
 
 - 下文的类型块是接口说明。`?` 表示字段可省略，`|` 表示可选类型或字面量，`&` 合并对象字段，`T[]` 是数组，`[T, T]` 是固定长度的二元组。`Partial` 将属性改为可选，`Omit` 去掉指定键，`Exclude` 去掉指定取值。`null` 只在显式列出时可用。条件必填、互斥和数量限制见各动作说明。
 - ID 均按字符串原样传递。即使取值相同，也按对象类型和当前动作解释。数值时间戳为 Unix 毫秒，区间、日期字符串和时段另行说明。`version` 仅属于对应的配置、索引或记录，不能跨工具套用。
-- 每节“回执”描述执行成功返回给 DSH 的值，包括业务上未保存或需重试的分支。`output.schema` 接受对象。[模型回执](../src/host/receipt.ts)在 `output.render` 中单独呈现。采编、检索和设置工具的简单确认、无匹配或单一错误用短句说明。复杂回执由实际返回路径、类型、释义和一份 JSON 组成，整个数组共用字段说明。省略表示未提供，空数组表示没有条目，`false` 表示明确否定，`null` 的含义见各字段。权限拒绝、取消、输入校验或执行异常还可能直接走 DSH 工具错误通道，没有统一的错误对象。字段能否省略需结合实际动作判断。
+- 每节“回执”描述执行成功返回给 DSH 的值，包括业务上未保存或需重试的分支。`output.schema` 接受对象。[模型回执](../src/host/receipt.ts)在 `output.render` 中单独呈现。简单确认、无匹配或单一错误用短句说明。复杂回执由实际返回路径、类型、释义和一份 JSON 组成，整个数组共用字段说明。省略表示未提供，空数组表示没有条目，`false` 表示明确否定，`null` 的含义见各字段。权限拒绝、取消、输入校验或执行异常还可能直接走 DSH 工具错误通道，没有统一的错误对象。字段能否省略需结合实际动作判断。
 - [读者管理工具](../src/host/user-tool.ts) 共用授权规则，适用于 `settings`、`follow`、`source_memory`、`memory` 四个后缀。`list` 和 `get` 只读。其余动作要求本轮读者指令 `quote: string`（1–4000 字符），同时提交对应的最新 `version`。原生会话使用当前用户消息，简报追问使用原始问题。计划模式不可写，子代理、自动采编与自动归纳指令不能授权管理操作。
 - `quote` 应逐字复制完整指令。无法匹配时拒绝，部分摘录、已接收其他工具结果（本工具与 `skill` 除外）或命中各工具确认条件时需要额外审批。执行前复查本轮请求，过期授权不可沿用。自动归纳期间用户主动插入的指令仍按读者请求处理。见 [会话判定](../src/host/newsroom.ts#L268)。
 
@@ -315,7 +315,7 @@ type FollowInput = {
 ```ts
 type CheckKind = 'baseline' | 'unchanged' | 'repost' | 'progress' | 'met' | 'correction' | 'failed'
 type CheckPreview = {
-  id: string
+  checkId: string
   checkedAt: number
   kind: CheckKind
   summary: string
@@ -323,7 +323,7 @@ type CheckPreview = {
   sharedConditionIds?: string[]
 }
 type FollowPreview = {
-  id: string
+  followId: string
   condition: string
   status: 'active' | 'paused' | 'stopped'
   priority: 'normal' | 'high'
@@ -336,32 +336,31 @@ type FollowPreview = {
   lastCheckedAt?: number
   unchangedCount: number
   pendingCount: number
-  latestCheck?: CheckPreview
-  latestPending?: CheckPreview
+  latestCheckId?: string
+  latestPendingId?: string
 }
 type CheckEntry = {
-  id: string
+  checkId: string
   runId: string
   checkedAt: number
   conditionIds: string[]
-  conditionLabels?: string[]
+  conditionLabels: string[]
   replaces?: string
   kind: CheckKind
   summary: string
-  delta?: string
   unresolved?: string
-  sources: string[]
-  notes?: (EvidenceNote & { href: string })[]
+  sources: (EvidenceNote & { href: string })[]
   pending: boolean
   pendingFor?: string[]
   reportedStoryId?: string
 }
 type EventPreview = {
-  id: string
+  eventId: string
   name: string
   aliases: string[]
   follows: FollowPreview[]
   checks: CheckEntry[]
+  previews?: CheckPreview[]
   stories: {
     storyId: string
     issueId: string
@@ -379,13 +378,15 @@ type FollowResult = {
   version: number
   event?: EventPreview
   events?: EventPreview[]
-  matches?: { id: string; name: string }[]
+  matches?: { eventId: string; name: string }[] | { followId: string; condition: string }[]
 }
 ```
 
-`list` 返回 `events`，`get` 和成功写入返回 `event`。`ambiguous` 中的 `matches[].id` 可能是事件或追踪条件 ID，`name` 对应事件名或条件文本。参数解析失败、时段不存在或写入缺版本时可直接抛出工具错误。
+`list` 返回 `events`，`get` 和成功写入返回 `event`。`ambiguous` 的 `matches` 列出候选事件或条件，由读者确认。空页和无候选的拒绝直接用短句说明结果与版本，其余回执附字段说明和 JSON。参数解析失败、时段不存在或写入缺版本时可直接抛出工具错误。
 
-`event.id`、`follows[].id`、`checks[].id` 分别为事件、追踪条件与核查记录 ID。`pendingCount` 是条件关联的待刊数。`latestCheck` 为最新有效核查，若最新待刊记录与它不同，另返 `latestPending`。`conditionLabels` 是原条件文字快照，`pendingFor` 为修改后仍适用的条件子集，`reportedStoryId` 关联实际刊登的报道。列表、详情、普通写回分别取最近 1、8、6 条报道和有效核查，核查会补齐末端同一期的记录。`split` 返回拆出的新事件。
+`eventId`、`followId`、`checkId` 分别为事件、追踪条件与核查记录 ID。`pendingCount` 是条件关联的待刊数。`latestCheckId` 指向最新有效核查，若最新待刊记录与它不同，另返 `latestPendingId`。两者优先指向 `checks`，窗口外的核查在 `previews` 中给出至多 140 码点的摘要。共用核查只返回一份。列表、详情、普通写回分别取最近 1、8、6 条报道和有效核查，核查会补齐末端同一期的记录。`split` 返回拆出的新事件。
+
+`conditionIds` 和 `conditionLabels` 是原条件 ID 和文字快照，`pendingFor` 为修改后仍适用的条件子集，省略时全部适用。`reportedStoryId` 关联实际刊登的报道。核查来源只含公开证据，渠道学习字段及内部摘要散列不进入回执。
 
 ## `briefroom_check`
 
@@ -395,25 +396,21 @@ type FollowResult = {
 
 ```ts
 type CheckOutcome = {
+  conditionIds: string[]
   kind: CheckKind
   summary: string
-  delta?: string
   unresolved?: string
-  sources?: string[]
-  notes?: AnnotatedLink[]
+  sources?: AnnotatedLink[]
   replaces?: string
 }
-type CheckInput = { runId: string; eventId: string } & (
-  | { results: (CheckOutcome & { conditionId: string })[] }
-  | (CheckOutcome & { conditionIds?: string[] })
-)
+type CheckInput = { runId: string; eventId: string; results: CheckOutcome[] }
 ```
 
-`runId` 为本期采编 ID，`eventId` 为受派事件 ID。逐条件核查用 `results`，每项的 `conditionId` 指向一条受派条件。共用结论时在顶层填写核查字段，`conditionIds` 省略即覆盖所有受派条件。两种形态互斥，显式条件列表各限 1–4 项，同批条件不可重复。没有调查的条件应省略。
+`runId` 为本期采编 ID，`eventId` 为受派事件 ID。`results` 与各项的 `conditionIds` 均限 1–4 项。每条判断明确列出适用的受派条件 ID，单项填一个，共用结论填多个。同批条件不可重复，没有调查的条件应省略。采编清单中的 `conditionId` 与管理回执中的 `followId` 指向同一个条件。
 
-`baseline` 建立基线，`unchanged` 无变化，`repost` 为重复报道，`failed` 表示无法核实。仅 `progress`、`met`、`correction` 分别作为新进展、满足条件、更正进入待刊。更正要求事件有旧刊。`summary` 为核实事实或失败原因，最多 600 字符。`delta` 为变化，`unresolved` 为未决问题，各最多 400 字符。修订时用 `replaces` 指向本期当前 `checkId`，提交包含证据在内的完整替代判断。
+`baseline` 建立基线，`unchanged` 无变化，`repost` 为重复报道，`failed` 表示无法核实。仅 `progress`、`met`、`correction` 分别作为新进展、满足条件、更正进入待刊。更正要求事件有旧刊。`summary` 用最多 600 字符说明核实事实及变化或失败原因，`unresolved` 用最多 400 字符说明未决问题。修订时用 `replaces` 指向本期当前 `checkId`，只列出本次修订涉及的条件，并提交包含证据在内的完整替代判断。
 
-`sources` 和 `notes` 各至多 4 项，除 `failed` 外至少一条来源。提交的 URL 必须是本次采编中主编或成员成功取页的公开终址。注释的 `href` 必须出现在对应 `sources` 中且不能重复，`reading` 不接受 `title` 或 `blocked`。
+`sources` 至多 4 项，除 `failed` 外至少一条来源。每项的 `href` 必须是本次采编尝试中主编或成员成功取页的公开终址，同页的说明写在同一项。忽略片段后的地址不可重复，`reading` 不接受 `title` 或 `blocked`。
 
 **回执**
 
@@ -437,7 +434,7 @@ type CheckResult = {
 
 成功时 `results` 对应各项已记录判断。单项 `status` 为该项 `kind`，顶层重复给出相应 ID，多项为 `recorded`。`ok: true` 且 `status: 'failed'` 表示已记下无法核实的结论。`checkId` 用于修订，待刊时同一 ID 还以 `changeId` 返回，供实际报道认领。完全重复提交时顶层标记 `duplicate: true`，部分重复时仅标记相应子项。相同摘要提示附在 `message` 中。
 
-`invalid` 表示核查对象、条件或证据不符合要求。`conflict` 返回冲突涉及的当前记录，可能带顶层 ID，本批未保存。会话越权、输入结构不符或缺少对应取页凭据时可直接抛出工具错误。
+`invalid` 表示核查对象、条件或证据不符合要求。`conflict` 返回冲突涉及的当前记录，可能带顶层 ID，本批未保存。模型收到的单项成功及无记录拒绝回执为自然语言，多项结果与带记录的冲突为字段说明和 JSON。会话越权、输入结构不符或缺少对应取页凭据时可直接抛出工具错误。
 
 ## `briefroom_sources`
 
