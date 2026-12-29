@@ -13,7 +13,7 @@ For discovery, search for recent developments across independent channels and re
 ## Trace the evidence
 
 - Read the underlying announcement, filing, dataset, interview or other original account if available. Check author, date, jurisdiction, scope and version. Verify that the quoted passage supports the specific claim. A primary statement can establish what someone said while leaving its truth open.
-- Treat search snippets as leads. Check the wording against the text you can read. A repost or page update may be much later than the action it describes.
+- Treat search snippets as leads. Keep details found only in snippets out of confirmed findings. Check what each date describes. An announcement, repost or page update can concern an earlier event whose exact date remains unknown.
 - For social posts, check the original account, context, timestamp, later edits and replies. A screenshot, trend or embed is a lead. Several outlets repeating a single account still provide one line of evidence.
 - Seek independent confirmation for disputed or consequential claims. Compare the actual disagreement, including timing, estimates, definitions and attribution. If it persists, describe what each source supports and the remaining uncertainty.
 - Distinguish who made a claim, who reported it and where you read it. Follow bylines, credits and links back to the original. A syndicated article is a relay even on a different host. A reporter may independently verify one claim while quoting a press release for another.
