@@ -171,8 +171,12 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
   const host = ctx as unknown as Host
   const lifetime = new AbortController()
   const prepared = new WeakMap<Agent, { reminder: Reminder; instructions?: Instructions }>()
+  const waiting = new WeakMap<Agent, AbortController>()
 
   const inserted = host.on('agent/inbox/inserted', ({ agent, message }) => {
+    // Maintenance delays the wake but still permits native input. Withdraw
+    // a mixed inbox before it can displace the preceding scheduled editor.
+    waiting.get(agent)?.abort()
     const reminder = candidate(agent, message, callbacks.identify)
     if (!reminder) return
     const d=reminder.delivery
@@ -211,6 +215,7 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
             if (agent.inbox.nextTurn.length !== 1 || agent.inbox.nextStep.length) throw new Error('定时采编会话收到其他输入，已停止本次采编。')
           }
           check()
+          waiting.set(agent,removed)
           const instructions = await callbacks.accept(d, signal)
           if (!instructions) return retract()
           check()
@@ -218,7 +223,10 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
         } catch (error) {
           if (verified) retract()
           callbacks.fail(d, reason(error))
-        } finally { off() }
+        } finally {
+          if(waiting.get(agent)===removed) waiting.delete(agent)
+          off()
+        }
       }).catch(occupied)
     } catch {
       occupied()

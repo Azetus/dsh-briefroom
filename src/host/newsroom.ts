@@ -243,6 +243,7 @@ export class Newsroom {
   }
 
   get version() { return this.instance + '/' + this.revision }
+  get filing() {return !!this.control?.writing}
   snapshot(): Snapshot {
     return {issues: this.issues, edition: this.edition, exchanges: this.exchanges}
   }
@@ -337,7 +338,12 @@ export class Newsroom {
     }).finally(() => {
       control.writing=false
       this.publishing.delete(runId)
-      if(control.active) control.remind?.()
+      if(control.active) {
+        control.remind?.()
+        // A queued replacement deferred to the write. Recheck it if this
+        // editor is still active after a failed publication.
+        this.notify()
+      }
     })
     control.writing=true
     control.withdraw?.()

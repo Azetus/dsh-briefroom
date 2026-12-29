@@ -339,6 +339,24 @@ test('if maintenance is busy, the first step blocks only a confirmed task, never
   }
 })
 
+test('a native takeover withdraws the queued delivery before it can replace another editor',async()=>{
+  for(const queue of ['nextStep','nextTurn'] as const) {
+    const f=fixture()
+    const message={...reminder(),id:'reader',source:{kind:'user'}}
+    f.callbacks.accept=async(_,signal)=>{
+      assert.equal(signal.aborted,false)
+      f[queue].push(message)
+      f.events.get('agent/inbox/inserted')!({agent:f.agent,message})
+      assert.equal(signal.aborted,true)
+      return undefined
+    }
+    await f.insert()
+    assert.deepEqual([...f.nextTurn,...f.nextStep],[message])
+    assert.deepEqual(f.errors,[])
+    f.dispose()
+  }
+})
+
 test('a native discard aborts setup while a delivery is waiting to run', async () => {
   const f = fixture()
   f.callbacks.accept = async (_, signal) => {

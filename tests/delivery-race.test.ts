@@ -37,6 +37,7 @@ function fixture(t: TestContext) {
   let protectedEditor=false
   let changed!: () => void
   const room = {
+    filing:false,
     snapshot: () => state,
     subscribe(fn: () => void) { changed = fn; return () => {} },
     async scheduled(...[id, sessionId, configuration, input]: Parameters<Newsroom['scheduled']>) {
@@ -96,6 +97,7 @@ function fixture(t: TestContext) {
   }
   return {
     accept, manual, advance, runs, doc, settings, reminders, displaced, state, saved, deliveries, changed,
+    filing(value:boolean) {room.filing=value;changed()},
     drain() { let release!:()=>void; draining=new Promise<void>(resolve=>{release=resolve}); return release },
     protect() { protectedEditor=true },
     publish() {
@@ -203,6 +205,28 @@ test('合并落盘期间同一时段的新任务先于首步到达，重排并�
   assert.equal(await next.ready,undefined)
   assert.deepEqual(f.runs.map(r=>r.coverage!.map(c=>c.slotId)),[['b','a']])
   assert.deepEqual(f.displaced,[])
+})
+
+test('交稿写入期间不让位，写入失败后重新确认队列与当前主编',async t=>{
+  const f=fixture(t)
+  const first=f.accept('a')
+  await f.advance()
+  assert.ok(await first.ready)
+  const previous=f.state.edition!.id
+  await f.advance(24*hour)
+  f.settings.sync=async()=>{
+    f.filing(true)
+    f.settings.sync=async()=>f.settings.read()
+    return f.settings.read()
+  }
+  const next=f.accept('a')
+  await f.advance()
+  assert.deepEqual(f.displaced,[])
+  assert.deepEqual(f.reminders,[])
+  f.filing(false)
+  await f.advance()
+  assert.deepEqual(f.displaced,[previous])
+  assert.ok(await next.ready)
 })
 
 test('同一时段刚好交稿时不撤销主编，下一期按正式刊物重新计算窗口',async t=>{

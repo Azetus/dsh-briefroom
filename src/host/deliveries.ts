@@ -269,6 +269,7 @@ export class Deliveries implements ScheduleCallbacks {
     try {
       const doc=await this.settings.sync()
       const {edition,issues}=this.room.snapshot()
+      if(this.room.filing) {this.inspected=undefined; return}
       if (this.closed || !this.settings.available || !edition || !active(edition) || (edition.attemptId ?? edition.id)!==attemptId ||
           issues.some(i=>i.runId===edition.id)) return
       if (doc.version!==this.settings.version) {this.inspected=undefined; return}
@@ -304,7 +305,7 @@ export class Deliveries implements ScheduleCallbacks {
 
   private wake() {
     const first=this.waiting[0]
-    if (!first || this.closed || this.busy || this.timer) return
+    if (!first || this.closed || this.busy || this.timer || this.room.filing) return
     const {edition}=this.room.snapshot()
     if (edition && active(edition)) {
       const attempt=edition.attemptId ?? edition.id
