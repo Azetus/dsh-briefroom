@@ -6,7 +6,7 @@ import { dictionaries } from '../src/client/dictionaries.ts'
 import { editorPrompt } from '../src/host/editor.ts'
 import { hostLocale, localeId } from '../src/host/locale.ts'
 import { outputLanguage, styleInstruction, writing, writingLanguage } from '../src/languages.ts'
-import { normalizePersona, personas, resolveSettings } from '../src/settings.ts'
+import { presets, resolveSettings } from '../src/settings.ts'
 
 test('八套界面字典键和插值变量一致，合并时没有覆盖其他模块的翻译',()=>{
   const tokens=(s:string)=>(s.match(/\{\w+\}/g) ?? []).sort()
@@ -29,10 +29,9 @@ test('八套界面字典键和插值变量一致，合并时没有覆盖其他�
 
 test('按成稿语言选择只读文风，缺少相应预设时仅回退说明而保留输出要求',()=>{
   for(const [id,dict] of Object.entries(writing)){
-    for(const preset of ['concise','analysis','casual','dialogue'] as const){
-      const old=normalizePersona({preset,text:personas[preset].text})
-      assert.deepEqual(old,{preset,text:''})
-      assert.equal(styleInstruction(old,id),dict[`persona.${preset}.description`])
+    for(const preset of presets){
+      if(preset==='custom') continue
+      assert.equal(styleInstruction({preset,text:'',customText:'草稿'},id),dict[`persona.${preset}.description`])
     }
   }
   assert.equal(writingLanguage('日本語'),'ja')
@@ -46,10 +45,10 @@ test('按成稿语言选择只读文风，缺少相应预设时仅回退说明�
   assert.match(prompt,/REQUIRED OUTPUT LANGUAGE: "한국어"/)
 })
 
-test('旧版已编辑预设按自定义处理，文风与要求保留空格、换行和原始语言',()=>{
+test('自定义文风与要求保留空格、换行和原始语言',()=>{
   const text=' 分析は短く。\n  Explain “why”.  '
   const instructions='  只关注公开信息。\n Follow the trial. '
-  const settings=resolveSettings({persona:{preset:'analysis',text},instructions,language:'fr'})
+  const settings=resolveSettings({persona:{preset:'custom',text},instructions,language:'fr'})
   assert.deepEqual(settings.persona,{preset:'custom',text})
   assert.equal(styleInstruction(settings.persona,'fr'),text)
   const prompt=editorPrompt('run',undefined,settings)

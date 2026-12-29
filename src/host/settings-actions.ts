@@ -3,10 +3,10 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { canDetach, resolveSettings } from '../settings.ts'
 import type { SettingsCatalog, SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
-import { SettingsError, settingsFieldsSchema, settingsSlotSchema } from './settings.ts'
+import { SettingsError, personaSchema, settingsFieldsSchema, settingsSlotSchema } from './settings.ts'
 import type { SettingsService } from './settings.ts'
 
-const persona = settingsFieldsSchema.shape.persona.unwrap().omit({customText:true}).partial({text:true})
+const persona = personaSchema.partial({text:true})
 const fields = settingsFieldsSchema.extend({
   language:settingsFieldsSchema.shape.language.describe('Briefing output language. Use auto to follow DSH, or a language name or code. Do not change it for a reply-only request.'),
   persona:persona.optional().describe('Built-in presets are read-only. Provide only preset for them. For custom, include text exactly as written by the reader, without translation.'),

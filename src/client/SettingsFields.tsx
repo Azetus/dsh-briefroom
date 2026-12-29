@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Check, ChevronDown, Plus, RotateCcw, X } from 'lucide-react'
-import { personas, resolveSettings } from '../settings.ts'
+import { presets, resolveSettings } from '../settings.ts'
 import type { ModelRef, Preset, SettingsCatalog, SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
 
 import { useLocale, type Translate } from './i18n.tsx'
@@ -220,7 +220,7 @@ export function Style(props: Props) {
     <div className="brs-field brs-stack">
       <div className="brs-line"><strong>{t('settings.presets')}</strong>{restore('persona',t('settings.style'))}</div>
       <div className="brs-personas">
-        {(Object.keys(personas) as Preset[]).map(key=><label key={key}>
+        {presets.map(key=><label key={key}>
           <input type="radio" name={group} checked={key===v.preset} onChange={()=>choose(key)}/>
           <span>{t('persona.'+key+'.name')}</span>
         </label>)}

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
-import { canDetach, normalizePersona, resolveSettings, scheduleFailures } from '../settings.ts'
+import { canDetach, presets, resolveSettings, scheduleFailures } from '../settings.ts'
 import type { SettingsCatalog, SettingsDocument, SettingsFields, SettingsUpdate } from '../settings.ts'
 import type { ScheduleBridge } from './schedule-bridge.ts'
 import type { DeliveryState, SettingsSlot } from '../settings.ts'
@@ -10,6 +10,10 @@ const short = z.string().trim().min(1).max(40)
 const identifier = z.string().trim().min(1).max(256)
 const labels = z.array(short.describe('One reader-selected label.')).max(24).refine(items => new Set(items).size === items.length)
 const count = z.number().int().min(1).max(20)
+export const personaSchema = z.strictObject({
+  preset: z.enum(presets).describe('Writing style. Only custom accepts text.'),
+  text: z.string().max(4000).describe('Verbatim reader style, required for custom.'),
+})
 const fields = z.strictObject({
   model: z.strictObject({ provider: identifier.describe('Provider ID from catalog.models.'), model: identifier.describe('Model ID under that provider.') }).nullable().describe('Editorial model. null selects the DSH default. Omit to leave unchanged.'),
   effort: identifier.nullable().describe('Supported reasoning effort ID. null uses the host default.'),
@@ -21,11 +25,10 @@ const fields = z.strictObject({
   topics: labels.describe('Subject scope. Empty allows all topics.'),
   scope: z.enum(['prefer', 'only']).describe('Prioritize selected scope (prefer) or restrict coverage to it (only).'),
   instructions: z.string().max(4000).describe('Persistent editorial requirements in the reader’s own words.'),
-  persona: z.strictObject({
-    preset: z.enum(['concise', 'analysis', 'casual', 'dialogue', 'custom']).describe('Writing style. Only custom accepts text.'),
-    text: z.string().max(4000).describe('Verbatim reader style, required for custom.'),
-    customText: z.string().max(4000).optional(),
-  }),
+  // Built-in copy comes from the language dictionaries. An inactive draft
+  // only belongs to a built-in selection in the settings document.
+  persona: personaSchema.extend({customText: z.string().max(4000).optional()})
+    .refine(p => p.preset==='custom' ? p.customText===undefined : p.text===''),
 }).partial() satisfies z.ZodType<Partial<SettingsFields>>
 
 const slot = z.strictObject({
@@ -117,14 +120,6 @@ const management = z.strictObject({
 type Scheduling = Pick<ScheduleBridge,'available'|'apply'|'inspect'>
 function timing({name,time,timeZone,days}:SettingsSlot) { return {name,time,timeZone,days} }
 
-// Only operates on a fresh clone or the output of schema validation.
-function normalizeStyles(doc:SettingsDocument) {
-  for(const fields of [doc.global,...doc.slots.map(s=>s.overrides)]) {
-    if(fields.persona) fields.persona=normalizePersona(fields.persona)
-  }
-  return doc
-}
-
 export class SettingsService {
   private readonly domain: SettingsDomain
   private pending = Promise.resolve()
@@ -135,7 +130,7 @@ export class SettingsService {
 
   get version() { return this.domain.global.get().version }
   read() {
-    return normalizeStyles(structuredClone(this.domain.global.get()))
+    return structuredClone(this.domain.global.get())
   }
   get available() { return !!this.bridge?.available }
   connect(bridge:Scheduling, deliveries:()=>Record<string,DeliveryState>) {
@@ -166,9 +161,8 @@ export class SettingsService {
   private async commit(document:SettingsDocument) {
     const checked=spec.global.schema.safeParse(document)
     if (!checked.success) throw new SettingsError(400,'DSH 任务数据与时段格式不兼容，请核对原生任务。')
-    const normalized=normalizeStyles(checked.data)
-    await this.domain.global.set(normalized)
-    return structuredClone(normalized)
+    await this.domain.global.set(checked.data)
+    return structuredClone(checked.data)
   }
 
   async manage(input:unknown, signal=AbortSignal.timeout(30000)) {

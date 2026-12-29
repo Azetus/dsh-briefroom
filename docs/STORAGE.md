@@ -176,11 +176,8 @@ type SettingsFields = {
   topics: string[]
   scope: 'prefer' | 'only'
   instructions: string
-  persona: {
-    preset: 'concise' | 'analysis' | 'casual' | 'dialogue' | 'custom'
-    text: string
-    customText?: string
-  }
+  persona: {preset: 'concise' | 'analysis' | 'casual' | 'dialogue', text: '', customText?: string}
+         | {preset: 'custom', text: string}
 }
 type SettingsSlot = {
   id: string
@@ -208,7 +205,7 @@ type ScheduleBinding = {
 ```
 
 - 初始 `version` 为 0，`global` 为空对象，`slots` 为空数组。依次应用内置值、全局设置、时段覆盖和单期覆盖。缺省字段沿用上层设置，数组与对象整体覆盖。`model` 或 `effort` 为 `null` 时使用宿主默认值。`team` 表示允许使用团队看板，实际能力见 `EditionEnvironment`。
-- `language` 为出刊语言，`auto` 跟随 DSH。篇幅范围是 1 至 20，最小值不得大于最大值。`regions` 和 `topics` 各最多 24 项，`prefer` 优先覆盖、`only` 限定范围。`instructions` 为编辑要求。自定义文风取 `persona.text`，内置预设通常保存空文本，`customText` 可保留切回预设后尚未启用的草稿。
+- `language` 为出刊语言，`auto` 跟随 DSH。篇幅范围是 1 至 20，最小值不得大于最大值。`regions` 和 `topics` 各最多 24 项，`prefer` 优先覆盖、`only` 限定范围。`instructions` 为编辑要求。自定义文风按原文使用 `persona.text`。内置预设的 `text` 固定为空字符串，说明取自语言字典。仅内置预设可通过 `customText` 保留切回预设后尚未启用的草稿。文风原文和草稿各限 4,000 字符。
 - 最多 20 个时段，`id` 在文档内唯一。`time` 用 `HH:mm`，`timeZone` 为 UTC 或 IANA 时区，`days` 为去重的 1 至 7，周一为 1。没有 `schedule` 表示草稿。
 - `schedule.id` 指向原生任务，`workspaceId` 指向目标工作区。`nextAt` 为下次计划时间，`updatedAt` 用于检测原生修改，`lastAt` 为最近一次确认送达时间，`lastOccurrence` 为该次原计划时间。`failure`、`problem` 和 `missing` 表示同步故障类型、说明与任务缺失标志。`deliveryError` 可提示逾期未确认。时段绑定与投递记录分开保存，模型目录和页面的 `deliveries` 汇总按需生成。
 

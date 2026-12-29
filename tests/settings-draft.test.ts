@@ -133,7 +133,7 @@ test('冲突保留草稿供确认，同值修改不重复计数，数组、模�
   const base = document(slot('晨报',{overrides:{effort:'high'}}))
   const mine = structuredClone(base)
   const latest = structuredClone(base)
-  mine.global = {team:false,topics:['科技','游戏'],model:null,persona:{preset:'analysis',text:'本地'}}
+  mine.global = {team:false,topics:['科技','游戏'],model:null,persona:{preset:'analysis',text:'',customText:'本地'}}
   latest.global = {
     team:false, topics:['影视'], model:{provider:'test',model:'other'},
     persona:{preset:'custom',text:'外部'}, language:'English',
