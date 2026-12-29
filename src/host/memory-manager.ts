@@ -1,17 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import type { EditionEnvironment,Published } from '../shared.ts'
-import type { SettingsFields } from '../settings.ts'
 import type { LibraryService,ReviewerRecord } from './library.ts'
 import type { ReviewRunner } from './memory-session.ts'
 import type { InterestReview } from './interest-review.ts'
 import type { PersonalizationInput } from './personalization.ts'
 import { reviewGuidance,reviewPrefix,reviewPromptText,reviewTitle } from './review-prompt.ts'
 
-interface Trigger {issueId:string; fields:SettingsFields; environment:EditionEnvironment}
 interface Task {
   requestId:string
   sessionId?:string
-  scope:SettingsFields[]
   stop:AbortController
   review?:InterestReview
   claimed:boolean
@@ -32,7 +29,7 @@ export class MemoryManager {
   private readonly runner:ReviewRunner
   private readonly locale:()=>string
   private readonly tracked:()=>string[]
-  private readonly pending=new Map<string,Trigger>()
+  private readonly pending=new Map<string,EditionEnvironment>()
   private readonly notified=new Set<string>()
   private readonly off: (()=>void)[]
   private active?:Task
@@ -77,13 +74,13 @@ export class MemoryManager {
     })
   }
 
-  published(issue:Published,fields:SettingsFields) {
+  published(issue:Published) {
     if(this.closed || !issue.environment || this.library.ticket()===undefined) return
     // Newsroom already deduplicates persisted editions, including on restart.
     if(this.library.reviewer()?.issueId===issue.runId || this.notified.has(issue.runId)) return
     this.notified.add(issue.runId)
     if(this.notified.size>300) this.notified.delete(this.notified.values().next().value!)
-    this.pending.set(issue.runId,{issueId:issue.runId,environment:issue.environment,fields})
+    this.pending.set(issue.runId,issue.environment)
     this.pump()
   }
   private pump() {
@@ -94,20 +91,15 @@ export class MemoryManager {
     })
   }
   private async next() {
-    const {environment,issueId}=this.pending.values().next().value!
-    const scope:SettingsFields[]=[]
+    const [issueId,environment]=this.pending.entries().next().value!
     const collect=()=>{
-      for(const [id,t] of this.pending) {
-        if(!sameModel(t.environment,environment)) continue
-        this.pending.delete(id)
-        scope.push(t.fields)
-      }
+      for(const [id,env] of this.pending) if(sameModel(env,environment)) this.pending.delete(id)
     }
     collect()
     const requestId=reviewPrefix+randomUUID()
-    if(!this.due(requestId,scope)) return
+    if(!this.due(requestId)) return
     const stop=new AbortController()
-    const task:Task={requestId,scope,stop,claimed:false,revision:0,ended:false}
+    const task:Task={requestId,stop,claimed:false,revision:0,ended:false}
     this.active=task
     let status:ReviewerRecord['status']='failed'
     let timer:ReturnType<typeof setTimeout>|undefined
@@ -134,7 +126,7 @@ export class MemoryManager {
           // While waiting for an occupied session, absorb later issues with
           // the same model. Once the request starts the batch is frozen.
           collect()
-          task.review=this.due(requestId,scope)
+          task.review=this.due(requestId)
           return task.review ? reviewPromptText(requestId,this.locale()) : undefined
         },
         claimed:()=>{
@@ -160,10 +152,10 @@ export class MemoryManager {
         {...state,status,lastReviewedAt:task.saved ?? state.lastReviewedAt} : state)
     }
   }
-  private due(requestId:string,scope:SettingsFields[]) {
+  private due(requestId:string) {
     const review=this.library.beginReview(requestId,true)
     if(!review) return
-    const pending=this.library.notice(review,scope)
+    const pending=this.library.notice(review)
     if(pending.observations || pending.interests) return review
   }
 
@@ -179,7 +171,7 @@ export class MemoryManager {
     if(task.saved!==undefined) return {status:'already_saved',at:task.saved}
     if(input.action==='review' && input.purpose!=='suggest') {
       if(task.read!==task.revision || version!==review.version) review.refresh(version)
-      const page=this.library.review(review,input.offset ?? 0,task.scope,this.tracked())
+      const page=this.library.review(review,input.offset ?? 0,this.tracked())
       task.read=task.revision
       return {...page,guidance:reviewGuidance}
     }
@@ -191,7 +183,7 @@ export class MemoryManager {
       if(this.active!==task || task.ended || task.read!==revision || task.revision!==revision ||
           this.library.ticket()!==review.version) throw new Error('Refresh this review before reporting changes.')
     }
-    return this.library.saveReview(review,task.scope,{changes:input.changes ?? [],reviewed:input.reviewed},verify)
+    return this.library.saveReview(review,{changes:input.changes ?? [],reviewed:input.reviewed},verify)
       .then(receipt=>{task.saved=receipt.at;return receipt})
   }
 

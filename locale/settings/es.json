@@ -194,7 +194,7 @@
   "settings.personalHint": "La memoria se guarda en el equipo que ejecuta DSH. DSH deduce tus intereses a partir de tus lecturas y preguntas en Briefroom. Al desactivarla se detienen el aprendizaje y el uso. Puedes borrar la memoria por separado.",
   "settings.memoryPrivacy": "Almacenamiento y uso del modelo",
   "settings.memoryPrivacyHint": "Si te conectas a distancia, la memoria se guarda en el equipo remoto. DSH usa el modelo configurado para deducir tus intereses y puede enviar contenido relevante al proveedor del modelo.",
-  "settings.memorySessions": "La revisión usa el modelo que redactó la edición. Al reutilizar una sesión, DSH puede enviar el historial al proveedor de ese modelo.",
+  "settings.memorySessions": "Tras la publicación, el modelo de la edición revisa los intereses de distintos horarios y temas. Su proveedor puede recibir las observaciones pertinentes y el historial de la sesión reutilizada.",
   "settings.memoryRetention": "Cambiar de sesión o archivarla conserva los intereses. Desactivar la personalización pausa las revisiones. Olvidar un interés también elimina sus indicios. Borrar la memoria desvincula la sesión. Estas acciones conservan el historial de mensajes de DSH.",
   "settings.reviewer.title": "Sesión de gestión de memoria",
   "settings.reviewer.hint": "Tras la publicación, Briefroom solo usa esta sesión si hay algo que revisar. Al cambiar de proveedor del modelo, se crea una sesión nueva y se conserva la anterior.",

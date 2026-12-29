@@ -316,7 +316,7 @@ export class Newsroom {
       const exposure=review?.pending && this.library
         ? this.library.commitReview(review,record).catch(()=>{}) : Promise.resolve()
       const learning=exposure.then(()=>{
-        if(!this.closed) this.manager?.published(record,configuration.fields)
+        if(!this.closed) this.manager?.published(record)
       }).catch(()=>{}).finally(()=>this.pending.delete(learning))
       this.pending.add(learning)
       this.notify()

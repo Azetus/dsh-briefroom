@@ -194,7 +194,7 @@
   "settings.personalHint": "Der Speicher liegt auf dem Rechner, auf dem DSH läuft. DSH leitet Interessen aus deinem Leseverhalten und deinen Rückfragen in Briefroom ab. Ausschalten pausiert das Lernen und die Nutzung. Du kannst den Speicher separat leeren.",
   "settings.memoryPrivacy": "Speicherort und Modellverarbeitung",
   "settings.memoryPrivacyHint": "Bei einer Fernverbindung liegt der Speicher auf dem entfernten Rechner. DSH nutzt das konfigurierte Modell, um Interessen abzuleiten. Dabei können relevante Inhalte an den Modellanbieter übermittelt werden.",
-  "settings.memorySessions": "Für die Überprüfung kommt das Modell zum Einsatz, das die Ausgabe erstellt hat. Wenn DSH eine Sitzung erneut nutzt, kann es frühere Nachrichten an den Anbieter dieses Modells senden.",
+  "settings.memorySessions": "Nach der Veröffentlichung prüft das Modell der Ausgabe Interessen über alle Zeitfenster und Themen hinweg. Der Anbieter kann relevante Beobachtungen und den Verlauf der wiederverwendeten Sitzung erhalten.",
   "settings.memoryRetention": "Beim Wechseln oder Archivieren der Sitzung bleiben Interessen erhalten. Das Ausschalten der Personalisierung pausiert die Überprüfung. Beim Vergessen eines Interesses werden auch seine Belege gelöscht. Das Leeren des Speichers löst zusätzlich die Verknüpfung zur Sitzung. Der Nachrichtenverlauf in DSH bleibt erhalten.",
   "settings.reviewer.title": "Sitzung zur Speicherverwaltung",
   "settings.reviewer.hint": "Briefroom nutzt diese Sitzung nach der Veröffentlichung nur bei Bedarf. Beim Wechsel des Modellanbieters wird automatisch eine neue Sitzung angelegt. Die alte bleibt erhalten.",

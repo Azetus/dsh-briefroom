@@ -10,10 +10,9 @@ export { changeSchema,type Change } from './interest-changes.ts'
 const key=(id:string,version:number)=>JSON.stringify([id,version])
 const digest=(topic:string)=>createHash('sha256').update(canonical(topic)).digest('hex')
 
-export type ReviewScope=SettingsFields|SettingsFields[]
-
-export function fits(fields:ReviewScope,blocked:string[],label:string,title=''):boolean {
-  if(Array.isArray(fields)) return fields.some(scope=>fits(scope,blocked,label,title))
+// Scope constrains an editor's hints. The independent review covers the
+// reader's whole library, subject to exclusions and the batch cutoff.
+export function fits(fields:SettingsFields,blocked:string[],label:string,title=''):boolean {
   const text=canonical(label+' '+title)
   return !excluded(blocked,text) && (fields.scope!=='only' ||
     ((!fields.topics.length || fields.topics.some(t=>sameTopic(canonical(label),canonical(t)))) &&
@@ -82,19 +81,18 @@ export class InterestReview {
     data.exposures=[...(data.exposures ?? []).filter(e=>e.issueId!==issue.id),
       {issueId:issue.id,at:issue.publishedAt,savedStories}].slice(-300)
   }
-  private candidates({data,stories,blocked,now}:ReviewContext,fields:ReviewScope) {
+  private candidates({data,stories,blocked,now}:ReviewContext) {
     data=this.visible(data)
     const used=assignedTo(data)
     const visible=(s:Evidence)=>{
-      const entry=stories.get(s.storyId)!
+      const {story}=stories.get(s.storyId)!
       return !s.corrected && focus.safeParse(s.topic).success && !excluded(blocked,s.topic+' '+(s.observation ?? '')) &&
-        fits(fields,blocked,entry.story.topic,entry.story.title)
+        !excluded(blocked,story.topic+' '+story.title)
     }
     const allowed=new Set(data.signals.filter(visible).map(s=>s.id))
     const interests=data.items.filter(i=>!i.corrected && !excluded(blocked,i.topic) &&
       !suppressedArchive(i,blocked) && focus.safeParse(i.topic).success &&
       (!i.archive || angle.safeParse(i.archive.angle).success) &&
-      (i.refs.length || fits(fields,blocked,i.topic) || i.archive?.topics.some(t=>fits(fields,blocked,t))) &&
       [...i.refs,...i.against].every(ref=>allowed.has(ref)))
     const index=new Set(interests.map(i=>i.id))
     const rows=data.signals.filter(s=>allowed.has(s.id) && (!s.related || index.has(s.related)) &&
@@ -105,12 +103,12 @@ export class InterestReview {
     const pending={observations:rows.filter(s=>s.reviewedAt===undefined).length,interests:due.length}
     return {interests,rows,used,pending,due}
   }
-  notice(context:ReviewContext,fields:ReviewScope){
-    return this.candidates(context,fields).pending
+  notice(context:ReviewContext){
+    return this.candidates(context).pending
   }
-  read(context:ReviewContext,offset:number,fields:ReviewScope,tracked:string[]) {
+  read(context:ReviewContext,offset:number,tracked:string[]) {
     const {stories,now,blocked}=context
-    const {interests,rows,used,pending,due}=this.candidates(context,fields)
+    const {interests,rows,used,pending,due}=this.candidates(context)
     const page=rows.slice(offset,offset+32)
     const presented=this.initial?.presented ?? new Set(context.data.exposures?.flatMap(e=>e.presented ?? []))
     // Compare coverage within this page without sharing or persisting URLs,
@@ -146,7 +144,7 @@ export class InterestReview {
     const coverage=[]
     if(related.size) for(const {issueId,story} of stories.values()){
       if(!story.eventId || !related.has(story.eventId) || earlierStories.has(story.id) ||
-        !fits(fields,blocked,story.topic,story.title)) continue
+        excluded(blocked,story.topic+' '+story.title)) continue
       coverage.push({issue:issueId,event:story.eventId,presentation:presented.has(story.id)?'chat_cursor':'unknown'})
       if(coverage.length===8) break
     }
@@ -162,7 +160,7 @@ export class InterestReview {
           ...(i.archive && {earlierAngle:i.archive.angle})}
       }),...(rows.length>offset+page.length && {nextOffset:offset+page.length})}
   }
-  applyOnce(context:ReviewContext,fields:ReviewScope,report:Report) {
+  applyOnce(context:ReviewContext,report:Report) {
     if(!this.independent) throw new Error('Only the memory session may save an independent review.')
     const batch=reportSchema.parse(report)
     // A refresh must not recreate a corrected or forgotten label using
@@ -177,7 +175,7 @@ export class InterestReview {
     }
     // Keep the candidate references from before the write. Acknowledging an
     // interest changes its version but need not process its linked evidence.
-    const {rows,due}=this.candidates(context,fields)
+    const {rows,due}=this.candidates(context)
     return {rows,due,...applyChanges(context,this.offeredIds,batch)}
   }
 }

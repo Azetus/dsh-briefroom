@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { editorPrompt } from '../src/host/editor.ts'
 import { MemoryManager } from '../src/host/memory-manager.ts'
 import type { ReviewTask } from '../src/host/memory-session.ts'
-import { defaults } from '../src/settings.ts'
+import { defaults,type SettingsSlot } from '../src/settings.ts'
 import { Newsroom } from '../src/host/newsroom.ts'
 import { personalizationSchema,registerPersonalization } from '../src/host/personalization.ts'
 import type { Storage,Table } from '../src/host/storage.ts'
@@ -32,7 +32,7 @@ type Receipt={status:string;hints?:string;evidence?:{id:string}[];history?:{id:s
 
 // Exercise the actual tool, edition admission, library and publication order.
 // The editor and memory session have separate completion gates, as do durable writes.
-async function setup(t:TestContext,available=false) {
+async function setup(t:TestContext,available=false,slots:SettingsSlot[]=[]) {
   const storage:Storage={jobs:table(),exchanges:table(),issues:table()}
   const story={...issues[0].stories[0],id:'prior-story',eventId:'prior-story',topic:'航运',
     sources:[{title:'Public source',publisher:'PRIVATE_PUBLISHER',href}]}
@@ -50,7 +50,7 @@ async function setup(t:TestContext,available=false) {
     },
     cancel(){turn.resolve('');return true},recover:async()=>undefined,
   }
-  const room=new Newsroom(storage,sessions,editorPrompt)
+  const room=new Newsroom(storage,sessions,editorPrompt,()=>({version:0,global:{},slots}))
   await room.load()
   const {library,stored}=readerLibrary(()=>room.getIssues())
   room.attachLibrary(library)
@@ -111,9 +111,9 @@ async function setup(t:TestContext,available=false) {
     const text=JSON.stringify(value)
     for(const raw of [observation,exchangeId,evidence,topic]) assert(!text.includes(raw))
   }
-  async function start(retry?:string) {
+  async function start(retry?:string,slotId?:string) {
     turn=deferred<string>()
-    const runId=retry?await room.retry(retry):await room.generate()
+    const runId=retry?await room.retry(retry):await room.generate(undefined,undefined,undefined,slotId)
     await setImmediate()
     const job=room.snapshot().edition!
     assert.equal(job.status,'running',job.error)
@@ -121,7 +121,7 @@ async function setup(t:TestContext,available=false) {
     const session=job.sessionId!,attempt=job.attemptId!
     const call=(input:object,id=session,origin='user')=>invoke({runId,...input},id,origin)
     const publish=()=>room.publish(session,runId,{...issues[0],id:runId,stories:[
-      {...story,id:runId+'-1',eventId:runId+'-1'},
+      {...story,id:runId+'-1',eventId:runId+'-1',topic:job.configuration?.fields.topics[0] ?? story.topic},
     ]})
     async function finish(status='completed') {
       turn.resolve('')
@@ -134,7 +134,7 @@ async function setup(t:TestContext,available=false) {
   }
   const issue=(runId:string,provider='test')=>({...room.getIssues()[0],runId,
     environment:{provider,model:'test',board:false,delegate:false}})
-  const publish=(runId:string,provider?:string)=>manager.published(issue(runId,provider),defaults)
+  const publish=(runId:string,provider?:string)=>manager.published(issue(runId,provider))
   return {start,room,library,manager,storage,record,calls,roots,retired,changes,evidence,memory,detach,issue,publish,story}
 }
 
@@ -221,20 +221,72 @@ test('未成功交稿、取消和失败不触发。成功重试无需主编索�
   }
 })
 
-test('忙时合并同一模型与不同范围的待办，开始后冻结依据，后续模型切换到独立根',async t=>{
+test('分别出刊的严格时段可跨题材归纳，范围只约束主编建议，明确排除也约束回顾',async t=>{
+  const f=await setup(t,false,['航运','财经','游戏'].map((id,index)=>({
+    id,name:id,time:['07:00','17:00','20:00'][index],timeZone:'UTC',days:[1],
+    overrides:{scope:'only',topics:[id]},
+  })))
+  const evening=await f.start(undefined,'财经')
+  await evening.publish()
+  await evening.finish()
+  assert.equal(f.calls.length,1,'仅财经的晚报仍应触发航运追问的回顾')
+  const first=f.memory()
+  first.claim()
+  assert.equal((await first.call()).evidence?.[0]?.id,f.evidence)
+  await first.report()
+  first.task.finish('completed')
+  await setImmediate()
+
+  await f.library.answered(0,evening.runId+'-1',{exchangeId:'tariff',origin:'manual',observation:'进口税会转嫁给消费者吗'})
+  const morning=await f.start(undefined,'航运')
+  morning.discover()
+  assert((await morning.call(suggest)).hints?.includes(topic))
+  await morning.publish()
+  await morning.finish()
+  assert.equal(f.calls.length,2)
+  const second=f.memory(1)
+  second.claim()
+  const page=await second.call()
+  assert.deepEqual(page.history?.map(s=>s.id),[f.evidence])
+  assert.equal(page.evidence?.length,1)
+  const [item]=page.interests!
+  await second.call({action:'report',changes:[
+    {action:'confirm',id:item.id,version:item.version,evidence:[page.evidence![0].id]},
+  ]})
+  second.task.finish('completed')
+  await setImmediate()
+
+  const games=await f.start(undefined,'游戏')
+  games.discover()
+  assert.equal((await games.call(suggest)).hints,'')
+  await f.library.answered(0,f.story.id,{exchangeId:'extra',origin:'manual',observation:'绕行会延迟多久'})
+  await games.publish()
+  await games.finish()
+  const third=f.memory(2)
+  third.claim()
+  const combined=await third.call()
+  assert.equal(combined.interests?.[0]?.id,item.id)
+  assert.equal(combined.history?.length,2)
+  await f.library.memory({action:'exclude',version:0,topic:'财经'})
+  const refreshed=await third.call()
+  assert.deepEqual(refreshed.interests,[])
+  assert.deepEqual(refreshed.history,[])
+  assert.equal(refreshed.evidence?.length,1)
+  assert.equal(f.library.hints(defaults),'')
+  await third.call({action:'report',changes:[],reviewed:[refreshed.evidence![0].id]})
+  third.task.finish('completed')
+})
+
+test('忙时合并同一模型的待办，开始后冻结依据，后续模型切换到独立根',async t=>{
   const f=await setup(t)
   const story={...f.story,id:'games',topic:'游戏'}
   await f.storage.issues.put('games',{...f.issue('games'),id:'games',stories:[story]})
   await f.room.load()
-  const only=(topics:string[])=>({...defaults,scope:'only' as const,topics})
-  f.manager.published(f.issue('skip'),only(['游戏']))
-  await setImmediate()
-  assert.equal(f.roots.length,0)
-  f.manager.published(f.issue('one'),only(['航运']))
+  f.publish('one')
   await setImmediate()
   const a=f.memory()
   await f.library.answered(0,'games',{exchangeId:'second',origin:'manual',observation:'补贴覆盖范围'})
-  f.manager.published(f.issue('two'),only(['游戏']))
+  f.publish('two')
   f.publish('other','external')
   a.claim()
   await f.library.answered(0,'games',{exchangeId:'third',origin:'manual',observation:'谁承担费用'})

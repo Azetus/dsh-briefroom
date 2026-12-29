@@ -194,7 +194,7 @@
   "settings.personalHint": "Personalized memory is stored on the computer running DSH. DSH infers interests from reading activity and follow-up questions in Briefroom. Turning it off pauses learning and use. You can clear saved memory separately.",
   "settings.memoryPrivacy": "Storage and model processing",
   "settings.memoryPrivacyHint": "When you connect remotely, memory stays on the remote host. DSH uses your configured model to infer interests and may send relevant content to the model provider.",
-  "settings.memorySessions": "Reviews use the model that edited the issue. When a session is reused, DSH may send its history to that model’s provider.",
+  "settings.memorySessions": "After publication, the issue’s model reviews interests across schedules and topics. Its provider may receive relevant observations and the history of a reused session.",
   "settings.memoryRetention": "Switching or archiving sessions keeps your interests. Turning personalization off pauses reviews. Forgetting an interest removes its evidence too. Clearing memory also unlinks the session. These actions keep your DSH message history.",
   "settings.reviewer.title": "Memory review session",
   "settings.reviewer.hint": "Briefroom uses this session after publication only when there’s something to review. Switching model providers starts a new session and keeps the old one.",

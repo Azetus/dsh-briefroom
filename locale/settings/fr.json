@@ -194,7 +194,7 @@
   "settings.personalHint": "La mémoire est enregistrée sur la machine qui exécute DSH. Vos lectures et questions dans Briefroom permettent à DSH de déduire vos centres d’intérêt. La désactivation suspend l’apprentissage et l’utilisation. Vous pouvez effacer la mémoire séparément.",
   "settings.memoryPrivacy": "Stockage et traitement par le modèle",
   "settings.memoryPrivacyHint": "En cas de connexion à distance, la mémoire est enregistrée sur la machine distante. DSH utilise le modèle configuré pour déduire vos centres d’intérêt et peut transmettre les contenus pertinents au fournisseur du modèle.",
-  "settings.memorySessions": "La révision utilise le modèle qui a rédigé l’édition. Si DSH réutilise une session, il peut transmettre les messages précédents au fournisseur de ce modèle.",
+  "settings.memorySessions": "Après publication, le modèle de l’édition réexamine les centres d’intérêt tous créneaux et sujets confondus. Son fournisseur peut recevoir les observations pertinentes et l’historique de la session réutilisée.",
   "settings.memoryRetention": "Changer de session ou l’archiver conserve vos centres d’intérêt. Désactiver la personnalisation suspend les révisions. Oublier un centre d’intérêt supprime aussi ses indices. Effacer la mémoire dissocie également la session. Ces actions préservent l’historique des messages dans DSH.",
   "settings.reviewer.title": "Session de gestion de la mémoire",
   "settings.reviewer.hint": "Après publication, Briefroom utilise cette session uniquement si nécessaire. Changer de fournisseur de modèle crée automatiquement une session et conserve l’ancienne.",

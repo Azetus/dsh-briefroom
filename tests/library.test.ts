@@ -408,7 +408,7 @@ test('记忆会话绑定跨重启保留，更换不清空兴趣，清空才解�
   await host.answered(0,'0-0',{origin:'manual',exchangeId:'one',observation:'成本由谁承担',shortInterest:'费用分担'})
   await host.updateReviewer(()=>({sessionId:'session',status:'running',provider:'internal',requestId:'private-request'}))
   const active=host.beginReview('private-request',true)!
-  const row=host.review(active,0,defaults,[]).history[0]
+  const row=host.review(active,0,[]).history[0]
   const changed:string[]=[]
   host.onMemoryChange(action=>changed.push(action))
   assert.doesNotMatch(JSON.stringify(view()),/private-request|internal/)
@@ -418,7 +418,7 @@ test('记忆会话绑定跨重启保留，更换不清空兴趣，清空才解�
   assert.equal(request.version,0)
   assert.deepEqual(await host.memory({action:'replaceSession',version:0}),request)
   assert.deepEqual(changed,[])
-  assert.equal((await host.saveReview(active,defaults,{changes:[],reviewed:[row.id]},()=>{})).status,'saved')
+  assert.equal((await host.saveReview(active,{changes:[],reviewed:[row.id]},()=>{})).status,'saved')
   const restored=f.create()
   assert.equal(restored.reviewer()?.requestId,'private-request')
   await restored.updateReviewer(state=>({...state,status:'idle',lastReviewedAt:f.clock.at}))
@@ -440,16 +440,16 @@ test('归纳写失败保留原记录，同一请求可重试，回执只计算�
   }
   const before=structuredClone(f.signals.get('recent'))
   const run=host.beginReview('attempt',true)!
-  const page=host.review(run,0,defaults,[])
+  const page=host.review(run,0,[])
   assert.deepEqual(page,JSON.parse(JSON.stringify(page)))
   const [a,b]=page.evidence
   const report={changes:[{action:'create' as const,topic:'  费用分担  ',evidence:[a.id]}],reviewed:[a.id,b.id,b.id]}
-  const save=()=>host.saveReview(run,defaults,report,()=>{})
+  const save=()=>host.saveReview(run,report,()=>{})
   const fail=t.mock.method(f.signals,'set',()=>{throw new Error('storage unavailable')})
   await assert.rejects(save(),/storage unavailable/)
   assert.deepEqual(f.signals.get('recent'),before)
   assert.equal(host.lastReview(),undefined)
-  assert.deepEqual(host.review(run,0,defaults,[]),page)
+  assert.deepEqual(host.review(run,0,[]),page)
   fail.mock.restore()
   const receipt=await save()
   assert.deepEqual(receipt,{status:'saved',at:f.clock.at,

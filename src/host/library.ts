@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { Published } from '../shared.ts'
 import type { SettingsFields } from '../settings.ts'
 import type { Report } from './interest-changes.ts'
-import { fits,type ReviewScope,InterestReview } from './interest-review.ts'
+import { fits,InterestReview } from './interest-review.ts'
 import type { LibraryData, MemoryData, ReadingProgress, SignalKind } from '../library.ts'
 import { appendEvidence,assignedTo,canonical,day,describeInterests,focus,indexStories,memoryRecord,prune,readLearning,topic,
   type Learning,type MemoryRecord,type QuestionNote } from './interests.ts'
@@ -220,11 +220,11 @@ export class LibraryService {
       return review
     } catch {return}
   }
-  review(review:InterestReview,offset:number,fields:ReviewScope,tracked:string[]) {
-    return review.read(this.reviewed(review),offset,fields,tracked)
+  review(review:InterestReview,offset:number,tracked:string[]) {
+    return review.read(this.reviewed(review),offset,tracked)
   }
-  notice(review:InterestReview,fields:ReviewScope) {
-    return review.notice(this.reviewed(review),fields)
+  notice(review:InterestReview) {
+    return review.notice(this.reviewed(review))
   }
   commitReview(review:InterestReview,issue:Published) {
     return this.serial(async()=>{
@@ -234,14 +234,14 @@ export class LibraryService {
       await this.store(context.data)
     })
   }
-  saveReview(review:InterestReview,scope:ReviewScope,report:Report,verify:()=>void) {
+  saveReview(review:InterestReview,report:Report,verify:()=>void) {
     return this.serial(async()=>{
       verify()
       const context=this.reviewed(review)
       const {data,now}=context
       const requestId=review.attemptId
       if(data.receipt?.requestId===requestId) return {status:'already_saved' as const,at:data.receipt.at}
-      const applied=review.applyOnce(context,scope,report)
+      const applied=review.applyOnce(context,report)
       data.receipt={requestId,at:now}
       await this.store(data)
       const retained=new Set([...data.items,...data.signals])

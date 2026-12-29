@@ -69,7 +69,7 @@ These options are on by default.
 
 After publication, Briefroom reviews pending observations and interests in a separate DSH session. You can keep reading while it works. Under **Personalized memory → Memory review session**, choose **Open in DSH** to see what changed, ask why, correct an interest, or stop the review. You can also ask DSH to use a new session next time. Switching or archiving the session keeps your saved interests.
 
-Briefroom stores memory on the DSH host. It uses up to 30 days of observations and can retain a short summary for longer-term interests. Reviews use the briefing’s model and normally reuse the same conversation. Its history may go to that model’s provider. Briefroom starts a new session when the provider changes.
+Briefroom stores memory on the DSH host. It uses up to 30 days of observations and can retain a short summary for longer-term interests. The briefing’s model reviews interests across schedules and topics. Each editor receives suggestions within the scope of its briefing. Relevant observations and the history of a reused conversation may go to the model’s provider. Briefroom starts a new session when the provider changes.
 
 Turning personalization off pauses learning and the use of inferred interests. Clearing it erases those interests and their evidence and disconnects the session. Briefings, bookmarks, tracked events, and DSH conversation history remain available.
 
