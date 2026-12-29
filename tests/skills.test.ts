@@ -57,6 +57,31 @@ test('主编与成员可发现调查方法，采编正文指向实际注册的�
   for(const audience of [/lead editor/i,/delegated/i,/standalone/i]) assert.match(investigation.description,audience)
 })
 
+test('主编可以续派核验，调查指南区分摘要初筛与正式取证',async t=>{
+  const {provider,catalog,stop}=fixture()
+  t.after(()=>stop.abort())
+  const {candidates}=await catalog()
+  async function guide(name:string) {
+    const entry=candidates.find(c=>c.name===name)
+    assert(entry)
+    const body=await provider.get(entry,{cwd:directory})
+    assert(body?.content)
+    return body.content
+  }
+  const editorial=await guide('briefroom-editorial')
+  assert.match(editorial,/`send_message`/)
+  assert.match(editorial,/successful `web_search`.*independent discovery/i)
+  assert.match(editorial,/verification only[^.]*`web_fetch`/i)
+  assert.match(editorial,/successful `web_fetch`.*this attempt/i)
+
+  const sections=(await guide('briefroom-investigation')).split(/^## /m)
+  const screening=sections.find(section=>/candidate/i.test(section.split('\n')[0]))
+  assert(screening)
+  assert.match(screening,/snippets/i)
+  assert.match(screening,/unverified/i)
+  assert(sections.some(section=>section!==screening && /final URL/i.test(section) && section.includes('`web_fetch`')))
+})
+
 test('同名远端、普通目录、子目录和无目录只有读者入口，禁止用过期候选越过目录边界',async t=>{
   const {provider,catalog,stop}=fixture()
   t.after(()=>stop.abort())

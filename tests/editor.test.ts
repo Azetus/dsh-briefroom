@@ -297,12 +297,17 @@ test('时段题材、继承的地域、语言与编辑要求分开提供，单�
   assert.doesNotMatch(next,/仅本期用问答体/)
 })
 
-test('单人和团队采编不按篇幅分配调查次数，保留用户及本期明确限制',()=>{
+const editorialModes=[
+  {delegate:false,board:false},
+  {delegate:true,board:false},
+  {delegate:true,board:true},
+].map(mode=>({provider:'provider',model:'model',...mode}))
+
+test('单人、直接委派和团队采编不按篇幅分配调查次数，保留用户及本期明确限制',()=>{
   const instructions='Only search public documents. Limit the whole team to 8 page reads.'
   const once='本期最多搜索两次。'
   for(const maxStories of [1,5,20]) {
-    for(const delegate of [true,false]) {
-      const env={provider:'provider',model:'model',delegate,board:delegate}
+    for(const env of editorialModes) {
       const fields={...defaults,minStories:1,maxStories}
       const prompt=editorPrompt('run',undefined,fields,env)
       assert.doesNotMatch(prompt,/budget|\d+\s+(?:web_search|web_fetch|searches|fetches)\b/i)
@@ -311,6 +316,26 @@ test('单人和团队采编不按篇幅分配调查次数，保留用户及本�
       assert.ok(limited.includes(JSON.stringify(instructions)))
       assert.ok(limited.includes(JSON.stringify(once)))
       assert.match(limited,/reader limits across the whole assignment/)
+    }
+  }
+})
+
+test('初筛可用摘要，主编决定选题，所有协作方式仍要求正式引用有本次取页',()=>{
+  const preferences={regions:['国际'],topics:['科技','游戏'],language:'English',instructions:'不要剧透'}
+  for(const scope of ['only','prefer'] as const) {
+    const settings=resolveSettings({...preferences,scope})
+    for(const env of editorialModes) {
+      const prompt=editorPrompt('run','本期关注平台公告',settings,env)
+      assert.match(prompt,scope==='only'?/Limit coverage/:/Prioritize the selected scope/)
+      assert.match(prompt,/International.*Games/)
+      assert.ok(prompt.includes(preferences.instructions) && prompt.includes('本期关注平台公告'))
+      assert.match(prompt,/snippets.*screening only/i)
+      assert.match(prompt,/verify.*directly/i)
+      assert.match(prompt,/unrestricted .*href.*successful web_fetch in this attempt/i)
+      if(env.delegate) {
+        assert.match(prompt,/for discovery[^.]*candidates/i)
+        assert.match(prompt,/for verification[^.]*final web_fetch URLs/i)
+      }
     }
   }
 })
