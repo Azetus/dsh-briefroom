@@ -337,6 +337,7 @@ export class Newsroom {
     }).finally(() => {
       control.writing=false
       this.publishing.delete(runId)
+      if(control.active) control.remind?.()
     })
     control.writing=true
     control.withdraw?.()

@@ -47,6 +47,18 @@ test('拦截期间插话仍会唤醒，单独注入的非唤醒上下文保持�
   }
 })
 
+test('取消时未打开步骤将已领提示退回 nextTurn，只移除本次的插件提示',()=>{
+  const f=fixture()
+  const removed:string[]=[]
+  Object.assign(f.agent.inbox,{remove:(id:string)=>removed.push(id)})
+  f.control.reminders.add('ours')
+  f.control.end('stopped')
+  for(const id of ['ours','other']) f.bus.emit('agent/inbox/inserted',{
+    agent:f.agent,message:{id,source:{kind:'briefroom-context'}},
+  })
+  assert.deepEqual(removed,['ours'])
+})
+
 test('其他输入、宿主决策及后续步骤保留，已失败、已刊、已让位只附加本次状态',async()=>{
   for(const kind of ['user','retry','schedule','agent-message','extension']) {
     const f=fixture()

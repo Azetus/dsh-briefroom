@@ -1,17 +1,26 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { runEdition } from '../src/host/edition-run.ts'
+import { EditionControl, type contextMessage } from '../src/host/edition-control.ts'
 import type { SessionProgress } from '../src/host/sessions.ts'
 import type { SourceObservation } from '../src/host/source-observations.ts'
 
 type Source={kind:string;rpcId?:string;senderSessionId?:string}
 function agent(id:string) {
   const nextTurn:{id:string;source:Source}[]=[]
+  const nextStep:ReturnType<typeof contextMessage>[]=[]
   return {
     id, status:'idle', session:{id,seq:0}, whenIdle:async()=>{},
-    inbox:{nextTurn,remove(key:string){ nextTurn.splice(nextTurn.findIndex(m=>m.id===key),1) }},
+    inject:(message:ReturnType<typeof contextMessage>)=>{nextStep.push(message)},
+    inbox:{nextTurn,nextStep,remove(key:string){
+      for(const queue of [nextTurn,nextStep]) {
+        const index=queue.findIndex(m=>m.id===key)
+        if(index>=0) queue.splice(index,1)
+      }
+    }},
   }
 }
 type Agent=ReturnType<typeof agent>
@@ -19,7 +28,7 @@ const own={kind:'user',rpcId:'request'}
 const report={kind:'agent-message',senderSessionId:'writer'}
 const settled={kind:'subagent-settled',senderSessionId:'writer'}
 
-function fixture(solo=false) {
+function fixture(solo=false,control?:EditionControl) {
   const bus=new EventEmitter()
   const root=agent('editor')
   const registry=new Map([[root.id,root]])
@@ -81,7 +90,7 @@ function fixture(solo=false) {
       submitted.push(own)
       await scenario()
     }
-    return runEdition(host as unknown as Context,root.id,own.rpcId,'采编',p=>messages.push(p),stop.signal,undefined,observe)
+    return runEdition(host as unknown as Context,root.id,own.rpcId,'采编',p=>messages.push(p),stop.signal,undefined,observe,control)
   }
   const receipts=()=>messages.flatMap(p=>p.fetched?[p.fetched]:[])
   return {root,tree,bus,messages,cancelled,stop,submitted,emit,begin,end,start,finish,fetch,result,run,receipts,observations}
@@ -334,16 +343,90 @@ test('成员等待无响应也能停止，只中断本次仍在运行的成员',
   assert.deepEqual(f.bus.eventNames(),[])
 })
 
-test('超时不能无限挂起，终止仍在工作的主编和成员并释放监听',async t=>{
-  t.mock.timers.enable({apis:['setTimeout']})
-  const f=fixture()
+const minute=60_000
+
+test('领取前不计时，主编等待成员也只提醒一次，仍可手动停止并清理未读提示',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout']})
+  const control=new EditionControl('issue','request')
+  const f=fixture(false,control)
+  const other=randomUUID()
   const run=f.run(()=>{
+    t.mock.timers.tick(20*minute)
     f.begin(f.root)
-    f.start()
+    const child=f.start()
+    f.fetch(f.root,'wait',1,'wait_agent')
+    t.mock.timers.tick(15*minute-1)
+    assert.equal(f.root.inbox.nextStep.length,0)
+    t.mock.timers.tick(1)
+    assert.equal(child.inbox.nextStep.length,0)
+    const [hint]=f.root.inbox.nextStep
+    assert.equal(hint.source.kind,'briefroom-context')
+    assert.match(hint.content[0].text,/15 minutes/)
+    t.mock.timers.tick(45*minute)
+    assert.deepEqual(f.root.inbox.nextStep,[hint])
+    f.root.inbox.nextStep.push({...hint,id:other})
     f.root.whenIdle=()=>new Promise<void>(()=>{})
   })
-  t.mock.timers.tick(15*60*1000)
-  await assert.rejects(run,/超时/)
+  assert.deepEqual(f.cancelled,[])
+  f.stop.abort()
+  await assert.rejects(run,{name:'AbortError'})
   assert.deepEqual(f.cancelled,['editor','writer'])
+  assert.deepEqual(f.root.inbox.nextStep.map(m=>m.id),[other])
   assert.deepEqual(f.bus.eventNames(),[])
+})
+
+test('审批与原生提问重叠不重复扣时，空闲主编的上下文不唤醒或打断成员',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout']})
+  const f=fixture(false,new EditionControl('issue','request'))
+  await f.run(()=>{
+    f.begin(f.root)
+    const child=f.start()
+    t.mock.timers.tick(7*minute)
+    f.emit(child,'approval/asked',{id:'A'})
+    t.mock.timers.tick(3*minute)
+    f.fetch(f.root,'question',1,'ask_user_question')
+    t.mock.timers.tick(10*minute)
+    f.emit(child,'approval/decided',{id:'A'})
+    assert.equal(f.messages.at(-1)?.approvalSessionId,'editor')
+    t.mock.timers.tick(20*minute)
+    f.result(f.root,'','question')
+    f.end(f.root)
+    t.mock.timers.tick(8*minute-1)
+    assert.equal(f.root.inbox.nextStep.length,0)
+    t.mock.timers.tick(1)
+    assert.equal(f.root.inbox.nextStep.length,1)
+    assert.equal(f.root.status,'idle')
+    f.finish(child)
+  })
+  assert.deepEqual(f.root.inbox.nextStep,[])
+  assert.deepEqual(f.cancelled,[])
+})
+
+test('同一步待领的排期与计时提醒合并，交稿时撤回，失败后只补未送达的内容',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout']})
+  for(const queueFirst of [true,false]) {
+    const control=new EditionControl('issue','request')
+    const f=fixture(true,control)
+    await f.run(()=>{
+      f.begin(f.root)
+      const queued=()=>{control.waiting=true;control.remind!()}
+      if(queueFirst) queued()
+      t.mock.timers.tick(15*minute)
+      if(!queueFirst) queued()
+      const inbox=f.root.inbox.nextStep
+      assert.equal(inbox.length,1)
+      assert.match(inbox[0].content[0].text,/15 minutes.*queued/)
+      control.writing=true
+      control.withdraw!()
+      assert.equal(inbox.length,0)
+      control.writing=false
+      control.remind!()
+      assert.match(inbox.shift()!.content[0].text,/15 minutes.*queued/)
+      control.remind!()
+      t.mock.timers.tick(30*minute)
+      assert.equal(inbox.length,0)
+      f.end(f.root)
+    })
+    assert.equal(control.remind,undefined)
+  }
 })

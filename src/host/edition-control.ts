@@ -25,6 +25,7 @@ export class EditionControl {
   readonly attemptId:string
   readonly members=new Map<string,string>()
   readonly reports=new Set<string>()
+  readonly reminders=new Set<string>()
   outcome?:Outcome
   writing=false
   takeover=false
@@ -93,6 +94,11 @@ export class EditionNotices {
     const off=[
       host.on('agent/inbox/inserted',({agent,message})=>{
         const control=this.roots.get(agent)
+        // An abort between claim and step/start returns input to nextTurn.
+        if(control && !control.active && message.source.kind==='briefroom-context' && control.reminders.has(message.id)) {
+          try {agent.inbox.remove(message.id)} catch { /* Detached during the return. */ }
+          return
+        }
         if(control?.recognizes(message)) control.reports.add(message.id)
         else if(control?.outcome && message.source.kind!=='briefroom-context') control.takeover=true
       }),

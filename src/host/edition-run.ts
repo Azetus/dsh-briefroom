@@ -66,7 +66,7 @@ function activity(participants:Map<string,Participant>, editor:Participant):Sess
   for (const [id,participant] of participants) {
     if (participant.approvals.size) return {status:'approval',approvalSessionId:id}
     for (const {name} of participant.calls.values()) {
-      if (name==='ask_user') return {status:'approval',approvalSessionId:id}
+      if (name==='ask_user' || name==='ask_user_question') return {status:'approval',approvalSessionId:id}
       if (name==='web_fetch' || name==='web_search') searching=true
       if (name==='wait_agent') waiting=true
     }
@@ -115,14 +115,18 @@ export async function runEdition(
   const nextCall=new Map([[sessionId,root.session.seq]])
   const activations=new Map<string,Set<string>>()
   let claimed=false
-  let disposeReminder:(()=>void)|undefined
+  let reminder:ReturnType<typeof editorReminder>|undefined
+  const reportActivity=(extra:SessionProgress={})=>{
+    const state=activity(participants,editor)
+    reminder?.approval(state.status==='approval')
+    progress({...state,...extra})
+  }
   let foreign=false
   let admitting=!incoming
   let onClaim:(()=>void)|undefined
   let offLateAdmission:(()=>void)|undefined
   const failure=new AbortController()
   const stop=AbortSignal.any([signal,failure.signal])
-  const timer=setTimeout(()=>failure.abort(new Error('采编等待超时，请在原生会话检查成员、模型或审批。')),15*60*1000)
 
   const retract=()=>{
     const pending=root.inbox.nextTurn.find(ownInput)
@@ -144,12 +148,12 @@ export async function runEdition(
     } else if (turn!==undefined) {
       if(!claimed && control) {
         notices?.bind(root!,control)
-        disposeReminder=editorReminder(root!,control)
+        reminder=editorReminder(root!,control)
       }
       claimed=true
       onClaim?.()
       editor.beginTurn(turn)
-      progress(activity(participants,editor))
+      reportActivity()
     }
   }
 
@@ -179,12 +183,12 @@ export async function runEdition(
       members.add(id)
       control?.members.set(id,runId)
       participants.set(id,new Participant(agent,runId))
-      progress({...activity(participants,editor),tool:'subagent',memberCount:members.size})
+      reportActivity({tool:'subagent',memberCount:members.size})
     }),
     host.on('subagent/end',({id,runId})=>{
       if (stop.aborted || id===sessionId || participants.get(id)?.runId!==runId) return
       participants.delete(id)
-      progress(activity(participants,editor))
+      reportActivity()
     }),
     host.on('session/event',(session,event)=>{
       if(control && session===root.session && ['permission/preset','sandbox/mode','approval/policy',
@@ -241,7 +245,7 @@ export async function runEdition(
           break
         default: return
       }
-      progress({...activity(participants,editor),...(fetched ? {fetched}:{}),
+      reportActivity({...(fetched ? {fetched}:{}),
         ...(type==='tool/call' && data.name!=='subagent' ? {tool:data.name}:{})})
     }),
   ]
@@ -294,8 +298,7 @@ export async function runEdition(
     throw error
   } finally {
     control?.end('failed')
-    disposeReminder?.()
-    clearTimeout(timer)
+    reminder?.dispose()
     stop.removeEventListener('abort',cancel)
     for (const dispose of off) dispose()
     retract()
