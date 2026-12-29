@@ -344,6 +344,24 @@ test('协作说明匹配原生能力，关闭任务板仍鼓励委派，缺少�
   assert.doesNotMatch(solo,/subagent|team_task_create/)
 })
 
+test('不传播带令牌或签名的引用，普通文章参数和锚点保持原样',async()=>{
+  const {call,issues}=setup()
+  const submit=(citation:object)=>call('publish',{...draft,stories:[{...story,sources:[{...source,...citation}]}]})
+  for(const suffix of ['?access_token=PRIVATE','?X-Amz-Signature=PRIVATE','#access_token=PRIVATE','?%61pi-key=PRIVATE']){
+    const href=source.href+suffix
+    for(const citation of [{href},{upstream:href},{claims:[{supports:'原始记录',upstream:href}]}]){
+      await assert.rejects(submit(citation),(error:Error)=>{
+        assert.match(error.message,/href|upstream/)
+        assert.doesNotMatch(error.message,/PRIVATE/)
+        return true
+      })
+    }
+  }
+  const href=source.href+'?id=05&section=science#table'
+  await submit({href})
+  assert.equal(issues[0].stories[0].sources[0].href,href)
+})
+
 test('一次交稿共用导语和正文，未提供短标题也能检索、展开和追问', async()=>{
   const {call,issues,tools}=setup()
   const {label,...article}=story

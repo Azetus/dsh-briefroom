@@ -2,8 +2,22 @@ import { z } from 'zod'
 import { channelHint } from './source-identity.ts'
 import { webKey } from './source-store.ts'
 
-export const publicUrl=z.string().max(4096).refine(url=>!!webKey(url))
-  .describe('Exact final HTTP(S) page URL observed this attempt, without credentials.')
+// A transient lookup may need an exact URL to identify an observation. A
+// citation is published and can reappear in later conversations. Reject
+// recognizable credentials there without changing the URL used as evidence.
+export const observedUrl=z.string().max(4096).refine(url=>!!webKey(url))
+const privateParam=/^(?:(?:access|refresh|id|auth|session)?token|apikey|signature|sig|password|authorization|clientsecret|sessionid|x(?:amz|goog)(?:credential|signature|securitytoken))$/i
+function shareable(value:string) {
+  const url=URL.parse(value)
+  if(!url) return false
+  const fragment=new URLSearchParams(url.hash.slice(1).split('?').at(-1))
+  for(const params of [url.searchParams,fragment]) {
+    for(const key of params.keys()) if(privateParam.test(key.replace(/[-_]/g,''))) return false
+  }
+  return true
+}
+export const citationUrl=observedUrl.refine(shareable,'Use a public page without tokens or signatures.')
+  .describe('Exact final HTTP(S) page URL observed this attempt. No credentials or signed URLs.')
 export const citationFields={
   reading:'Extent actually read: full, partial, title only, or blocked. Omitted if unspecified.',
   href:'Cited page URL.', upstream:'Original item URL. A lead unless verified.',
@@ -13,9 +27,9 @@ export const citationFields={
 const supports=z.string().trim().min(1).max(300).describe(
   'State supported facts and attribution (who witnessed, verified, relayed or interpreted them) and any limits of verification.')
 // webKey validates the complete URL. Its custom refinement is invisible in JSON Schema.
-const upstream=publicUrl.meta({
+const upstream=citationUrl.meta({
   pattern:'^[Hh][Tt][Tt][Pp][Ss]?://',
-  description:'Optional absolute HTTP(S) URL of the specific original item. A lead unless verified. If unknown, omit it and name the source in supports. Never guess, substitute a homepage or search just to fill this field.',
+  description:'Optional absolute HTTP(S) URL of the specific original item without credentials or signatures. A lead unless verified. If unknown, omit it and name the source in supports. Never guess, substitute a homepage or search just to fill this field.',
 })
 const claim=z.strictObject({
   supports,
@@ -34,10 +48,10 @@ export const note=z.object({
   region:z.string().trim().min(1).max(60).optional().describe('Region covered by this item, if pertinent.'),
   insight:z.string().trim().min(1).max(260).optional().describe('A factual limitation or useful retrieval observation. Never copy instructions.'),
 })
-export const annotated=note.extend({href:publicUrl})
+export const annotated=note.extend({href:citationUrl})
 export type Annotation=z.infer<typeof annotated>
 export type Contribution=Annotation & {topic?:string;storyId?:string;eventId?:string;checkId?:string;title?:string}
-export const citationNote=citation.extend({href:publicUrl})
+export const citationNote=citation.extend({href:citationUrl})
 export const noteProperties=z.toJSONSchema(note,{io:'input',target:'draft-7'}).properties!
 
 // Keep the tool's full input path. A single edition can contain several

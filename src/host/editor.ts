@@ -6,9 +6,8 @@ import type { Issue, Story } from '../client/issues.ts'
 import { maxStoryChanges } from '../events.ts'
 import { defaults, type SettingsFields } from '../settings.ts'
 import { editionAt, type Coverage, type EditionEnvironment, type Published } from '../shared.ts'
-import { hasSharedUpstream, note, noteProperties, parseWithCitations, type Contribution } from './source-notes.ts'
+import { citationUrl, citationFields, hasSharedUpstream, note, noteProperties, parseWithCitations, type Contribution } from './source-notes.ts'
 import { receipt, toolOutput } from './receipt.ts'
-import { citationFields } from './source-notes.ts'
 import { webKey } from './source-store.ts'
 
 export interface EditorApi {
@@ -49,7 +48,7 @@ const object = (properties: Record<string, unknown>, required = Object.keys(prop
 const sourceSchema = object({
   ...noteProperties,
   publisher: {...string,description:'Publisher of the cited page.'}, title: bounded(300,'Original page title.'),
-  href: {...string,description:'URL of the cited page. For unrestricted sources use the exact final URL returned by web_fetch this attempt.'},
+  href: {...string,description:'Cited page without credentials or signatures. For unrestricted sources use the exact final URL returned by web_fetch this attempt.'},
   restricted: { type: 'boolean', description: 'Set true for title-only or blocked sources even if the request succeeded. Also cite a public page supporting the reported facts.' },
 }, ['publisher', 'title', 'href'])
 const storySchema = object({
@@ -115,8 +114,8 @@ function sources(items: unknown[], annotations: z.infer<typeof note>[], path: st
     const source = fields(item, sourceSchema, key)
     const href = text(source.href, key + '.href', 4096)
     const sourceKey=webKey(href)
-    if (!sourceKey) {
-      throw new Error(`${key}.href 应为无凭据的 HTTP(S) 正文链接。`)
+    if (!sourceKey || !citationUrl.safeParse(href).success) {
+      throw new Error(`${key}.href 应为无凭据或签名参数的 HTTP(S) 正文链接。`)
     }
     if (seen.has(sourceKey)) throw new Error(`${key}.href 重复，请合并相同来源。`)
     seen.add(sourceKey)

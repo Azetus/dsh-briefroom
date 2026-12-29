@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Exchange, Job, Published } from '../shared.ts'
 import { settingsFieldsSchema } from './settings.ts'
-import { citation } from './source-notes.ts'
+import { citation, citationUrl } from './source-notes.ts'
 import { maxStoryChanges } from '../events.ts'
 
 const str = z.string()
@@ -32,7 +32,7 @@ const story = z.object({
   linkIn: str.optional(), details: strings.min(1).max(3), note: str.optional(),
   questions: z.tuple([str,str]),
   sources: z.array(z.object({
-    title: str, publisher: str, href: z.url({protocol:/^https?$/}).optional(), restricted: z.boolean().optional(),
+    title: str, publisher: str, href: citationUrl.optional(), restricted: z.boolean().optional(),
     ...citation.shape,
   })),
   previousId: str.optional(), correction: str.optional(),

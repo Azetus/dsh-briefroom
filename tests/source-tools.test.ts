@@ -65,7 +65,7 @@ test('核查指出原链的完整位置，纠错提示不回显输入', async ()
   const exec = { signal: new AbortController().signal, agent: { session: { id: 'editor', header: {} } } }
   const href = 'https://city.example/report'
   const outcome = { kind: 'progress', summary: '搬迁期限待定' }
-  for (const upstream of ['白鹭通讯社', 'https://user:secret@city.example/', 'X'.repeat(4097), null]) {
+  for (const upstream of ['白鹭通讯社', 'https://user:secret@city.example/', 'https://city.example/?signature=secret', 'X'.repeat(4097), null]) {
     const note = { href, upstream, claims: [{ supports: '通知', upstream }] }
     const path = 'results[0].sources[0]'
     for (const conditionIds of [['c1'], ['c1', 'c2']]) {

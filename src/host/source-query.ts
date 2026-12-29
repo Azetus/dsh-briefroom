@@ -3,14 +3,14 @@ import { z } from 'zod'
 import type { Newsroom } from './newsroom.ts'
 import { ChannelIndex,channelHint,identifier } from './source-identity.ts'
 import { receipt,toolOutput } from './receipt.ts'
-import { note,publicUrl } from './source-notes.ts'
+import { note,observedUrl } from './source-notes.ts'
 import { lesson } from './source-experience.ts'
 import type { SourceState } from './source-store.ts'
 import { matchesTopic } from '../topics.ts'
 
 const text=z.string().trim().min(1).max(300)
 const lead=z.strictObject({
-  href:publicUrl.describe('URL observed in successful search or fetch this attempt.'),
+  href:observedUrl.describe('URL observed in successful search or fetch this attempt.'),
   channel:channelHint.extend({canonicalUrl:channelHint.shape.canonicalUrl.unwrap().describe('Verified same-host public homepage of this channel.')})
     .describe('Verified publishing channel for this lead.'),
   reading:note.shape.reading,language:note.shape.language,region:note.shape.region,insight:note.shape.insight,
@@ -18,7 +18,7 @@ const lead=z.strictObject({
 export const researchSchema=z.strictObject({
   action:z.enum(['lookup','review','report','pending']).describe('Find channels, review lessons and observations, report learning, or get historical links.'),
   runId:text.describe('Current assigned edition ID.'),
-  leadUrl:publicUrl.optional().describe('Observed URL for lookup. Optional exact URL filter for review.'),
+  leadUrl:observedUrl.optional().describe('Observed URL for lookup. Optional exact URL filter for review.'),
   event:text.optional().describe('Current event for lookup by URL or report of an unused lead.'),
   eventId:text.optional().describe('Assigned event ID for lookup without a new URL, required for pending.'),
   changeId:text.optional().describe('Assigned awaiting-coverage change ID for pending.'),
