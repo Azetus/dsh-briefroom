@@ -246,7 +246,7 @@ test('多页面提交不创建重复会话，用户重试可继续同一问答�
 
 test('重启后按请求读取原生结果，不重新投递模型',async()=>{
   const {store,room,sent} = fixture()
-  await store.exchanges.put('q',{...input,id:'q',startedAt:1,sessionId:'bound',status:'running',answer:'',tools:[]})
+  await store.exchanges.put('q',{...input,id:'q',startedAt:1,sessionId:'bound',status:'running',answer:''})
   await room.load()
   assert.equal(room.snapshot().exchanges[0].answer,'原生历史恢复')
   assert.equal(sent.length,0)
@@ -256,7 +256,7 @@ test('两期分配不同采编，按期续问，重启后可继续访问旧编�
   const store = storage()
   const old = {...issues[0],id:'old',runId:'old',sessionId:'legacy',publishedAt:1}
   await store.issues.put(old.id,old)
-  await store.jobs.put('editor',{id:old.id,sessionId:'legacy',status:'completed',startedAt:1,tools:[]})
+  await store.jobs.put('editor',{id:old.id,sessionId:'legacy',status:'completed',startedAt:1})
   const calls: {session:string; prompt:string}[] = []
   const titles: string[] = []
   let room: Newsroom
@@ -341,7 +341,7 @@ test('准备时取消，迟到的启动写入或写入失败不能接管下一�
 test('重启后无法验证旧主编，显式重试换会话和 DSH 请求号，重新核实后只刊出一份',async()=>{
   const store = storage()
   const id = randomUUID()
-  await store.jobs.put('editor',{id,attemptId:id,sessionId:'mine',status:'running',startedAt:1,tools:[]})
+  await store.jobs.put('editor',{id,attemptId:id,sessionId:'mine',status:'running',startedAt:1})
   const {room,ready,sent,finish} = fixture(store)
   await room.load()
   assert.equal(room.snapshot().edition?.status,'failed')
@@ -374,7 +374,7 @@ test('重启后无法验证旧主编，显式重试换会话和 DSH 请求号，
 test('旧编辑部的失败任务重试时隔离，后一次尝试不继承前一次的取页凭据',async()=>{
   const store = storage()
   const id = randomUUID()
-  await store.jobs.put('editor',{id,sessionId:'legacy',status:'failed',startedAt:1,tools:[]})
+  await store.jobs.put('editor',{id,sessionId:'legacy',status:'failed',startedAt:1})
   const story = issues[0].stories[0]
   const issue = {...issues[0],id,stories:[story]}
   const attempts: string[] = []
@@ -436,7 +436,7 @@ test('跨期引用包含期号、受限说明和更正，拒绝失效的引用�
 test('重启时缺少协作状态须换新主编，保留原配置；插件退出不再等待成员',async()=>{
   const store=storage()
   const id=randomUUID()
-  await store.jobs.put('editor',{id,attemptId:id,sessionId:'crashed',status:'running',startedAt:1,tools:[],
+  await store.jobs.put('editor',{id,attemptId:id,sessionId:'crashed',status:'running',startedAt:1,
     configuration:{version:8,fields:resolveSettings({topics:['自定义专题']})}})
   const {room,ready,sent}=fixture(store)
   await room.load()
@@ -640,6 +640,8 @@ test('没有主动观察时，管理工具调用不为当前报道补记普通�
     await waitForIdle(room)
     await room.close()
     assert.equal(stored(),undefined,tool)
+    const saved=store.exchanges.get('turn')!
+    assert(!('tools' in saved) && !('management' in saved))
   }
 })
 

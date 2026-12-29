@@ -19,7 +19,7 @@ const catalog = issues.map((issue,i) => ({
 const [current, previous] = catalog
 
 test('已让位的自动采编不再提示重试，保留普通失败和手动停止后的重试',()=>{
-  const job:Job={id:'auto',status:'cancelled',startedAt:0,tools:[]}
+  const job:Job={id:'auto',status:'cancelled',startedAt:0}
   assert.equal(canRetryEdition({...job,error:supersededEdition}),false)
   assert.equal(canRetryEdition(job),true)
   assert.equal(canRetryEdition({...job,status:'failed'}),true)
@@ -41,7 +41,7 @@ test('发送时区分手写、原样建议、组合建议、改写及来源不�
 
 test('重试仅沿用同一记忆版本下的原有来源，不给旧回答或已清空的追问补学',()=>{
   const retry:Exchange={id:randomUUID(),status:'cancelled',issueId:current.id,storyIds:[],question:'怎样部署？',
-    startedAt:0,after:1,answer:'',tools:[],origin:'edited',memoryVersion:4}
+    startedAt:0,after:1,answer:'',origin:'edited',memoryVersion:4}
   assert.deepEqual(questionMemory(4,retry.question,[],retry),{memoryVersion:4,origin:'edited'})
   assert.deepEqual(questionMemory(5,retry.question,[],retry),{})
   assert.deepEqual(questionMemory(4,retry.question,[],{...retry,memoryVersion:undefined}),{})
@@ -163,7 +163,7 @@ test('同一追问的流式片段只占一个位置，继续阅读与重试按�
   const reader = expand(step(restore(null,catalog),1,catalog),0)
   const initial: Exchange = {
     id:'q1', issueId:current.id, startedAt:1, status:'running', after:1,
-    answer:'答', question:'问题', storyIds:[], tools:[],
+    answer:'答', question:'问题', storyIds:[],
   }
   const complete = {...initial, answer:'答复', status:'completed'} as const
   const next = {...initial, id:'q2', startedAt:2, status:'cancelled'} as const

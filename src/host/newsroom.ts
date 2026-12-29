@@ -99,7 +99,7 @@ export class Newsroom {
   private library?:LibraryService
   private manager?:MemoryManager
   private interestReview?:InterestReview
-  private readonly questions=new Map<string,{task:Exchange;version:number;note?:{storyId:string;observation:string;shortInterest?:string}}>()
+  private readonly questions=new Map<string,{task:Exchange;version:number;management?:boolean;note?:{storyId:string;observation:string;shortInterest?:string}}>()
   private sources?:SourceStore
   private sourceAttempt?:SourceAttempt
   private plan?:EventPlan
@@ -174,7 +174,7 @@ export class Newsroom {
     const {version,note}=pending
     // A management lookup can accompany a real news question. Suppress only
     // the fallback signal inferred from whichever story happens to be open.
-    if(!note && task.tools.some(t=>['briefroom_memory','briefroom_settings','briefroom_source_memory','briefroom_follow'].includes(t))) return
+    if(!note && pending.management) return
     const storyId=note?.storyId ?? (task.storyIds.length===1 ? task.storyIds[0] : !task.storyIds.length ? task.focusId : undefined)
     if(storyId) await this.library?.answered(version,storyId,{
       exchangeId:task.id,origin:task.origin ?? 'unknown',...(note && {observation:note.observation}),
@@ -477,7 +477,7 @@ export class Newsroom {
     delete fields.persona.customText
     configuration={...configuration,fields}
     this.fetched.clear()
-    const job: Job = {id:runId, attemptId, configuration, status:'starting', tools:[], startedAt:Date.now(), sessionId,
+    const job: Job = {id:runId, attemptId, configuration, status:'starting', startedAt:Date.now(), sessionId,
       ...(instructions ? {instructions} : {})}
     const priorControl=this.control
     this.control=control
@@ -511,7 +511,7 @@ export class Newsroom {
     const previous = this.exchanges.findLast(q => q.issueId === input.issueId)
     if (active(previous)) throw new Error('本期已有问题正在处理，请稍等。')
     const task: Exchange = { ...input, id, sessionId:previous?.sessionId,
-      answer:'', startedAt:Date.now(), status:'starting', tools:[] }
+      answer:'', startedAt:Date.now(), status:'starting' }
     this.exchanges.push(task)
     try { await this.save(task) }
     catch (error) { this.exchanges = this.exchanges.filter(q => q !== task); throw error }
@@ -573,13 +573,16 @@ export class Newsroom {
           task.status = progress.status
           task.approvalSessionId=progress.approvalSessionId
         }
-        if (progress.tool) task.tools.push(progress.tool)
+        if (isQuestion(task) && progress.tool && ['briefroom_memory','briefroom_settings','briefroom_source_memory','briefroom_follow'].includes(progress.tool)) {
+          const pending=this.questions.get(task.id)
+          if(pending) pending.management=true
+        }
         if (isQuestion(task) && progress.answer !== undefined) task.answer = progress.answer
         if (!isQuestion(task) && progress.fetched && URL.canParse(progress.fetched)) {
           this.fetched.add(evidenceKey(progress.fetched))
           task.pageCount=this.fetched.size
         }
-        if (!isQuestion(task) && !progress.status && !progress.tool && !progress.environment && !progress.fetched) return
+        if (!isQuestion(task) && !progress.status && progress.memberCount===undefined && !progress.environment && !progress.fetched) return
         this.notify()
       }, fields && !isQuestion(task) ? {
         fields, incoming, render, control, observe:attempt?.enabled || review ? observation=>{

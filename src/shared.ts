@@ -41,7 +41,6 @@ export interface Job {
   error?: string
   startedAt: number
   endedAt?: number
-  tools: string[]
 }
 export interface Exchange extends Job, AskInput {
   answer: string
@@ -69,7 +68,7 @@ export interface AskInput {
   question: string
   /** Number of reading turns before this question. */
   after: number
-  /** Older clients and readers without personalization omit these fields. */
+  /** Omitted when the question is not eligible for personalization. */
   origin?: QuestionOrigin
   memoryVersion?: number
 }

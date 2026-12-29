@@ -44,7 +44,7 @@ function fixture(t: TestContext) {
       if (active(state.edition)) throw new Error('采编中')
       input.signal.throwIfAborted()
       runs.push(configuration)
-      state.edition = { id, attemptId:id, sessionId, configuration, status: 'running', startedAt: Date.now(), tools: [] }
+      state.edition = { id, attemptId:id, sessionId, configuration, status: 'running', startedAt: Date.now() }
       changed()
       input.ready({ prompt: sessionId, environment: { provider: 'ds', model: 'flash', board: false, delegate: false } })
       return id
@@ -62,7 +62,7 @@ function fixture(t: TestContext) {
     },
   }
   const manual = (busy: boolean) => {
-    state.edition = busy ? { id: 'manual', status: 'running', startedAt: Date.now(), tools: [] } : undefined
+    state.edition = busy ? { id: 'manual', status: 'running', startedAt: Date.now() } : undefined
     changed()
   }
   const saved = new Map<string, Receipt>()

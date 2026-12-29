@@ -1,6 +1,6 @@
 # Briefroom 持久化数据
 
-本文按 `dsh-briefroom` 0.1.0（`1071d7d`）的写入与读取逻辑整理。查工具参数、回执及调用权限请看 [工具说明](TOOLS.md)。维护存储结构时，先对照各节链接中的 Zod 校验，再检查实际写入路径。页面与工具拿到的对象可能经过裁剪、合并或补算。
+本文按 `dsh-briefroom` 0.1.0（当前工作树）的写入与读取逻辑整理。查工具参数、回执及调用权限请看 [工具说明](TOOLS.md)。维护存储结构时，先对照各节链接中的 Zod 校验，再检查实际写入路径。页面与工具拿到的对象可能经过裁剪、合并或补算。
 
 ## 存储位置与类型约定
 
@@ -117,7 +117,6 @@ type Job = {
   environment?: EditionEnvironment
   memberCount?: number
   pageCount?: number
-  tools: string[]
   startedAt: Millis
   endedAt?: Millis
   error?: string
@@ -153,7 +152,7 @@ type Exchange = Job & {
 ```
 
 - `instructions` 是本期要求。`configuration` 保存采编启动时的设置版本、时段身份、名称和生效配置，排除未启用的自定义文风草稿。`coverage` 见第 3 节。`environment` 记录实际模型提供方、模型、思考档位、可否委派、团队看板状态及能力受限提示。
-- `memberCount` 和 `pageCount` 分别记录成员数量、已取页的去重计数。`tools` 按进度回报追加工具名称。运行时用于定位审批的 `approvalSessionId` 不在 `Job` 存储定义中。
+- `memberCount` 和 `pageCount` 分别记录成员数量、已取页的去重计数。工具名不随作业持久化。符合学习条件的追问在内存中标记是否调用过管理工具，仅在无显式观察时抑制兜底信号，追问结束即丢弃。运行时用于定位审批的 `approvalSessionId` 不在 `Job` 存储定义中。
 - `issueId` 为当前期次，`storyIds` 为明确选中的报道，`focusId` 为没有显式选择时的焦点报道。`after` 是提问前的阅读轮次数。`origin` 区分手写、修改推荐、直接选择推荐和来源未知。`memoryVersion` 是提问时的个性化偏好版本，决定回答完成后能否写入观察。完整问答在 `exchanges`，兴趣记录只保存关联和简短观察。
 
 ## 2. `briefroom_settings` · 全局设置与时段

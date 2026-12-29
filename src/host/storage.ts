@@ -14,7 +14,7 @@ const coverage=z.array(z.object({
   slotId:str,taskId:str,scheduledAt:str,timeZone:str,scope:str,from:str,through:str,
 })).optional()
 const job = z.object({
-  id: str, attemptId: str.optional(), sessionId: str.optional(), tools: z.array(str),
+  id: str, attemptId: str.optional(), sessionId: str.optional(),
   instructions: str.optional(),
   configuration:z.object({
     version,slotId:str.optional(),slotName:str.optional(),fields:settingsFieldsSchema.required(),coverage,
