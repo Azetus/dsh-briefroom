@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { SettingsFields } from '../settings.ts'
 import type { Published } from '../shared.ts'
 import { containsScope,sameTopic } from '../topics.ts'
-import { angle,assignedTo,canonical,day,excluded,focus,lastSupport,suppressedArchive,type Evidence,type Learning } from './interests.ts'
+import { angle,assignedTo,canonical,day,excluded,focus,lastSupport,openCounters,suppressedArchive,type Evidence,type Learning } from './interests.ts'
 import type { SourceObservation } from './source-observations.ts'
 import { applyChanges,reportSchema,type Offered,type Report,type ReviewContext } from './interest-changes.ts'
 export { changeSchema,type Change } from './interest-changes.ts'
@@ -119,6 +119,7 @@ export class InterestReview {
       if(!keys.has(value)) keys.set(value,String(keys.size+1))
       return keys.get(value)!
     }
+    const all=new Map(context.data.signals.map(s=>[s.id,s]))
     const rowsOnPage=page.map(s=>{
       const {eventId,changeId,changeIds,title,sources}=stories.get(s.storyId)!.story
       const links=sources.flatMap(v=>!v.restricted && v.href?[v.href.split('#')[0]]:[])
@@ -134,6 +135,9 @@ export class InterestReview {
         ...(eventId && {event:eventId}),...(linked && {interest:linked}),
         ...(s.origin && {origin:s.origin}),...(s.observation && {angle:s.observation}),
         ...(linked && interests.find(i=>i.id===linked)?.against.includes(s.id) && {counter:true}),
+        ...(s.resolved && {resolved:true}),
+        ...(s.kind==='skip' && fresh && {sameStoryInterests:interests.filter(i=>
+          i.refs.some(id=>all.get(id)?.storyId===s.storyId)).map(i=>i.id)}),
         ...(fresh && {pending:true}),
         context:changeId || changeIds?.length || (eventId && tracked.includes(eventId))?'tracked':s.context ?? 'unknown'}
     })
@@ -148,13 +152,12 @@ export class InterestReview {
       coverage.push({issue:issueId,event:story.eventId,presentation:presented.has(story.id)?'chat_cursor':'unknown'})
       if(coverage.length===8) break
     }
-    const all=new Map(context.data.signals.map(s=>[s.id,s]))
     return {status:'ok',now,evidence,history,pending,coverage,
       guidance:'Use fresh evidence once. Linked pending history may inform its own interest once. Other history is read-only. Skip reporting when nothing needs attention. Use reviewed for explicit no-change decisions.',
       interests:interests.map(i=>{
         this.offeredIds.known.set(i.id,i.version)
         const at=lastSupport(i,all)
-        return {id:i.id,topic:i.topic,version:i.version,stage:i.stage,contested:!!i.against.length,
+        return {id:i.id,topic:i.topic,version:i.version,stage:i.stage,contested:openCounters(i,all).length>0,
           ...(Number.isFinite(at) && {lastSupportedAt:at}),...(i.reviewedAt!==undefined && {lastReviewedAt:i.reviewedAt}),
           due:due.includes(i),
           ...(i.archive && {earlierAngle:i.archive.angle})}

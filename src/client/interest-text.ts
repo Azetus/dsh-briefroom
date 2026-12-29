@@ -18,5 +18,5 @@ export function interestStatus(item:Interest,t:Translate) {
 export function activityLabel(reason:Interest['reasons'][number],t:Translate) {
   const key=reason.kind==='question' && reason.origin && reason.origin!=='unknown'
     ? 'settings.question.'+reason.origin : 'settings.'+reason.kind
-  return reason.against ? t(key)+' · '+t('settings.counterexample') : t(key)
+  return reason.against ? t(key)+' · '+t(reason.resolved?'settings.resolvedCounter':'settings.counterexample') : t(key)
 }

@@ -167,6 +167,79 @@ test('旧版已核对的整期建议下的展开不在升级时自动给短期�
   assert.equal(data.items.length,0)
 })
 
+test('只有待核对的跳过时也提示本期范围内的事件，不记作整期推荐，核对后停止提示',async()=>{
+  const f=fixture()
+  await f.library.action({action:'signal',kind:'skip',storyIds:['s0'],version:0})
+  const editor=f.editor()
+  assert.equal(f.library.hints({...defaults,scope:'only',topics:['游戏']},[],editor),'')
+  assert.equal(f.library.hints(defaults,['e0'],editor),'')
+  assert.match(f.library.hints(defaults,[],editor),/skipped events.*"e0"/)
+  assert.equal(editor.pending,false)
+  const review=f.attempt()
+  await f.save(review,[],[f.read(review).evidence[0].id])
+  assert.equal(f.library.hints(defaults),'')
+})
+
+test('跳过先减少同一事件的收藏推荐，核对为单篇后不会反复否决长期兴趣',async()=>{
+  const f=fixture()
+  await f.ask(0)
+  await f.create()
+  await f.ask(1)
+  await f.submit(({interests:[a],evidence:[s]})=>[{action:'promote',id:a.id,version:a.version,evidence:[s.id]}])
+  f.days[2].stories[0].eventId='e0'
+  await f.library.action({action:'save',storyId:'s2',value:true,version:0})
+  const before=f.editor()
+  assert.match(f.library.hints(defaults,[],before),/Saved leads/)
+  f.clock.at+=day
+  await f.library.action({action:'signal',kind:'skip',storyIds:['s0'],version:0})
+  assert.match(f.library.hints(defaults,[],before),/Saved leads/)
+  const hint=f.library.hints(defaults)
+  assert.match(hint,/硬件门槛/)
+  assert.doesNotMatch(hint,/Saved leads/)
+  const r=f.attempt()
+  const {evidence:[skip],interests:[item]}=f.read(r)
+  assert.deepEqual(skip.sameStoryInterests,[item.id])
+  await f.save(r,[],[skip.id])
+  assert.match(f.library.hints(defaults),/硬件门槛/)
+  assert.equal(f.read(f.attempt()).interests[0].contested,false)
+  assert.equal(f.library.snapshot().interests.find(i=>i.topic===topic)?.lastSupportedAt,f.clock.at-day)
+})
+
+test('反例需后续新支持才能显式解除，普通确认不解除，解除保留历史且允许再度削弱',async()=>{
+  const f=fixture()
+  await f.ask(0)
+  await f.create()
+  const skip=async(i:number)=>{
+    f.clock.at+=day
+    await f.library.action({action:'signal',kind:'skip',storyIds:['s'+i],version:0})
+    await f.submit(({interests:[a],evidence:[s]})=>[{action:'weaken',id:a.id,version:a.version,evidence:[s.id]}])
+    assert.equal(f.library.hints(defaults),'')
+  }
+  await f.ask(1)
+  await skip(2)
+  const change=(action:'confirm'|'promote'|'resolve')=>f.submit(({interests:[a],evidence:[s]})=>[
+    {action,id:a.id,version:a.version,evidence:[s.id]},
+  ])
+  await assert.rejects(change('resolve'),/later/)
+  f.clock.at+=day
+  await f.ask(3)
+  await change('confirm')
+  assert.equal(f.library.hints(defaults),'')
+  await f.ask(4)
+  await assert.rejects(change('promote'),/Promote/)
+  const result=await change('resolve')
+  assert.equal(result.status,'saved')
+  assert.equal(result.changes[0].action,'resolve')
+  assert.match(f.library.hints(defaults),/硬件门槛/)
+  const page=f.read(f.attempt())
+  assert.equal(page.interests[0].contested,false)
+  assert(page.history.some(s=>s.counter && s.resolved))
+  assert(f.library.snapshot().interests.find(i=>i.topic===topic)?.reasons.some(s=>s.resolved))
+  await skip(5)
+  await f.library.memory({action:'exclude',version:0,topic})
+  assert.deepEqual(f.read(f.attempt()).interests,[])
+})
+
 test('较新的反例不能延长支持，最后一条正面依据失效时反例不会重新变成可用支持',async()=>{
   const f=fixture(3)
   await f.ask(0)

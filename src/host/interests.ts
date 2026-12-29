@@ -25,6 +25,7 @@ const evidence=legacy.extend({
   reviewedAt:z.number().optional(),related:id.optional(),
   context:z.enum(['tracked','saved_lead','suggestions_seen']).optional(),
   acceptedExpansion:z.literal(true).optional(),
+  resolved:z.literal(true).optional(),
 })
 const inference=z.strictObject({
   id,version:z.number().int().positive(),topic,refs:z.array(id),against:z.array(id),
@@ -152,7 +153,8 @@ export function appendEvidence(data:Learning,entry:NonNullable<ReturnType<Catalo
     const existing=data.items.find(i=>canonical(i.topic)===canonical(shortInterest))
     if(!existing && data.items.length<60) {
       data.items.push({id:randomUUID(),version:1,topic:shortInterest,stage:'short',refs:[row.id],against:[]})
-    } else if(existing?.stage==='short' && !existing.corrected && !existing.against.length) {
+    } else if(existing?.stage==='short' && !existing.corrected &&
+      !data.signals.some(s=>existing.against.includes(s.id) && !s.resolved)) {
       existing.refs.push(row.id)
       existing.version++
     } else if(existing) row.related=existing.id
@@ -227,6 +229,13 @@ export function assignedTo(data:Learning) {
   return new Map(data.items.flatMap(i=>[...i.refs,...i.against].map(ref=>[ref,i.id] as const)))
 }
 
+export function openCounters(item:Inference,signals:Map<string,Evidence>) {
+  return item.against.flatMap(id=>{
+    const row=signals.get(id)
+    return row && !row.resolved ? [row] : []
+  })
+}
+
 export function describeInterests(data:Learning,stories:Catalog,blocked:string[]) {
   const signals=new Map(data.signals.map(s=>[s.id,s]))
   const assigned=assignedTo(data)
@@ -237,7 +246,7 @@ export function describeInterests(data:Learning,stories:Catalog,blocked:string[]
     const corrected=!!item?.corrected || group.some(s=>s.corrected)
     const stage=item?.stage ?? (corrected?'short':'observation')
     const support=group.filter(s=>s.kind!=='skip' && !item?.against.includes(s.id))
-    const opposed=item?.against.length || group.some(s=>s.kind==='skip')
+    const opposed=item && openCounters(item,signals).length>0
     const suppressed=excluded(blocked,label) || (item && suppressedArchive(item,blocked)) || support.some(s=>{
         const {story}=stories.get(s.storyId)!
         return excluded(blocked,[story.topic,story.title,s.observation].join(' '))
@@ -252,15 +261,13 @@ export function describeInterests(data:Learning,stories:Catalog,blocked:string[]
       reasons:group.slice(-4).reverse().map(({id,issueId,storyId,kind,at,exchangeId,origin,observation})=>({
         issueId,storyId,kind,at,title:stories.get(storyId)!.story.title.slice(0,100),
         ...(item?.against.includes(id) && {against:true as const}),
+        ...(signals.get(id)?.resolved && {resolved:true as const}),
         ...(exchangeId && {exchangeId}),...(origin && {origin}),...(observation && {observation}),
       }))})
   }
   for(const item of data.items) {
     const refs=[...item.refs,...item.against]
-    const group=refs.map(id=>signals.get(id)!)
-    const skipped=data.signals.filter(s=>s.kind==='skip' && group.some(r=>r.storyId===s.storyId) && !assigned.has(s.id))
-    for(const s of skipped) assigned.set(s.id,item.id)
-    show(item.topic,[...group,...skipped],item)
+    show(item.topic,refs.map(id=>signals.get(id)!),item)
   }
   for(const s of data.signals) if(!assigned.has(s.id)) {
     const key=canonical(s.topic)

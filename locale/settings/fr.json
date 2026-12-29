@@ -235,6 +235,7 @@
   "settings.lastSupported": "Dernier indice favorable le {date}",
   "settings.lastReviewed": "Dernier examen le {date}",
   "settings.counterexample": "Contre-exemple",
+  "settings.resolvedCounter": "Contre-exemple résolu",
   "settings.archivedReasons": "Résumé des anciens indices supprimés",
   "settings.noReasons": "Aucun indice disponible.",
   "settings.question": "Question",

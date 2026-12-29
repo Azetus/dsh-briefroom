@@ -19,7 +19,7 @@ export interface Interest {
   expiresAt:number
   reasons:{
     storyId:string;title:string;kind:SignalKind;at:number;issueId?:string
-    exchangeId?:string;observation?:string;origin?:QuestionOrigin;against?:true
+    exchangeId?:string;observation?:string;origin?:QuestionOrigin;against?:true;resolved?:true
   }[]
   corrected:boolean
 }

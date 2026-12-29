@@ -235,6 +235,7 @@
   "settings.lastSupported": "Last supporting evidence {date}",
   "settings.lastReviewed": "Last reviewed {date}",
   "settings.counterexample": "Counterexample",
+  "settings.resolvedCounter": "Resolved counterexample",
   "settings.archivedReasons": "Summary of older evidence that has been removed",
   "settings.noReasons": "No evidence available.",
   "settings.question": "Asked about",

@@ -67,5 +67,8 @@ test('追问依据区分输入、改写、原样建议，旧记录保持未知',
     assert.equal(activityLabel({...reason,kind:'skip'},t),dict['settings.skip'])
     assert.equal(activityLabel({...reason,origin:'manual',against:true},t),
       dict['settings.question.manual']+' · '+dict['settings.counterexample'])
+    assert.equal(activityLabel({...reason,kind:'skip',against:true,resolved:true},t),
+      dict['settings.skip']+' · '+dict['settings.resolvedCounter'])
+    assert.notEqual(dict['settings.resolvedCounter'],dict['settings.counterexample'])
   }
 })

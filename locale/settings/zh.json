@@ -235,6 +235,7 @@
   "settings.lastSupported": "最近的支持依据 {date}",
   "settings.lastReviewed": "上次回顾 {date}",
   "settings.counterexample": "反例",
+  "settings.resolvedCounter": "已解除的反例",
   "settings.archivedReasons": "旧依据已清理，以下为保留的摘要",
   "settings.noReasons": "暂无可查看的依据。",
   "settings.question": "追问",

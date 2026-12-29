@@ -235,6 +235,7 @@
   "settings.lastSupported": "Letzter Beleg am {date}",
   "settings.lastReviewed": "Zuletzt überprüft am {date}",
   "settings.counterexample": "Gegenbeispiel",
+  "settings.resolvedCounter": "Geklärtes Gegenbeispiel",
   "settings.archivedReasons": "Zusammenfassung der inzwischen gelöschten älteren Belege",
   "settings.noReasons": "Keine Belege verfügbar.",
   "settings.question": "Nachgefragt",

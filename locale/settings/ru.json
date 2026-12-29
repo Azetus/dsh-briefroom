@@ -235,6 +235,7 @@
   "settings.lastSupported": "Последнее подтверждение {date}",
   "settings.lastReviewed": "Последняя проверка {date}",
   "settings.counterexample": "Контрпример",
+  "settings.resolvedCounter": "Пересмотренный контрпример",
   "settings.archivedReasons": "Краткая сводка ранее удалённых данных",
   "settings.noReasons": "Нет доступных данных.",
   "settings.question": "Вопрос",

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { supports,assignedTo,canonical,excluded,focus,supportsInterest,
+import { supports,assignedTo,canonical,excluded,focus,openCounters,supportsInterest,
   type Catalog,type Evidence,type Inference,type Learning } from './interests.ts'
 
 const id=z.string().min(1).max(200)
 const version=z.number().int().positive()
 export const changeSchema=z.strictObject({
-  action:z.enum(['create','confirm','revise','weaken','promote','demote','remove','merge']),
+  action:z.enum(['create','confirm','revise','weaken','resolve','promote','demote','remove','merge']),
   topic:focus.optional().describe('Plain reading angle. Required for create or revise only.'),
   id:id.optional(),version:version.optional(),
   evidence:z.array(id).max(16).optional().describe('Fresh evidence IDs. Required for new support or a broader scope.'),
@@ -117,9 +117,17 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
       } else {
         if(c.topic) item.topic=c.topic
         const support=item.refs.flatMap(ref=>evidence.get(ref) ?? [])
+        const counters=openCounters(item,evidence)
+        if(c.action==='resolve'){
+          const latest=Math.max(...counters.map(s=>s.at))
+          if(!counters.length || !fresh.some(s=>s.at>latest)) {
+            throw new Error('Resolving active counterevidence requires later, unassigned support.')
+          }
+          for(const row of counters) row.resolved=true
+        }
         if(c.action==='promote'){
           const prior=support.filter(s=>!rows.includes(s))
-          if(item.stage!=='short' || item.against.length || !rows.some(supports) || !prior.some(supports)) {
+          if(item.stage!=='short' || counters.length || !rows.some(supports) || !prior.some(supports)) {
             throw new Error('Promote only an existing short interest with fresh corroboration.')
           }
           item.stage='long'

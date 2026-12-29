@@ -235,6 +235,7 @@
   "settings.lastSupported": "Último indicio a favor el {date}",
   "settings.lastReviewed": "Última revisión el {date}",
   "settings.counterexample": "Contraejemplo",
+  "settings.resolvedCounter": "Contraejemplo resuelto",
   "settings.archivedReasons": "Resumen de los indicios anteriores que se han eliminado",
   "settings.noReasons": "No hay indicios disponibles.",
   "settings.question": "Pregunta",

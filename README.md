@@ -63,7 +63,7 @@ Under **Schedule**, select **Enable schedule** beside a saved draft. Keep DSH ru
 
 These options are on by default.
 
-- **Personalized memory** can pick up a short-term interest from one clear question. Starting with the next briefing, DSH can use it after finding candidate stories. You can review, correct, or forget interests. **Next** does not signal disinterest.
+- **Personalized memory** can pick up a short-term interest from one clear question. Starting with the next briefing, DSH can use it after finding candidate stories. You can review, correct, or forget interests. **Next** is neutral. Skipping asks for less repetition of that event. The reviewer assesses whether the feedback also applies to a broader interest.
 - **Follow up on bookmarks** uses recent bookmarks as leads when personalization is on. Saving a story never starts tracking it automatically.
 - **Source memory** independently stores research methods and lets DSH consult familiar sources after finding a lead.
 

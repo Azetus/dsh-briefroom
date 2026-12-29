@@ -235,6 +235,7 @@
   "settings.lastSupported": "直近の裏付け {date}",
   "settings.lastReviewed": "前回の見直し {date}",
   "settings.counterexample": "反例",
+  "settings.resolvedCounter": "見直し済みの反例",
   "settings.archivedReasons": "削除された過去の根拠の要約",
   "settings.noReasons": "表示できる根拠はありません。",
   "settings.question": "追加質問",
