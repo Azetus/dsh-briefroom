@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { editorPrompt, registerEditor } from '../src/host/editor.ts'
+import { trackingPrompt } from '../src/host/tracking-prompt.ts'
 import { questionPrompt } from '../src/host/newsroom.ts'
 import { publicationSchema } from '../src/host/storage.ts'
 import { compose, restore } from '../src/client/reader.ts'
@@ -256,6 +257,37 @@ test('时段题材、继承的地域、语言与编辑要求分开提供，单�
   const next=editorPrompt('run-2',undefined,{...settings,scope:'prefer'})
   assert.match(next,/Prioritize the selected scope/)
   assert.doesNotMatch(next,/仅本期用问答体/)
+})
+
+test('单人和团队采编不按篇幅分配调查次数，保留用户及本期明确限制',()=>{
+  const instructions='Only search public documents. Limit the whole team to 8 page reads.'
+  const once='本期最多搜索两次。'
+  for(const maxStories of [1,5,20]) {
+    for(const delegate of [true,false]) {
+      const env={provider:'provider',model:'model',delegate,board:delegate}
+      const fields={...defaults,minStories:1,maxStories}
+      const prompt=editorPrompt('run',undefined,fields,env)
+      assert.doesNotMatch(prompt,/budget|\d+\s+(?:web_search|web_fetch|searches|fetches)\b/i)
+      assert.ok(prompt.includes(`maximum ${maxStories}`))
+      const limited=editorPrompt('run',once,{...fields,instructions},env)
+      assert.ok(limited.includes(JSON.stringify(instructions)))
+      assert.ok(limited.includes(JSON.stringify(once)))
+      assert.match(limited,/reader limits across the whole assignment/)
+    }
+  }
+})
+
+test('追踪清单和待刊变化不追加次数，核查与独立进展仍可共享证据',()=>{
+  const checks=[{eventId:'a',name:'Game',conditions:[{id:'date',condition:'Release'},{id:'price',condition:'Cost'}]}]
+  const pending=[{eventId:'b',name:'Platform',changeId:'offer',kind:'progress' as const,summary:'Bid',sources:[]}]
+  for(const plan of [{checks,pending:[]},{checks:[],pending},{checks,pending}]) {
+    const prompt=trackingPrompt(plan)
+    assert.doesNotMatch(prompt,/budget|\d+\s+(?:searches|fetches)\b/i)
+    assert.match(prompt,/overlapping news/)
+    assert.equal(prompt.includes('briefroom_check'),!!plan.checks.length)
+    assert.equal(prompt.includes('action pending'),!!plan.pending.length)
+    for(const item of plan.checks.flatMap(c=>c.conditions)) assert.ok(prompt.includes(JSON.stringify(item)))
+  }
 })
 
 test('协作说明匹配原生能力，关闭任务板仍鼓励委派，缺少子代理时独立采编',()=>{

@@ -174,7 +174,7 @@ export function act(state:EventSnapshot,input:unknown,now:number):EventResult {
     configure(follow,command,now)
     if (follow.until && Date.parse(follow.until)<=now) return reply('invalid','追踪截止时间已过，请确认日期。')
     event.follows.push(follow)
-    return changed('已加入追踪，在下一次适用的手动或定时采编中按预算核查。未创建独立定时任务。')
+    return changed('已加入追踪。到期后会在符合条件的手动或定时采编中轮候核查。未创建独立定时任务。')
   }
   const choices=event.follows.filter(f=>followId ? f.id===followId : f.status!=='stopped')
   if (!choices.length) return reply('not_found','找不到对应的追踪条件。')

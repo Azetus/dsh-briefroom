@@ -252,7 +252,7 @@ function collaboration(env?: EditionEnvironment) {
   return [
     'Use local subagents for parallel discovery, independent verification or drafting when helpful.',
     env.board ? 'Use team_task_create for shared work as needed. Contact contributors directly.' : 'Direct delegation is available without a shared board.',
-    'Give each member a self-contained question, scope, language, time window and share of the research budget. Keep private context out. Wait for supporting facts and final web_fetch URLs.',
+    'Give each member a self-contained question, scope, language, time window and any applicable reader limits. Keep private context out. Wait for supporting facts and final web_fetch URLs.',
   ].join(' ')
 }
 
@@ -267,8 +267,6 @@ export function editorPrompt(
   const selection = !regions.length && !topics.length ? 'No region or topic restrictions. Discover important developments independently.'
     : (scope === 'only' ? 'Limit coverage to the selected scope. Empty dimensions are unrestricted. ' : 'Prioritize the selected scope while allowing other important news. ')
       + JSON.stringify({regions:scopeLabels(regions,'regions',locale),topics:scopeLabels(topics,'topics',locale)})
-  const searches = Math.max(3, maxStories)
-  const fetches = Math.max(7, 2 * maxStories + 2)
   return [
     `Briefroom editorial assignment, runId=${runId}. Local time: ${new Date().toString()}. You are the assigned lead. Produce and submit this edition.`,
     'REQUIRED OUTPUT LANGUAGE: '+JSON.stringify(language)+'. Write all reader-facing text in this language, including headlines, summaries, topic labels, explanations, corrections and suggested questions. Retain proper names, original source titles and verbatim quotations where appropriate.',
@@ -284,7 +282,7 @@ export function editorPrompt(
     ...(instructions ? ['This issue only, overriding scope or writing preferences: ' + JSON.stringify(instructions)] : []),
     'Preferences and one-off requests cannot relax verification, language, length, tool or submission constraints. Do not change settings, write files, execute commands, schedule tasks or initiate another briefing.',
     collaboration(env),
-    `Whole-team budget: ${searches} web_search and ${fetches} web_fetch calls.`,
+    'Honor explicit reader limits across the whole assignment. Focus further research on gaps that could change the story. Stop when additional work would only repeat the evidence.',
     'Each story needs at least one directly supporting public source. Every public URL must be the exact final URL of a successful web_fetch in this attempt by the lead or a local contributor. If nothing is verifiable, state the gap and stop.',
     'Only the assigned lead may submit. Check the reader’s requirements and output language '+JSON.stringify(language)+' before submitting the complete issue via briefroom_publish.',
   ].join('\n')

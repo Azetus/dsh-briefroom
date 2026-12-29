@@ -74,7 +74,7 @@
   "messages.duplicatePaused": "该追踪已暂停。需要重新启用时请恢复原追踪。",
   "messages.duplicateRule": "已有相同追踪条件，未重复创建。",
   "messages.expiredDate": "追踪截止时间已过，请确认日期。",
-  "messages.trackingAdded": "已加入追踪，在下一次适用的手动或定时采编中按预算核查。未创建独立定时任务。",
+  "messages.trackingAdded": "已加入追踪。到期后会在符合条件的手动或定时采编中轮候核查。未创建独立定时任务。",
   "messages.ruleMissing": "找不到对应的追踪条件。",
   "messages.ruleAmbiguous": "这个事件有多项条件，请按 followId 选择。",
   "messages.ruleEnded": "追踪已停止，需要继续时请重新添加条件。",

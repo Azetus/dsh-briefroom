@@ -20,7 +20,7 @@ Before changing settings, schedules, tracking or memory, read the relevant recor
 
 - Use `briefroom_follow` on an explicit tracking request. Start with `list` or `get`. Asking about current developments alone does not authorize tracking.
 - `add` works even before the first issue. Supply a short public event name or URL in `name` and the requested criterion in `condition`. Keep private project context out. For published articles use `storyId`. Handle multiple selections individually. Reuse the same `eventId` for separate conditions when appropriate.
-- Use `update`, `pause`, `resume` or `stop` with the exact `followId`. Stopping preserves history. Use `split` only to correct a grouping on explicit request. Checks run within eligible briefings and their investigation budgets. Do not schedule separate wakeups or promise instant alerts.
+- Use `update`, `pause`, `resume` or `stop` with the exact `followId`. Stopping preserves history. Use `split` only to correct a grouping on explicit request. Due checks rotate across eligible briefings as capacity allows. Do not schedule separate wakeups or promise instant alerts.
 
 ## Settings and schedules
 
