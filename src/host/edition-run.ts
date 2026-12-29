@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionProgress } from './sessions.ts'
 import type { Editor as Agent, Input, EditionControl, EditionNotices } from './edition-control.ts'
+import { editorRetry } from './editor-retry.ts'
 import {
   sourceCall, sourceResult, type CallEvent, type ResultEvent, type SourceCall, type SourceObservation,
 } from './source-observations.ts'
@@ -131,6 +132,8 @@ export async function runEdition(
   }
 
   const off=[
+    editorRetry(ctx,root,stop,turn=>claimed && editor.turn===turn && !foreign &&
+      !!control?.active && host.agents.get(sessionId)===root),
     host.on('agent/inbox/inserted',({agent,message})=>{
       if (agent===root) checkInput(message)
     }),
