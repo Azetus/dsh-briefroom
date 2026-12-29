@@ -183,15 +183,14 @@ export class EventService {
     })
   }
 
-  validate(stories:Story[],slots?:Slots,runId?:string) {
-    const seen=new Set<string>()
+  validate(stories:Story[],slots?:Slots) {
+    // Distinct stories may share a timeline. Only explicit update claims consume pending records.
+    const claimed=new Set<string>()
     for (const story of stories) {
       const previous=story.link && this.eventFor(story.link.id)
       if (story.link && !previous) throw new Error('前情报道不存在，请重新检索后提交。')
       const id=story.eventId ?? previous ?? story.id
       const event=this.catalog.events.get(id)
-      if (seen.has(id)) throw new Error('同一事件在本期只能报道一次，请合并热点和追踪。')
-      seen.add(id)
       if (previous && previous!==id) throw new Error('前情报道已属于其他事件，请核对归属。')
       if (!event && id!==story.id) throw new Error('找不到这个事件，请使用已有 eventId 或省略。')
       if (!event && this.state.events.some(e=>e.follows.some(f=>f.status==='active') &&
@@ -200,22 +199,19 @@ export class EventService {
       }
       if (event?.stories.length && !previous) throw new Error('此事件有已刊报道，请提供真实的 previousId。')
       if (story.correction && !previous) throw new Error('更正需要回链原报道。')
-      const pending=event?.checks.filter(c=>publishable(event,c,this.now(),slots))
       const ids=changes(story)
       if (story.changeIds && (story.changeId!==undefined || !ids.length || ids.length>maxStoryChanges || new Set(ids).size!==ids.length)) {
         throw new Error('请使用 changeId 或不重复的 changeIds，不能同时填写。')
       }
       if (ids.length && !story.eventId) throw new Error('关联待刊进展时必须提供 eventId。')
-      if (!ids.length && pending?.length) throw new Error('此事件有待刊进展，请同时提供对应的 changeId 或 changeIds。')
       for (const changeId of ids) {
-        const change=pending?.find(c=>c.id===changeId)
-        if (!change) throw new Error('找不到该待刊变化。请核对 changeId、时段及追踪是否已暂停或到期。')
+        if (claimed.has(changeId)) throw new Error('同一 changeId 只能关联本期的一篇报道，请核对待刊进展。')
+        const change=event?.checks.find(c=>c.id===changeId)
+        if (!event || !change || !publishable(event,change,this.now(),slots)) {
+          throw new Error('找不到该待刊变化。请核对 changeId、时段及追踪是否已暂停或到期。')
+        }
         if (change.kind==='correction' && !story.correction) throw new Error('更正需要填写 correction 并回链原报道。')
-      }
-      if (!ids.length && runId && event?.checks.some(c=>c.runId===runId)) {
-        // A negative check cannot be repackaged as a new headline. An older
-        // pending change can still be reported by explicitly citing it above.
-        throw new Error('本期核查没有可刊登的实质变化，请移除这条报道。')
+        claimed.add(changeId)
       }
     }
   }
@@ -233,7 +229,7 @@ export class EventService {
 
   transactPublication(issue:Published,save:()=>Promise<void>) {
     return this.serial(async()=>{
-      this.validate(issue.stories,issue.coverage?.map(c=>c.slotId) ?? issue.slotId,issue.runId)
+      this.validate(issue.stories,issue.coverage?.map(c=>c.slotId) ?? issue.slotId)
       const draft=this.snapshot()
       const changed=append(draft,[issue])
       await save()

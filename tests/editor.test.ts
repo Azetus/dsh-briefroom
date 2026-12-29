@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { editorPrompt, registerEditor } from '../src/host/editor.ts'
 import { questionPrompt } from '../src/host/newsroom.ts'
 import { publicationSchema } from '../src/host/storage.ts'
-import { compose } from '../src/client/reader.ts'
+import { compose, restore } from '../src/client/reader.ts'
 import { defaults, resolveSettings, type SettingsFields } from '../src/settings.ts'
 import type { Published } from '../src/shared.ts'
 
@@ -330,6 +330,32 @@ test('后续沿用事件 ID，有独立报道 ID，可检索更正、前情及�
   })
   assert.deepEqual(await call('search', { query: '不存在' }), { results: [] })
   assert.ok(!JSON.stringify(latest).includes('sessionId'))
+})
+
+test('同一前情下的独立进展可同期分稿，检索、收藏与联合追问各自使用报道 ID',async()=>{
+  const {call,issues,start}=setup()
+  await call('publish',draft)
+  const previousId=issues[0].stories[0].id
+  start('run-2')
+  const first={...story,previousId,title:'新观测数据公开'}
+  const second={...story,previousId,title:'团队修正仪器误差',correction:'此前数值偏高。'}
+  const runId='run-2'
+  await assert.rejects(call('publish',{runId,stories:[first,first]}),/标题/)
+  await call('publish',{runId,stories:[first,second]})
+  const published=publicationSchema.parse(issues[1])
+  const storyIds=published.stories.map(s=>s.id)
+  assert.deepEqual(storyIds,['run-2-1','run-2-2'])
+  for(const s of published.stories) {
+    assert.equal(s.eventId,previousId)
+    assert.equal(s.link?.id,previousId)
+  }
+  const {results}=await call('search',{eventId:previousId,issueId:runId}) as {results:{storyId:string}[]}
+  assert.deepEqual(results.map(s=>s.storyId),storyIds)
+  const reader=restore(JSON.stringify({saved:storyIds,selected:storyIds}),issues)
+  assert.deepEqual(reader.saved,storyIds)
+  const prompt=questionPrompt(issues,{issueId:runId,storyIds:reader.selected,question:'这两条有什么关系？',after:2})
+  for(const s of published.stories) assert.ok(prompt.includes(s.title))
+  assert.ok(!prompt.includes(story.title))
 })
 
 test('近期摘要只返回有限条简短前情，按 ID 可查完整旧文和证据', async () => {

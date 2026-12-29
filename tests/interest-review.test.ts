@@ -94,6 +94,18 @@ test('同一事件或同稿下的明确追问可形成短期兴趣，原样建�
   }
 })
 
+test('同一事件独立报道与实际覆盖追踪变化的报道分开回顾',async()=>{
+  const f=fixture(2)
+  const [first,second]=f.days.map(i=>i.stories[0])
+  second.eventId=first.eventId
+  second.changeIds=['approval']
+  await f.ask(0)
+  await f.ask(1)
+  const {evidence}=f.library.review(f.attempt(),0,[first.eventId!])
+  assert.deepEqual(evidence.map(e=>e.context).sort(),['tracked','unknown'])
+  assert(evidence.every(e=>e.eventHasFollows))
+})
+
 test('整期建议不证明单篇选题归属，明确的收藏或追踪展开仍不能自证',async()=>{
   for(const mode of ['independent','tracked','suggestions_seen','saved_lead']) {
     const f=fixture(3)

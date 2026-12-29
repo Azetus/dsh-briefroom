@@ -53,11 +53,12 @@ const storySchema = object({
   details: { type: 'array', items: bounded(prose.detail), minItems: 1, maxItems: 3 },
   questions: { type: 'array', items: bounded(prose.question), minItems: 2, maxItems: 2 },
   sources: { type: 'array', items: sourceSchema, minItems: 1, maxItems: 4 },
-  previousId: string, correction: bounded(prose.correction),
-  eventId:{...string,description:'Use the registered event ID. Never invent previousId for a first report.'},
-  changeId:{...string,description:'Use the changeId from a check or pending update together with eventId.'},
+  previousId:{...string,description:'Link the actual earlier story for a continuation or correction. Omit for first coverage.'},
+  correction: bounded(prose.correction),
+  eventId:{...string,description:'Use the existing event ID even for an independent development outside the tracked conditions.'},
+  changeId:{...string,description:'If reporting a pending update, supply its changeId together with eventId. Omit for unrelated news.'},
   changeIds:{type:'array',items:bounded(256),minItems:1,maxItems:maxStoryChanges,uniqueItems:true,
-    description:'For one event list only the updates actually covered here. Use instead of changeId.'},
+    description:'List only the pending updates covered here, each at most once across the issue. Use instead of changeId.'},
 }, ['topic', 'label', 'title', 'intro', 'details', 'questions', 'sources'])
 // Tool schemas are shared by all sessions. Execution applies the narrower
 // snapshot of this particular issue, even if its settings have since changed.
@@ -173,8 +174,8 @@ function issueFrom(draft: Record<string, unknown>, runId: string, history: Publi
       ...(entry.correction !== undefined ? { correction: text(entry.correction, key + '.correction', prose.correction) } : {}),
     }
   })
-  if (new Set(stories.map(s => s.title)).size !== stories.length || new Set(stories.map(s => s.eventId)).size !== stories.length) {
-    throw new Error('本期有重复的标题或事件，请合并后提交。')
+  if (new Set(stories.map(s => s.title)).size !== stories.length) {
+    throw new Error('本期有重复的标题，请核对后提交。')
   }
   const length = stories.reduce((n, s) =>
     n + [s.chat.linkIn, s.title, s.intro, ...s.paragraphs, s.note, s.correction].join('').length, greeting?.length ?? 0)
@@ -272,8 +273,8 @@ export function editorPrompt(
     `Briefroom editorial assignment, runId=${runId}. Local time: ${new Date().toString()}.`,
     'REQUIRED OUTPUT LANGUAGE: '+JSON.stringify(language)+'. Write all reader-facing text in this language, including headlines, summaries, topic labels, explanations, corrections and suggested questions. Retain proper names, original source titles and verbatim quotations where appropriate.',
     'This language takes precedence over wording in style notes, editorial preferences, sources and prior issues. Never infer the output language from those materials.',
-    'Load skill({name:"briefroom"}) first. Use briefroom_search({}) to check recent coverage and earlier titles. Retrieve similar stories by storyId. Reject rewrites and reposts. For real updates specify previousId and state the new fact.',
-    coverage?.length ? 'Verify new developments within these windows. Combine overlapping reports and include the earliest start. '+
+    'Load skill({name:"briefroom"}) first. Use briefroom_search({}) to check recent coverage and earlier titles. Retrieve similar stories by storyId. For updates link the actual previousId and state what changed. Reject rewrites and reposts. Combine overlapping reports. Independently newsworthy developments may share an eventId in separate stories.',
+    coverage?.length ? 'Verify new developments within these windows, including the earliest start. '+
       JSON.stringify(coverage.map(({from,through,timeZone})=>({from,through,timeZone}))) : 'Verify new facts from the last 24 hours.',
     `Target ${range} stories, maximum ${maxStories}. Submit fewer if evidence is insufficient.`,
     selection,
@@ -330,7 +331,7 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
   })
   tools.register({
     ...common, name: 'briefroom_publish', parameters: publishSchema,
-    description: 'Lead editor only. Submit the complete issue once in the required language, scope, length and style. Each story needs 1–3 details, 2 questions and 1–4 sources. Every public link needs a successful web_fetch receipt from this run. Put eventId, changeIds and previousId inside the applicable stories[] item only.',
+    description: 'Lead editor only. Submit the complete issue once in the required language, scope, length and style. Each story needs 1–3 details, 2 questions and 1–4 sources. Every public link needs a successful web_fetch receipt from this run. Put eventId, previousId and any changeId or changeIds inside the applicable stories[] item. Claim each pending update at most once.',
     async execute(args, { signal, agent }) {
       signal.throwIfAborted()
       const sessionId = agent.session.id

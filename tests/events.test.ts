@@ -131,7 +131,7 @@ test('未报道 → 基线 → 转载 → 达成但版面已满 → 重启刊登
   assert.equal(checks.length,0)
   assert.equal(pending[0].previousId,undefined)
   const initial=issue(story('first',{eventId,changeId}),db.now)
-  assert.throws(()=>s.validate([story('forgot',{eventId})]),/changeId/)
+  assert.doesNotThrow(()=>s.validate([story('independent',{eventId})]))
   await assert.rejects(s.transactPublication(initial,async()=>{throw new Error('未刊出')}),/未刊出/)
   assert.equal(s.plan('next',undefined,defaults).pending.length,1)
   await s.transactPublication(initial,async()=>{})
@@ -211,7 +211,7 @@ test('旧刊按首篇或真实前情恢复，人工拆分持久化，纠正关�
   assert.throws(()=>restored.validate([update]),/其他事件/)
   update.eventId=id
   assert.doesNotThrow(()=>restored.validate([update]))
-  assert.throws(()=>restored.validate([update,{...update,id:'d'}]),/一次/)
+  assert.doesNotThrow(()=>restored.validate([update,{...update,id:'d',title:'独立进展'}]))
   assert.throws(()=>restored.validate([story('e',{eventId:'unknown'})]),/找不到/)
   assert.throws(()=>restored.validate([story('f',{eventId:id})]),/previousId/)
   assert.equal(second.stories[0].eventId,'a')
@@ -292,27 +292,26 @@ test('版面与核查量独立，逾期轮换不把未查计为无变化，严�
   assert(!(await s.check('three',{eventId:first.checks[1].eventId,kind:'failed',summary:'外部'})).ok)
 })
 
-test('本期只查到基线、转载、无变化或无法核实时，不允许把同一事件包装成新报道',async()=>{
+test('审批核查只有基线、转载、无变化或未核实时，仍可单独报道同一收购案的报价变化',async()=>{
   for (const kind of ['baseline','repost','unchanged','failed']) {
     const s=host().create()
     await s.reconcile([issue(story('original'))])
-    await s.action({action:'add',storyId:'original'})
-    const article=story('reprint',{eventId:'original',link:{id:'original',label:'原话'}})
+    await s.action({action:'add',storyId:'original',condition:'监管审批'})
+    const article=story('bid',{eventId:'original',title:'收购报价提高',link:{id:'original',label:'收购案'}})
     const draft=issue(article)
     s.plan(draft.runId,undefined,defaults)
-    const result=await s.check(draft.runId,{eventId:'original',kind,summary:'没有新变化',sources})
+    const result=await s.check(draft.runId,{eventId:'original',kind,summary:'审批进度',sources})
     assert(result.ok)
-    let writes=0
-    await assert.rejects(s.transactPublication(draft,async()=>{writes++}),/本期核查/)
-    assert.equal(writes,0)
-    assert.equal(s.eventFor('reprint'),undefined)
-    // The negative check concerns this run and event, not unrelated discoveries.
-    await s.transactPublication({...draft,stories:[story('other')]},async()=>{writes++})
-    assert.equal(writes,1)
+    const before=s.snapshot().events[0]
+    await s.transactPublication(draft,async()=>{})
+    assert.equal(s.eventFor('bid'),'original')
+    const after=s.snapshot().events[0]
+    assert.deepEqual(after.checks,before.checks)
+    assert.deepEqual(after.follows,before.follows)
   }
 })
 
-test('本期无新变化时可明确补刊上期积压的有效进展，不能漏填或伪造 changeId',async()=>{
+test('独立报道不认领无关待刊，可明确补刊有效进展，不能伪造 changeId',async()=>{
   const db=host()
   const s=db.create()
   const {id:eventId}=await add(s,'待刊事件')
@@ -320,16 +319,17 @@ test('本期无新变化时可明确补刊上期积压的有效进展，不能�
   const {changeId}=await s.check('previous',{eventId,kind:'met',summary:'发售日确定',sources})
   assert(changeId)
   db.advance(1)
-  const draft=issue(story('first',{eventId}),db.now)
+  const draft=issue(story('price',{eventId,title:'首次公布价格'}),db.now)
   s.plan(draft.runId,undefined,defaults)
   assert((await s.check(draft.runId,{eventId,kind:'unchanged',summary:'上次公告仍有效',sources})).ok)
-  await assert.rejects(s.transactPublication(draft,async()=>{}),/changeId/)
-  draft.stories[0].changeId='not-a-receipt'
-  await assert.rejects(s.transactPublication(draft,async()=>{}),/changeId/)
-  draft.stories[0].changeId=changeId
   await s.transactPublication(draft,async()=>{})
+  assert.deepEqual(s.plan('defer',undefined,defaults).pending.map(c=>c.changeId),[changeId])
+  const next=issue(story('date',{eventId,title:'发售日确定',link:{id:'price',label:'前情'},changeId:'not-a-receipt'}),db.now+1)
+  await assert.rejects(s.transactPublication(next,async()=>{}),/changeId/)
+  next.stories[0].changeId=changeId
+  await s.transactPublication(next,async()=>{})
   assert.equal(s.plan('next',undefined,defaults).pending.length,0)
-  assert.equal(s.snapshot().events[0].checks[1].reportedStoryId,'first')
+  assert.equal(s.snapshot().events[0].checks[1].reportedStoryId,'date')
 })
 
 test('重启回填旧刊时索引暂不可写，仍可按刊物读取，恢复后重存索引',async()=>{
@@ -478,6 +478,40 @@ test('逐项核查先验证整个批次，错误的单项、重复条件和期�
   assert(!(await s.check('daily',{eventId,results:[a,b]})).ok)
   assert.deepEqual(s.snapshot(),amended)
   assert((await s.check('daily',{eventId,results:[a]})).ok)
+})
+
+test('同事件同期分稿逐篇认领进展，跨稿重复整批拒绝，重启回放和读者拆分按报道 ID 生效',async()=>{
+  const db=host()
+  const s=db.create()
+  const {eventId,price,date,language}=await game(s)
+  const draft=issue(story('price',{eventId}))
+  s.plan(draft.runId,undefined,defaults)
+  const changes=await s.check(draft.runId,{eventId,results:[price,date,language].map((conditionId,i)=>({
+    conditionId,kind:'met',summary:['公布售价','公布发售日','确认中文支持'][i],sources,
+  }))})
+  const [a,b,c]=changes.results!.map(r=>r.changeId!)
+  draft.stories[0].changeId=a
+  draft.stories.push(story('launch',{eventId,changeIds:[b,a]}))
+  let writes=0
+  const save=async()=>{writes++}
+  await assert.rejects(s.transactPublication(draft,save),/changeId/)
+  assert.equal(writes,0)
+  assert.equal(s.eventFor('price'),undefined)
+  assert.deepEqual(s.plan('retry',undefined,defaults).pending.map(p=>p.changeId),[a,b,c])
+  draft.stories[1].changeIds=[b,c]
+  await s.transactPublication(draft,save)
+  assert.equal(writes,1)
+  const restored=db.create()
+  await restored.reconcile([draft,draft])
+  const event=restored.snapshot().events[0]
+  assert.deepEqual(event.stories.map(r=>r.storyId),['price','launch'])
+  assert.deepEqual(event.checks.map(c=>c.reportedStoryId),['price','launch','launch'])
+  const split=await restored.action({action:'split',storyId:'price',name:'另一项目的价格'})
+  assert(split.ok)
+  await restored.reconcile([draft])
+  assert.notEqual(restored.eventFor('price'),eventId)
+  assert.equal(restored.eventFor('launch'),eventId)
+  assert.deepEqual(restored.plan('after',undefined,defaults).pending.map(p=>p.changeId),[a])
 })
 
 test('同一事件可只刊部分进展，其余保留；重启、再核与补刊均不会更改无关条件的间隔',async()=>{

@@ -140,7 +140,8 @@ export class InterestReview {
         ...(s.kind==='skip' && fresh && {sameStoryInterests:interests.filter(i=>
           i.refs.some(id=>all.get(id)?.storyId===s.storyId)).map(i=>i.id)}),
         ...(fresh && {pending:true}),
-        context:changeId || changeIds?.length || (eventId && tracked.includes(eventId))?'tracked':s.context ?? 'unknown'}
+        ...(eventId && tracked.includes(eventId) && {eventHasFollows:true}),
+        context:changeId || changeIds?.length?'tracked':s.context ?? 'unknown'}
     })
     const evidence=rowsOnPage.filter(s=>!s.interest && s.pending)
     const history=rowsOnPage.filter(s=>s.interest || !s.pending)
