@@ -133,22 +133,30 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo',list
     assert.equal(job.status,'running',job.error)
     assert.ok(prompt.includes(job.id))
     const runId=job.id,session=agents.get(job.sessionId!)!.session
-    function web(search=false,owner=session) {
+    function web(search=false,owner=session,url=href,round=turn) {
       const seq=owner.seq,callId='C'+seq
       const send=(event:object)=>bus.emit('session/event',owner,event)
       send({type:'tool/call',seq:owner.seq++,time:clock,
-        data:{turn,step:1,callId,name:search?'web_search':'web_fetch',arguments:JSON.stringify(search?{queries:['games']}:{url:href})}})
+        data:{turn:round,step:1,callId,name:search?'web_search':'web_fetch',arguments:JSON.stringify(search?{queries:['games']}:{url})}})
       send({type:'tool/result',seq:owner.seq++,time:clock,surfaceOp:'append',sourceEventSeqs:[seq],
-        data:{turn,step:1,message:{toolCallId:callId,source:{kind:'tool',callId},isError:false},
-          meta:search?{sources:[{url:href}]}:{url:href,statusCode:200}}})
+        data:{turn:round,step:1,message:{toolCallId:callId,source:{kind:'tool',callId},isError:false},
+          meta:search?{sources:[{url}]}:{url,statusCode:200}}})
+    }
+    function contributor() {
+      const child=create()
+      let round=0
+      return (...requests:{url:string;search?:boolean}[])=>{
+        round++
+        const activation={id:child.id,runId:'child-run-'+round,parentSessionId:session.id,local:true}
+        bus.emit('subagent/start',activation)
+        bus.emit('session/event',child.session,{type:'turn/start',data:{turn:round}})
+        for(const {search,url} of requests) web(search,child.session,url,round)
+        bus.emit('subagent/end',activation)
+      }
     }
     function memberFetch(search=false) {
-      const child=create()
-      const activation={id:child.id,runId:'child-run',parentSessionId:session.id,local:true}
-      bus.emit('subagent/start',activation)
-      bus.emit('session/event',child.session,{type:'turn/start',data:{turn}})
-      web(search,child.session)
-      bus.emit('subagent/end',activation)
+      const research=contributor()
+      research({url:href,search})
     }
     async function finish(status='completed') {
       release()
@@ -156,7 +164,7 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo',list
       assert.equal(room.snapshot().edition!.status,status,room.snapshot().edition!.error)
       assert.deepEqual(bus.eventNames(),persistent)
     }
-    return {prompt,runId,attempt:job.attemptId,session:session.id,web,memberFetch,finish,
+    return {prompt,runId,attempt:job.attemptId,session:session.id,web,memberFetch,contributor,finish,
       publish:(extra:object={})=>call('publish',{runId,stories:[{...story,...extra}]},session.id),
       research:(args:object=lookup,id=session.id,origin='user')=>call('sources',{runId,...args},id,origin),
     }
@@ -411,6 +419,19 @@ test('本地成员和团队查得的线索对主编有效，同一报道多次�
     assert.equal(refs.length,1)
     assert.equal(refs[0].candidates.length,visits.length)
   }
+})
+
+test('候选摘要不能直接引用，原成员再次激活补证后可与首轮已读来源一起交稿',async t=>{
+  const f=await setup(t,'team')
+  const run=await f.start()
+  const research=run.contributor()
+  const update={publisher:'Platform',title:'Release timing',href:'https://platform.example/update'}
+  const sources=[citation,update]
+  research({url:href},{url:update.href,search:true})
+  await assert.rejects(run.publish({sources}),/web_fetch.*Release timing/)
+  research({url:update.href})
+  await run.publish({sources})
+  await run.finish()
 })
 
 test('重试连点中仅最先通过核对的请求可以占用原主编，后者不能改写准入 ID',async t=>{
