@@ -9,6 +9,16 @@ dsh-briefroom is a personal news editor for [DeepSeek Harness](https://deepseek-
 - Schedule morning and evening editions with different topics, languages, and writing styles.
 - Follow an event and tell DSH which developments are worth covering.
 
+## Install a packaged plugin
+
+In DSH's plugin manager, enter the absolute path to `dsh-briefroom-<version>.tgz` without extracting it. Restart DSH after installation. For the Web profile, you can also use the CLI with the path to your file.
+
+```sh
+dsh plugin --profile web add "C:/Downloads/dsh-briefroom-0.1.0.tgz"
+```
+
+To **build the package** from the repository root, run `npm ci` once, then `npm run bundle`. This rebuilds the plugin and writes `bundles/dsh-briefroom-<version>.tgz` using the version in [package.json](package.json).
+
 ## Install from source
 
 [Requirements](package.json) are Node.js 22.13+ and DSH 0.4.0-rc.1 or later. Build from the repository root.

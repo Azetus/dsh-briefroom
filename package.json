@@ -16,10 +16,12 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
-    "skills",
-    "guidance",
-    "cordis.patch.yml"
+    "lib/index.js",
+    "lib/client.js",
+    "skills/*/SKILL.md",
+    "guidance/*.md",
+    "cordis.patch.yml",
+    "README.zh.md"
   ],
   "dsh": {
     "bundle": {
@@ -37,6 +39,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "bundle": "npm run build && node scripts/bundle.mjs",
     "preview": "node scripts/preview.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"tests/*.test.ts\""

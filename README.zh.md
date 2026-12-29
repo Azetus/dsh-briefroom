@@ -9,6 +9,16 @@ dsh-briefroom 是 [DeepSeek Harness](https://deepseek-harness.github.io/deepseek
 - 为晨报、晚报等时段分别设置出刊时间、题材、语言和文风。
 - 追踪一个事件，告诉 DSH 出现哪些进展时值得报道。
 
+## 从安装包安装
+
+在 DSH 的插件管理页添加插件时，输入 `dsh-briefroom-<版本号>.tgz` 的绝对路径，无需解压。安装后重启 DSH。Web 用户也可以使用以下命令，请将示例路径换成实际路径。
+
+```sh
+dsh plugin --profile web add "C:/Downloads/dsh-briefroom-0.1.0.tgz"
+```
+
+如果要**自行打包**，首次在仓库根目录运行 `npm ci` 安装依赖，之后执行 `npm run bundle` 即可重新构建插件并生成 `bundles/dsh-briefroom-<版本号>.tgz`。版本号取自 [package.json](package.json)。
+
 ## 从源码安装
 
 需要 Node.js 22.13 及以上版本和 DSH 0.4.0-rc.1 及以上版本，详见 [package.json](package.json)。在仓库根目录运行以下命令。
