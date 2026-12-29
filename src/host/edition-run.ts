@@ -1,7 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { SessionProgress } from './sessions.ts'
 import type { Editor as Agent, Input, EditionControl, EditionNotices } from './edition-control.ts'
 import { editorRetry } from './editor-retry.ts'
+import { editorReminder } from './edition-reminder.ts'
 import {
   sourceCall, sourceResult, type CallEvent, type ResultEvent, type SourceCall, type SourceObservation,
 } from './source-observations.ts'
@@ -16,6 +18,7 @@ type Event =
   | { type:'approval/asked'|'approval/decided'; data:{id:string} }
   | { type:'permission/preset'|'sandbox/mode'|'approval/policy'|'agent-preset/selected'|'model/selection';data:unknown }
 interface Subagents {
+  capacityOf?(root:Agent):{running:number}
   rootOf(agent:Agent):Agent
   waitForTreeWork(root:Agent):Promise<boolean>
   interrupt(id:string,authority:{kind:'ancestor';agent:Agent}):void
@@ -112,6 +115,7 @@ export async function runEdition(
   const nextCall=new Map([[sessionId,root.session.seq]])
   const activations=new Map<string,Set<string>>()
   let claimed=false
+  let disposeReminder:(()=>void)|undefined
   let foreign=false
   let admitting=!incoming
   let onClaim:(()=>void)|undefined
@@ -138,7 +142,10 @@ export async function runEdition(
       progress({interrupted:message})
       failure.abort(new Error(message))
     } else if (turn!==undefined) {
-      if(!claimed && control) notices?.bind(root!,control)
+      if(!claimed && control) {
+        notices?.bind(root!,control)
+        disposeReminder=editorReminder(root!,control)
+      }
       claimed=true
       onClaim?.()
       editor.beginTurn(turn)
@@ -287,18 +294,31 @@ export async function runEdition(
     throw error
   } finally {
     control?.end('failed')
+    disposeReminder?.()
     clearTimeout(timer)
     stop.removeEventListener('abort',cancel)
     for (const dispose of off) dispose()
     retract()
     if(control && claimed && !control.takeover && control.outcome!=='published') {
-      control.retirement=join(root).then(()=>{
-        if(!control.changed && !control.takeover && host.agents.get(sessionId)===root &&
-          !root.inbox.nextTurn.length && !root.inbox.nextStep?.length) {
-          control.checkpoint={root:new WeakRef(root),seq:root.session.seq}
+      const signal=control.disposed.signal
+      control.retirement=(async()=>{
+        while(!signal.aborted) {
+          try {
+            await join(root,signal)
+            if(!tree?.capacityOf?.(root).running) {
+              if(!control.changed && !control.takeover && host.agents.get(sessionId)===root &&
+                !root.inbox.nextTurn.length && !root.inbox.nextStep?.length) {
+                control.checkpoint={root:new WeakRef(root),seq:root.session.seq}
+              }
+              return
+            }
+          } catch {control.changed=true}
+          // Parked inboxes can outlive waitForTreeWork. Only automatic
+          // handover has to wait. An explicit retry can choose a fresh root.
+          if(control.outcome!=='replaced') return
+          await delay(1000,undefined,{signal,ref:false}).catch(()=>{})
         }
-      })
-      void control.retirement.catch(()=>{control.changed=true})
+      })()
     }
   }
 }

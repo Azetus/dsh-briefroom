@@ -13,6 +13,7 @@ export interface Editor {
   inbox:{nextTurn:Input[];nextStep?:Input[];remove(id:string):boolean}
   whenIdle():Promise<void>
   wake?():void
+  inject?(message:ReturnType<typeof contextMessage>):void
 }
 
 type Outcome='failed'|'stopped'|'published'|'replaced'
@@ -31,6 +32,11 @@ export class EditionControl {
   // Only an in-process, quiescent root can supply continuity after failure.
   checkpoint?:{root:WeakRef<Editor>;seq:number}
   retirement?:Promise<void>
+  readonly disposed=new AbortController()
+  execution?:Promise<void>
+  waiting=false
+  remind?:()=>void
+  withdraw?:()=>void
   resume?:{checkpoint:NonNullable<EditionControl['checkpoint']>;privateContextValid:()=>boolean}
   recovery?:string
   memory?:number
@@ -42,6 +48,7 @@ export class EditionControl {
   get active() {return !this.outcome && !this.writing}
   end(reason:Outcome) {
     if (!this.outcome || reason==='published') this.outcome=reason
+    this.withdraw?.()
   }
   recognizes({source,id}:Input) {
     return (source.kind==='agent-message' || source.kind==='subagent-settled') &&

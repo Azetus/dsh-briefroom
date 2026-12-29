@@ -87,6 +87,11 @@ export function active(job?: Job) {
   return !!job && !['completed','failed','cancelled'].includes(job.status)
 }
 
+export const supersededEdition='同一时段已有更新的自动投递，本次已让位。'
+export function canRetryEdition(job?: Job) {
+  return job?.status==='failed' || (job?.status==='cancelled' && job.error!==supersededEdition)
+}
+
 export function editionAt(now: Date) {
   const hour = now.getHours()
   return {

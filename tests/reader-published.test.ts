@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import type { Exchange } from '../src/shared.ts'
+import { canRetryEdition, supersededEdition, type Exchange, type Job } from '../src/shared.ts'
 import { commandSchema } from '../src/host/http.ts'
 import { issues } from './fixtures.ts'
 import { dictionaries, type Translate } from '../src/client/dictionaries.ts'
@@ -17,6 +17,16 @@ const catalog = issues.map((issue,i) => ({
   })),
 }))
 const [current, previous] = catalog
+
+test('已让位的自动采编不再提示重试，保留普通失败和手动停止后的重试',()=>{
+  const job:Job={id:'auto',status:'cancelled',startedAt:0,tools:[]}
+  assert.equal(canRetryEdition({...job,error:supersededEdition}),false)
+  assert.equal(canRetryEdition(job),true)
+  assert.equal(canRetryEdition({...job,status:'failed'}),true)
+  assert.equal(canRetryEdition({...job,status:'running'}),false)
+  assert.equal(canRetryEdition({...job,status:'completed'}),false)
+  assert.equal(canRetryEdition(),false)
+})
 
 test('发送时区分手写、原样建议、组合建议、改写及来源不明的恢复草稿',()=>{
   const [first,second]=current.stories[0].questions

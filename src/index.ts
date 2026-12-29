@@ -89,6 +89,7 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
     const receipts=await openReceipts(ctx).catch(()=>undefined)
     if (receipts) {
       const deliveries=new Deliveries(room,settings,receipts.table)
+      room.newerDelivery=deliveries.hasNewer
       const disconnect=settings.connect(new ScheduleBridge(ctx,()=>sessions.workspaceId()),deliveries.summary)
       queue=deliveries
       ready(deliveries)

@@ -12,7 +12,7 @@ import {
   Clock, ThumbsDown, Newspaper, Radar, RotateCcw, Settings as SettingsIcon, Square, Sun, Sunrise,
 } from 'lucide-react'
 import { useLibrary } from './use-library.ts'
-import { active } from '../shared.ts'
+import { active, canRetryEdition } from '../shared.ts'
 import type { BriefroomProps, Exchange } from '../shared.ts'
 import { statusLabel } from './Question.tsx'
 import { Tracker } from './Tracker.tsx'
@@ -211,7 +211,7 @@ function FirstIssue({onGenerate,onCancel,onOpen,snapshot,error,hidden,configure}
       <div>
         {running && attempt ? <button onClick={()=>editing.run(()=>onCancel(attempt))} disabled={editing.waiting}>{t('reader.stopEdition')}</button>
           : <button className="br-main" disabled={editing.waiting} onClick={()=>editing.run(()=>onGenerate())}>{t('reader.generate')}<ArrowRight size={16}/></button>}
-        {!running && attempt && <button disabled={editing.waiting} onClick={()=>editing.run(()=>onGenerate(attempt))}>{t('reader.retryEdition')}</button>}
+        {canRetryEdition(edition) && attempt && <button disabled={editing.waiting} onClick={()=>editing.run(()=>onGenerate(attempt))}>{t('reader.retryEdition')}</button>}
         {edition?.sessionId && <button onClick={()=>onOpen(edition.approvalSessionId ?? edition.sessionId!)}>
           {edition.status==='approval'?t('reader.review'):t('reader.viewEditor')}<ArrowUpRight size={15}/></button>}
         {!edition && <button onClick={e=>configure(e.currentTarget)}>{t('reader.preferences')}</button>}
@@ -440,7 +440,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
         {edition.sessionId && <button onClick={() => onOpen(edition.approvalSessionId ?? edition.sessionId!)}>
           {edition.status === 'approval' ? t('reader.review') : t('reader.viewEditor')}<ArrowUpRight size={14}/></button>}
         {active(edition) ? <button disabled={editing.waiting} onClick={() => editing.run(() => onCancel(edition.attemptId ?? edition.id))}>{finishing?t('reader.stopFinishing'):t('reader.stopEdition')}</button>
-          : <button disabled={generating} title={t('reader.retryHint')} onClick={() => editing.run(() => onGenerate(edition.attemptId ?? edition.id))}>
+          : canRetryEdition(edition) && <button disabled={generating} title={t('reader.retryHint')} onClick={() => editing.run(() => onGenerate(edition.attemptId ?? edition.id))}>
             <RotateCcw size={14}/>{t('reader.retryEdition')}</button>}
       </div> : newest && newest.id !== issue.id && <div className="br-notice" role="status">
         <span>{t('reader.publishedNotice',{issue:latestLabel.date+' · '+latestLabel.edition+' '+latestLabel.time})}</span>

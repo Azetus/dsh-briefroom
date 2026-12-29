@@ -7,7 +7,7 @@ import { Newsroom } from '../src/host/newsroom.ts'
 import { SettingsService } from '../src/host/settings.ts'
 import { editorPrompt } from '../src/host/editor.ts'
 import { issues } from './fixtures.ts'
-import { active } from '../src/shared.ts'
+import { active, supersededEdition } from '../src/shared.ts'
 import type { SettingsDocument } from '../src/settings.ts'
 import type { Table,Storage } from '../src/host/storage.ts'
 import type { BriefroomSessions } from '../src/host/sessions.ts'
@@ -29,7 +29,7 @@ async function until(ready:()=>boolean) {
   for(let i=0;i<200;i++){ if(ready()) return; await delay(5) }
   throw new Error('expected a state transition')
 }
-async function fixture(store=persistence()){
+async function fixture(store=persistence(),retirement?:Promise<void>){
   let doc:SettingsDocument={version:3,global:{},slots:['a','b'].map(id=>({
     id,name:'报'+id,time:'07:00',timeZone:'Asia/Shanghai',days:[1,2,3,4,5],
     overrides:{},schedule:{id:'task-'+id,enabled:true},
@@ -43,6 +43,7 @@ async function fixture(store=persistence()){
     async run(session,_id,_text,progress,edition){
       requests.push(session)
       if (refused) throw new Error('当前模型不可用')
+      if (edition?.control && retirement) edition.control.retirement=retirement
       const environment={provider:'ds',model:'flash',delegate:false,board:false}
       progress({environment})
       for(const s of issues[0].stories[0].sources)progress({fetched:s.href})
@@ -199,4 +200,90 @@ test('未确认的输入不会占用投递键，已确认首步异常后不出�
   assert.match(f.queue.summary().a.error!,/首步模型已变更/)
   assert(!f.queue.isCurrent(d))
   await f.close()
+})
+
+test('首期失败后跨多日重启，接续最早未刊的范围，正式出刊才推进覆盖终点',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-28T00:00:00Z')})
+  const store=persistence()
+  const f=await fixture(store)
+  f.refuse(true)
+  const first={...delivery('a'),manual:false}
+  assert.equal(await f.accept(first),undefined)
+  const window=f.room.snapshot().edition!.configuration!.coverage![0]
+  await f.close()
+
+  const day=86_400_000
+  t.mock.timers.tick(5*day)
+  const restored=await fixture(store)
+  const next={...delivery('a'),manual:false}
+  assert.ok(await restored.accept(next))
+  const coverage=restored.room.snapshot().edition!.configuration!.coverage![0]
+  assert.equal(coverage.from,window.from)
+  assert.equal(coverage.through,next.scheduledAt)
+  await restored.publish()
+  await restored.idle()
+  t.mock.timers.tick(day)
+  assert.ok(await restored.accept({...delivery('a'),manual:false}))
+  assert.equal(restored.room.snapshot().edition!.configuration!.coverage![0].from,coverage.through)
+  await restored.publish()
+  await restored.idle()
+  await restored.close()
+})
+
+test('重启时用已刊覆盖窗口修复回执，旧的合刊关联不能代替正式入库',async()=>{
+  const store=persistence()
+  const f=await fixture(store)
+  const a=delivery('a'),b=delivery('b')
+  await f.accept(a)
+  const queued=f.accept(b)
+  await until(()=>f.queue.summary().b?.status==='queued')
+  const id=await f.publish()
+  await queued
+  await f.close()
+  // Simulate a crash after recording a batch link. The actual issue was
+  // committed with A only. Neither receipt has recorded the final status.
+  for(const [key,row] of store.receipts.entries()) {
+    await store.receipts.put(key,{...row,runId:id,status:row.slotId==='a'?'running':'queued'})
+  }
+  const restored=await fixture(store)
+  assert.equal(restored.queue.summary().a.status,'published')
+  assert.equal(restored.queue.summary().b.status,'failed')
+  assert.match(restored.queue.summary().b.error!,/采编中断/)
+  assert.equal(await restored.accept(a),undefined)
+  assert.equal(await restored.accept(b),undefined)
+  assert.deepEqual(restored.requests,[])
+  await restored.close()
+})
+
+test('实际采编服务先撤销旧主编授权，确认退场后再接受同一时段的新主编',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-28T00:00:00Z')})
+  let release!:()=>void
+  const retiring=new Promise<void>(resolve=>{release=resolve})
+  const store=persistence()
+  const f=await fixture(store,retiring)
+  const disconnect=f.settings.connect({
+    available:true, async inspect(slot){return slot}, async apply(slot){return slot},
+  },f.queue.summary)
+  t.after(async()=>{release();disconnect();await f.close()})
+  const first={...delivery('a'),manual:false}
+  assert.ok(await f.accept(first))
+  const old=f.room.snapshot().edition!
+  t.mock.timers.tick(86_400_000)
+  const later={...delivery('a'),manual:false}
+  const next=f.accept(later)
+  await until(()=>!f.queue.isCurrent(first))
+  assert.equal(f.queue.summary().a.status,'queued')
+  assert.deepEqual(f.requests,[first.sessionId])
+  await assert.rejects(f.room.publish(first.sessionId,old.id,{...issues[0],id:old.id}),/当前采编/)
+  release()
+  assert.ok(await next)
+  const receipt=[...store.receipts.entries()].find(([,r])=>r.runId===old.id)![1]
+  assert.equal(receipt.status,'cancelled')
+  assert.equal(receipt.error,supersededEdition)
+  assert.equal(receipt.sessionId,first.sessionId)
+  assert.deepEqual(f.requests,[first.sessionId,later.sessionId])
+  assert.equal(f.room.snapshot().edition!.configuration!.coverage![0].from,old.configuration!.coverage![0].from)
+  assert.ok(f.queue.isCurrent(later))
+  await f.publish()
+  await f.idle()
 })

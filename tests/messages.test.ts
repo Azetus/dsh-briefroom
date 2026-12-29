@@ -2,11 +2,21 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Context } from '@deepseek-ai/cordis'
 import { messageDictionaries, translateMessage } from '../src/messages.ts'
+import { supersededEdition } from '../src/shared.ts'
 import { reviewData } from '../src/host/user-tool.ts'
 
 const ctx={
   get:(key:string)=>key==='settings'?{describe:()=>[{ns:'locale',value:{preference:'fr-CA'}}]}:undefined,
 } as unknown as Context
+
+test('定时任务的等待原因和让位回执使用当前界面语言',()=>{
+  for (const [locale,dict] of Object.entries(messageDictionaries)) {
+    assert.equal(translateMessage('正在等待当前采编结束。',locale),dict['messages.waitingEdition'])
+    assert.equal(translateMessage('当前采编正在等待审批或用户回复。',locale),dict['messages.waitingApproval'])
+    assert.equal(translateMessage('正在等待 DSH 确认上一期主编和成员已退出。',locale),dict['messages.waitingTeamExit'])
+    assert.equal(translateMessage(supersededEdition,locale),dict['messages.supersededEdition'])
+  }
+})
 
 test('Host notifications localize complete messages while preserving custom text and dynamic parameters',()=>{
   const title='原文 {name} $& $1「晚报」'

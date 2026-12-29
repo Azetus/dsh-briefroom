@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Issue } from '../client/issues.ts'
-import { active } from '../shared.ts'
+import { active, canRetryEdition, supersededEdition } from '../shared.ts'
 import type { AskInput, EditionConfiguration, EditionEnvironment, Exchange, Job, Published, Snapshot } from '../shared.ts'
 import { resolveSettings, type SettingsDocument, type SettingsFields } from '../settings.ts'
 import type { BriefroomSessions, ScheduledInput } from './sessions.ts'
@@ -84,6 +84,8 @@ export class Newsroom {
   private readonly locale:()=>string
   private edition?: Job
   private control?:EditionControl
+  private retiring=false
+  newerDelivery?:(job:Job)=>boolean
   private issues: Published[] = []
   private exchanges: Exchange[] = []
   private readonly pending = new Set<Promise<void>>()
@@ -337,6 +339,7 @@ export class Newsroom {
       this.publishing.delete(runId)
     })
     control.writing=true
+    control.withdraw?.()
     this.publishing.set(runId, write)
     return write
   }
@@ -355,6 +358,7 @@ export class Newsroom {
   async generate(requestId: string = randomUUID(), caller?: string, instructions?: string, slotId?:string, version?:number,
     once?:{language?:string;locale?:string}) {
     if (this.closed) throw new Error('服务已停止。')
+    if (this.retiring) throw new Error('正在等待 DSH 确认上一期主编和成员已退出。')
     if (caller && this.exchanges.some(q => q.sessionId === caller && active(q))) {
       throw new Error('追问期间不能启动采编。需要新一期时请点击「生成一期」。')
     }
@@ -377,7 +381,7 @@ export class Newsroom {
       throw new Error('采编状态已更新，请查看最近一期。')
     }
     if (active(prior) || this.publishing.has(prior.id) || this.issues.some(i => i.runId === prior.id)) return prior.id
-    if (prior.status !== 'failed' && prior.status !== 'cancelled') throw new Error('本期无法重试。')
+    if (!canRetryEdition(prior) || this.retiring || this.newerDelivery?.(prior)) throw new Error('本期无法重试。')
     const old=this.control
     const control=new EditionControl(prior.id,randomUUID())
     let sessionId:string|undefined
@@ -390,7 +394,7 @@ export class Newsroom {
         sessionId=prior.sessionId
       }
     }
-    if(this.closed || this.edition!==prior || active(prior) || this.publishing.has(prior.id) ||
+    if(this.closed || this.edition!==prior || this.newerDelivery?.(prior) || active(prior) || this.publishing.has(prior.id) ||
       this.issues.some(i=>i.runId===prior.id)) throw new Error('采编状态已更新，请查看最近一期。')
     const configuration=structuredClone(prior.configuration ?? this.configuration())
     if(prior.environment) {
@@ -409,9 +413,38 @@ export class Newsroom {
   }
 
   async scheduled(runId:string, sessionId:string, configuration:EditionConfiguration, incoming:ScheduledInput) {
-    if (this.closed || active(this.edition) || !configuration.coverage?.length) throw new Error('无法开始定时采编。')
+    if (this.closed || this.retiring || active(this.edition) || !configuration.coverage?.length) throw new Error('无法开始定时采编。')
     incoming.signal.throwIfAborted()
     return this.startEdition(runId,runId,configuration,sessionId,undefined,incoming)
+  }
+
+  scheduleWaiting(attemptId:string) {
+    const control=this.control
+    if(this.closed || !control?.active || control.attemptId!==attemptId || control.waiting) return
+    control.waiting=true
+    control.remind?.()
+  }
+
+  // Deliveries has verified the binding, automatic occurrence and coverage
+  // of every slot. Recheck ownership synchronously before touching the tree.
+  async supersedeScheduled(attemptId:string) {
+    const job=this.edition,control=this.control
+    if(this.closed || this.retiring || !job || !active(job) || !job.configuration?.coverage?.length ||
+      !job.sessionId || job.id!==attemptId || !control?.active || control.attemptId!==attemptId ||
+      control.takeover || this.publishing.has(job.id) || this.issues.some(i=>i.runId===job.id)) return false
+    this.retiring=true
+    control.end('replaced')
+    job.status='cancelled'
+    job.error=supersededEdition
+    try {
+      try {this.sessions.cancel(job.sessionId,attemptId)} catch { /* Wait for actual retirement below. */ }
+      this.notify()
+      await control.execution
+      await control.retirement
+      return true
+    } finally {
+      this.retiring=false
+    }
   }
 
   failScheduled(id:string, reason:string) {
@@ -482,6 +515,7 @@ export class Newsroom {
       this.notify()
     }).finally(() => this.pending.delete(promise))
     this.pending.add(promise)
+    if(!isQuestion(task) && this.control) this.control.execution=promise
   }
 
   private async execute(task: Task, title: string, prompt: string, incoming?:ScheduledInput) {
@@ -597,6 +631,7 @@ export class Newsroom {
 
   async close() {
     this.closed = true
+    this.control?.disposed.abort()
     await this.manager?.close()
     this.notify()
     const job=this.edition
