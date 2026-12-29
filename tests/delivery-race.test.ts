@@ -5,7 +5,7 @@ import { Deliveries, type Receipt } from '../src/host/deliveries.ts'
 import { Newsroom } from '../src/host/newsroom.ts'
 import type { SettingsService } from '../src/host/settings.ts'
 import type { Table } from '../src/host/storage.ts'
-import type { SettingsDocument } from '../src/settings.ts'
+import { resolveSettings, type SettingsDocument } from '../src/settings.ts'
 import { active, supersededEdition, type EditionConfiguration, type Job, type Snapshot } from '../src/shared.ts'
 import { issues } from './fixtures.ts'
 
@@ -62,7 +62,8 @@ function fixture(t: TestContext) {
     },
   }
   const manual = (busy: boolean) => {
-    state.edition = busy ? { id: 'manual', status: 'running', startedAt: Date.now() } : undefined
+    state.edition = busy ? { id: 'manual', attemptId: 'manual', status: 'running', startedAt: Date.now(),
+      configuration: { version: doc.version, fields: resolveSettings(doc.global) } } : undefined
     changed()
   }
   const saved = new Map<string, Receipt>()
@@ -103,7 +104,7 @@ function fixture(t: TestContext) {
     publish() {
       const job=state.edition!
       state.issues.unshift({...issues[0],id:job.id,runId:job.id,sessionId:job.sessionId!,
-        publishedAt:Date.now(),coverage:job.configuration?.coverage})
+        publishedAt:Date.now(),coverage:job.configuration.coverage})
       changed()
     },
     summary: deliveries.summary,

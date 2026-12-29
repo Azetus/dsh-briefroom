@@ -193,7 +193,7 @@ function FirstIssue({onGenerate,onCancel,onOpen,snapshot,error,hidden,configure}
   const {edition}=snapshot
   const editing=useAction()
   const running=active(edition)
-  const attempt=edition?.attemptId ?? edition?.id
+  const attempt=edition?.attemptId
   return <div className="br-room" lang={locale} inert={hidden}>
     <header className="br-mast">
       <Wordmark/>
@@ -428,7 +428,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
     <main className="br-body">
       {edition && edition.status !== 'completed' ? <div className="br-notice" role="status">
         <span>{finishing && edition.status!=='approval' ? t('reader.finishing') : statusLabel(t,edition,true)}
-          {edition.configuration?.slotName && ' · '+edition.configuration.slotName}
+          {edition.configuration.slotName && ' · '+edition.configuration.slotName}
           {active(edition) && edition.environment && <>
             {' · '+edition.environment.model+(edition.environment.effort ? ' / '+edition.environment.effort : '')}
             {edition.memberCount ? ' · '+t('reader.team',{count:edition.memberCount}) : null}
@@ -439,8 +439,8 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
         {finishing && newest.id!==issue.id && <button onClick={()=>switchIssue(newest)}>{t('reader.open')}<ArrowRight size={14}/></button>}
         {edition.sessionId && <button onClick={() => onOpen(edition.approvalSessionId ?? edition.sessionId!)}>
           {edition.status === 'approval' ? t('reader.review') : t('reader.viewEditor')}<ArrowUpRight size={14}/></button>}
-        {active(edition) ? <button disabled={editing.waiting} onClick={() => editing.run(() => onCancel(edition.attemptId ?? edition.id))}>{finishing?t('reader.stopFinishing'):t('reader.stopEdition')}</button>
-          : canRetryEdition(edition) && <button disabled={generating} title={t('reader.retryHint')} onClick={() => editing.run(() => onGenerate(edition.attemptId ?? edition.id))}>
+        {active(edition) ? <button disabled={editing.waiting} onClick={() => editing.run(() => onCancel(edition.attemptId))}>{finishing?t('reader.stopFinishing'):t('reader.stopEdition')}</button>
+          : canRetryEdition(edition) && <button disabled={generating} title={t('reader.retryHint')} onClick={() => editing.run(() => onGenerate(edition.attemptId))}>
             <RotateCcw size={14}/>{t('reader.retryEdition')}</button>}
       </div> : newest && newest.id !== issue.id && <div className="br-notice" role="status">
         <span>{t('reader.publishedNotice',{issue:latestLabel.date+' · '+latestLabel.edition+' '+latestLabel.time})}</span>

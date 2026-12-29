@@ -100,23 +100,25 @@ type StorySource = Citation & {
 
 ### 运行记录
 
-`jobs/editor` 保存当前或最近一次采编。重试保留 `id` 并更换 `attemptId`。`exchanges` 复用任务字段，以独立请求 ID 为键，同一期的追问可复用 DSH 问答会话。重启时，未结束的采编按已刊记录恢复，追问可从原生会话恢复答案。
+`jobs/editor` 保存当前或最近一次采编。`Job.id` 为本期 `runId`，首次采编的 `attemptId` 与其相同。重试保留 `id` 和原配置快照，并更换 `attemptId`。`exchanges` 以独立的追问请求 `Exchange.id` 为键，同一期的追问可复用 DSH 问答会话。重启时，未结束的采编按已刊记录恢复，追问只从原生会话恢复答案。
 
 ```ts
-type Job = {
+type TaskState = {
   id: string
-  attemptId?: string
   sessionId?: string
-  instructions?: string
-  configuration?: EditionConfiguration
-  environment?: EditionEnvironment
-  memberCount?: number
-  pageCount?: number
   startedAt: Millis
   endedAt?: Millis
   error?: string
   status: 'starting' | 'running' | 'searching' | 'waiting' | 'approval'
         | 'completed' | 'cancelled' | 'failed'
+}
+type Job = TaskState & {
+  attemptId: string
+  instructions?: string
+  configuration: EditionConfiguration
+  environment?: EditionEnvironment
+  memberCount?: number
+  pageCount?: number
 }
 type EditionConfiguration = {
   version: number
@@ -134,7 +136,7 @@ type EditionEnvironment = {
   notice?: string
 }
 type Origin = 'manual' | 'edited' | 'suggestion' | 'unknown'
-type Exchange = Job & {
+type Exchange = TaskState & {
   issueId: string
   storyIds: string[]
   focusId?: string

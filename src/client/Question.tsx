@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm'
 import { UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ArrowUpRight, LoaderCircle, RotateCcw } from 'lucide-react'
 import { active } from '../shared.ts'
-import type { Exchange, Job } from '../shared.ts'
+import type { Exchange, TaskState } from '../shared.ts'
 import { lookup, issueLabels, replyBlocks, webLink } from './reader.ts'
 import type { Entries } from './reader.ts'
 
@@ -22,7 +22,7 @@ export const Formatted = memo(function Formatted({ text }: { text: string }) {
   </div>
 })
 
-export function statusLabel(t: Translate, job: Job, edition = false) {
+export function statusLabel(t: Translate, job: TaskState, edition = false) {
   switch (job.status) {
     case 'starting': return edition ? t('reader.preparing') : t('reader.sending')
     case 'running': return edition ? t('reader.compiling') : t('reader.answering')

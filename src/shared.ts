@@ -25,24 +25,26 @@ export interface Coverage {
   from:string
   through:string
 }
-export interface Job {
+export interface TaskState {
   id: string
-  /** DSH prompt ID for this attempt. Editorial retries keep the publication ID. */
-  attemptId?: string
-  /** Editorial request for this issue and its retries only. */
-  instructions?: string
-  configuration?: EditionConfiguration
-  environment?: EditionEnvironment
-  approvalSessionId?: string
-  memberCount?: number
-  pageCount?: number
   sessionId?: string
   status: Progress
   error?: string
   startedAt: number
   endedAt?: number
 }
-export interface Exchange extends Job, AskInput {
+export interface Job extends TaskState {
+  /** DSH prompt ID for this attempt. Editorial retries keep the publication ID. */
+  attemptId: string
+  /** Editorial request for this issue and its retries only. */
+  instructions?: string
+  configuration: EditionConfiguration
+  environment?: EditionEnvironment
+  approvalSessionId?: string
+  memberCount?: number
+  pageCount?: number
+}
+export interface Exchange extends TaskState, AskInput {
   answer: string
 }
 export interface Published extends Issue {
@@ -82,7 +84,7 @@ export interface BriefroomProps {
   onOpen: (sessionId: string) => void
   onAsk: (prompt: string) => void
 }
-export function active(job?: Job) {
+export function active(job?: TaskState) {
   return !!job && !['completed','failed','cancelled'].includes(job.status)
 }
 

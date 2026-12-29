@@ -11,7 +11,8 @@ import { commandSchema } from '../src/host/http.ts'
 import { personalizationSchema,registerPersonalization } from '../src/host/personalization.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { active } from '../src/shared.ts'
-import type { Storage, Table } from '../src/host/storage.ts'
+import { openStorage, type Storage, type Table } from '../src/host/storage.ts'
+import type { ZodType } from 'zod'
 import type { SessionProgress } from '../src/host/sessions.ts'
 import type { SettingsDocument } from '../src/settings.ts'
 
@@ -26,6 +27,23 @@ async function seed(room:Newsroom,store:Storage) {
   await room.load()
 }
 const input = {issueId:issues[0].id,storyIds:[issues[0].stories[0].id],question:'为什么？',after:1}
+const configuration={version:1,fields:resolveSettings({language:'en'})}
+
+test('采编必须保存尝试 ID 和配置快照，追问只保留共用状态与问答内容',async()=>{
+  const host = {storageDomain:{async open({tables}:{tables:Record<string,{valueSchema:ZodType}>}) {
+    const job=tables.jobs.valueSchema
+    const state={id:'run',status:'running',startedAt:1}
+    const editorial={attemptId:'retry',configuration,instructions:'brief',memberCount:1,pageCount:3}
+    assert.deepEqual(job.parse({...state,...editorial}),{...state,...editorial})
+    assert(!job.safeParse({...state,configuration}).success)
+    assert(!job.safeParse({...state,attemptId:'retry'}).success)
+    const question={...state,...input,answer:''}
+    assert.deepEqual(tables.exchanges.valueSchema.parse({...question,...editorial}),question)
+    return {table:()=>table(),async close(){}}
+  }}}
+  const store=await openStorage(host as unknown as Context)
+  await store.close()
+})
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -252,11 +270,22 @@ test('重启后按请求读取原生结果，不重新投递模型',async()=>{
   assert.equal(sent.length,0)
 })
 
-test('两期分配不同采编，按期续问，重启后可继续访问旧编辑部',async()=>{
+test('重启时同名已刊任务不能替代失去原生结果的追问',async()=>{
+  const {store,room}=fixture()
+  const id=issues[0].id
+  await store.exchanges.put(id,{...input,id,startedAt:1,status:'starting',answer:''})
+  await store.jobs.put('editor',{id,attemptId:'retry',configuration,status:'running',startedAt:1})
+  await seed(room,store)
+  assert.equal(room.snapshot().edition?.status,'completed')
+  assert.equal(room.snapshot().exchanges[0].status,'failed')
+  await room.close()
+})
+
+test('两期分配不同采编，按期续问，重启后可继续访问此前的采编会话',async()=>{
   const store = storage()
-  const old = {...issues[0],id:'old',runId:'old',sessionId:'legacy',publishedAt:1}
+  const old = {...issues[0],id:'old',runId:'old',sessionId:'previous',publishedAt:1}
   await store.issues.put(old.id,old)
-  await store.jobs.put('editor',{id:old.id,sessionId:'legacy',status:'completed',startedAt:1})
+  await store.jobs.put('editor',{id:old.id,attemptId:old.id,configuration,sessionId:old.sessionId,status:'completed',startedAt:1})
   const calls: {session:string; prompt:string}[] = []
   const titles: string[] = []
   let room: Newsroom
@@ -294,8 +323,8 @@ test('两期分配不同采编，按期续问，重启后可继续访问旧编�
   await second.close()
   const reader = await restart()
   assert.equal(reader.getIssues().length,3)
-  assert.equal(reader.getIssues().find(i=>i.id===old.id)?.sessionId,'legacy')
-  assert.equal(new Set(['legacy',...calls.map(c=>c.session)]).size,3)
+  assert.equal(reader.getIssues().find(i=>i.id===old.id)?.sessionId,old.sessionId)
+  assert.equal(new Set([old.sessionId,...calls.map(c=>c.session)]).size,3)
   assert.deepEqual(calls.map(c=>c.prompt),[a,b])
   assert.equal(reader.snapshot().exchanges.length,0)
   for (const title of titles) assert.match(title,/Briefroom · Editing · .+\d+:\d+/)
@@ -341,7 +370,7 @@ test('准备时取消，迟到的启动写入或写入失败不能接管下一�
 test('重启后无法验证旧主编，显式重试换会话和 DSH 请求号，重新核实后只刊出一份',async()=>{
   const store = storage()
   const id = randomUUID()
-  await store.jobs.put('editor',{id,attemptId:id,sessionId:'mine',status:'running',startedAt:1})
+  await store.jobs.put('editor',{id,attemptId:id,configuration,sessionId:'mine',status:'running',startedAt:1})
   const {room,ready,sent,finish} = fixture(store)
   await room.load()
   assert.equal(room.snapshot().edition?.status,'failed')
@@ -364,17 +393,16 @@ test('重启后无法验证旧主编，显式重试换会话和 DSH 请求号，
   await room.close()
   const restarted = fixture(store)
   await restarted.room.load()
-  await restarted.room.retry(retry.attemptId!)
+  await restarted.room.retry(retry.attemptId)
   assert.equal(restarted.sent.length,0)
   assert.equal(restarted.room.getIssues().length,1)
   assert.ok(commandSchema.safeParse({action:'retry',id}).success)
   assert.ok(!commandSchema.safeParse({action:'retry',id,sessionId:'other'}).success)
 })
 
-test('旧编辑部的失败任务重试时隔离，后一次尝试不继承前一次的取页凭据',async()=>{
+test('失败任务重试时不继承前一次尝试的取页凭据',async()=>{
   const store = storage()
   const id = randomUUID()
-  await store.jobs.put('editor',{id,sessionId:'legacy',status:'failed',startedAt:1})
   const story = issues[0].stories[0]
   const issue = {...issues[0],id,stories:[story]}
   const attempts: string[] = []
@@ -399,13 +427,13 @@ test('旧编辑部的失败任务重试时隔离，后一次尝试不继承前�
   }
   const room = new Newsroom(store,runner,run=>run)
   await room.load()
-  await room.retry(id)
+  await room.generate(id)
   await waitForIdle(room)
   assert.equal(room.snapshot().edition?.status,'failed')
   await room.retry(attempts[0])
   await waitForIdle(room)
-  assert.equal(new Set([id,...attempts]).size,3)
-  assert.notEqual(sessions[0],'legacy')
+  assert.equal(attempts[0],id)
+  assert.notEqual(attempts[1],id)
   assert.notEqual(sessions[0],sessions[1])
   assert.deepEqual(room.getIssues().map(i=>i.id),[id])
   await room.close()
@@ -505,7 +533,7 @@ test('本期语言优先于时段和全局，重试不重新解析跟随项，�
   const room=new Newsroom(storage(),sessions,editorPrompt,()=>doc,()=>ui)
   const check=async(expected:string)=>{
     await waitForIdle(room)
-    const fields=room.snapshot().edition?.configuration?.fields
+    const fields=room.snapshot().edition?.configuration.fields
     assert.equal(fields?.language,expected)
     assert.equal(fields?.persona.customText,undefined)
     assert.ok(prompts.at(-1)?.includes('REQUIRED OUTPUT LANGUAGE: "'+expected+'"'))
@@ -576,10 +604,10 @@ test('配置预览只能指定已保存的版本与时段，采编中的设定�
   await room.generate()
   await waitForIdle(room)
   const next=room.snapshot().edition!
-  assert.equal(next.configuration?.version,8)
+  assert.equal(next.configuration.version,8)
   assert.equal(next.instructions,undefined)
-  assert.deepEqual(next.configuration?.fields.topics,['科技'])
-  assert.equal(next.configuration?.fields.team,true)
+  assert.deepEqual(next.configuration.fields.topics,['科技'])
+  assert.equal(next.configuration.fields.team,true)
   await room.close()
 })
 

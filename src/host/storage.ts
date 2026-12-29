@@ -14,16 +14,19 @@ const version = z.number().int().nonnegative()
 const coverage=z.array(z.object({
   slotId:str,taskId:str,scheduledAt:str,timeZone:str,scope:str,from:str,through:str,
 })).optional()
-const job = z.object({
-  id: str, attemptId: str.optional(), sessionId: str.optional(),
+const taskState = z.object({
+  id: str, sessionId: str.optional(),
+  startedAt: z.number(), endedAt: z.number().optional(), error: str.optional(),
+  status: z.enum(['starting','running','searching','waiting','approval','completed','cancelled','failed']),
+})
+const job = taskState.extend({
+  attemptId: str.min(1),
   instructions: str.optional(),
   configuration:z.object({
     version,slotId:str.optional(),slotName:str.optional(),fields:settingsFieldsSchema.required(),coverage,
-  }).optional(),
+  }),
   environment:environment.optional(),
   memberCount:z.number().int().nonnegative().optional(),pageCount:z.number().int().nonnegative().optional(),
-  startedAt: z.number(), endedAt: z.number().optional(), error: str.optional(),
-  status: z.enum(['starting','running','searching','waiting','approval','completed','cancelled','failed']),
 })
 const strings = z.array(str)
 const story = z.object({
@@ -48,7 +51,7 @@ export const questionMemoryFields = {
   origin: z.enum(['manual','edited','suggestion','unknown']).optional(),
   memoryVersion: version.optional(),
 }
-const exchange = job.extend({
+const exchange = taskState.extend({
   ...questionMemoryFields,
   focusId: str.optional(),
   issueId: str, storyIds: strings, question: str, answer: str, after: z.number().int().nonnegative(),

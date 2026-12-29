@@ -110,7 +110,7 @@ export class Deliveries implements Omit<ScheduleCallbacks,'workspaceId'> {
     const row=this.records.get(key(d))
     const {edition}=this.room.snapshot()
     return !!row && !this.closed && row.slotId===d.slotId && row.messageId===d.messageId && row.sessionId===d.sessionId &&
-      (edition?.attemptId ?? edition?.id)===row.runId && this.room.current(d.sessionId)===row.runId
+      edition?.attemptId===row.runId && this.room.current(d.sessionId)===row.runId
   }
 
   // Retry and the final launch check must also see a receipt whose inbox is
@@ -123,7 +123,7 @@ export class Deliveries implements Omit<ScheduleCallbacks,'workspaceId'> {
   }
   hasNewer=(job:Job):boolean=>{
     const doc=this.settings.read()
-    return !!job.configuration?.coverage?.some(c=>{
+    return !!job.configuration.coverage?.some(c=>{
       const row=this.records.get(key(c))
       const binding=doc.slots.find(s=>s.id===c.slotId)?.schedule
       return row?.runId===job.id && binding?.id===c.taskId && binding.enabled && !binding.problem &&
@@ -178,7 +178,7 @@ export class Deliveries implements Omit<ScheduleCallbacks,'workspaceId'> {
 
   private changed() {
     const {edition,issues}=this.room.snapshot()
-    if (edition?.configuration?.coverage) {
+    if (edition?.configuration.coverage) {
       const published=issues.find(i=>i.runId===edition.id)
       for (const c of edition.configuration.coverage) {
         const row=this.records.get(key(c))
@@ -249,7 +249,7 @@ export class Deliveries implements Omit<ScheduleCallbacks,'workspaceId'> {
       catch { /* An invalid binding cannot displace anything. Dispatch reports it. */ }
     }
     const competing=[...valid.keys()].map(item=>item.row)
-    for (const c of edition?.configuration?.coverage ?? []) {
+    for (const c of edition?.configuration.coverage ?? []) {
       const prior=this.records.get(key(c))
       if (prior && prior.runId===edition?.id) competing.push(prior)
     }
@@ -270,14 +270,14 @@ export class Deliveries implements Omit<ScheduleCallbacks,'workspaceId'> {
       const doc=await this.settings.sync()
       const {edition,issues}=this.room.snapshot()
       if(this.room.filing) {this.inspected=undefined; return}
-      if (this.closed || !this.settings.available || !edition || !active(edition) || (edition.attemptId ?? edition.id)!==attemptId ||
+      if (this.closed || !this.settings.available || !edition || !active(edition) || edition.attemptId!==attemptId ||
           issues.some(i=>i.runId===edition.id)) return
       if (doc.version!==this.settings.version) {this.inspected=undefined; return}
       const valid=this.candidates(doc,issues,Date.now(),edition)
       if (!valid.size) return
       // A joint A+B issue cannot be withdrawn for just A. Preserve the old
       // assignment when the replacement changes scope or misses any window.
-      const coverage=edition.configuration?.coverage
+      const coverage=edition.configuration.coverage
       if (attemptId===edition.id && coverage?.length && coverage.every(c=>{
         const prior=this.records.get(key(c))
         return prior?.runId===edition.id && prior.status==='running' && !prior.unconfirmed &&
@@ -308,7 +308,7 @@ export class Deliveries implements Omit<ScheduleCallbacks,'workspaceId'> {
     if (!first || this.closed || this.busy || this.timer || this.room.filing) return
     const {edition}=this.room.snapshot()
     if (edition && active(edition)) {
-      const attempt=edition.attemptId ?? edition.id
+      const attempt=edition.attemptId
       if (edition.status!=='starting' && this.inspected!==attempt) {
         void this.conflict(attempt)
       }

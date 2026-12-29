@@ -138,7 +138,7 @@ export class Newsroom {
       this.issues.some(i=>i.runId===runId)) throw new Error('Only the assigned lead before publication.')
     if(action!=='review' || purpose==='learn') throw new Error('Editors may only request suggestions. Use action=review with purpose=suggest and the edition runId after independent search.')
     const review=this.interestReview
-    const fields=this.edition?.configuration?.fields
+    const fields=this.edition?.configuration.fields
     if(!review || !this.library || review.version!==this.library.ticket() || !fields) return {status:'unavailable'}
     if(!review.ready) return {status:'discover_first'}
     const hints=this.library.hints(fields,this.followedIds(),review)
@@ -230,7 +230,7 @@ export class Newsroom {
       const result = isQuestion(task) && task.sessionId
         ? await this.sessions.recover(task.sessionId, task.id).catch(() => undefined) : undefined
       if (isQuestion(task) && result) task.answer = result
-      if (result || this.issues.some(i => i.runId === task.id)) task.status = 'completed'
+      if (result || (!isQuestion(task) && this.issues.some(i => i.runId === task.id))) task.status = 'completed'
       else {
         task.status = 'failed'
         task.error = '上次执行已中断，请先查看 DSH 会话确认结果。'
@@ -259,7 +259,7 @@ export class Newsroom {
       this.edition?.sessionId === sessionId && active(this.edition) ? this.edition.id : undefined
   }
   limits(sessionId:string) {
-    if (this.current(sessionId)) return this.edition?.configuration?.fields
+    if (this.current(sessionId)) return this.edition?.configuration.fields
   }
   // A reader prompt contains quoted articles alongside the question. Only
   // the original question can authorize a change, never the surrounding text.
@@ -294,7 +294,7 @@ export class Newsroom {
     const pending = this.publishing.get(runId)
     if (pending) return pending
     const {configuration,environment} = this.edition!
-    if (!configuration || issue.stories.length>configuration.fields.maxStories) {
+    if (issue.stories.length>configuration.fields.maxStories) {
       throw new Error('请核对本期篇幅上限，精简后再交稿。')
     }
     const record = publicationSchema.parse({...issue, runId, sessionId, publishedAt: Date.now(),
@@ -369,7 +369,7 @@ export class Newsroom {
     }
     if (this.edition?.id === requestId || this.issues.some(i => i.runId === requestId)) return requestId
     if (this.edition && active(this.edition)) {
-      if (instructions || slotId || once?.language || version!==undefined || this.edition.instructions || this.edition.configuration?.slotId) {
+      if (instructions || slotId || once?.language || version!==undefined || this.edition.instructions || this.edition.configuration.slotId) {
         throw new Error('已有一期正在采编，本次要求未应用。请在完成后再试。')
       }
       return this.edition.id
@@ -382,7 +382,7 @@ export class Newsroom {
   async retry(attemptId: string) {
     if (this.closed) throw new Error('服务已停止。')
     const prior = this.edition
-    if (!prior || (prior.attemptId ?? prior.id) !== attemptId) {
+    if (!prior || prior.attemptId !== attemptId) {
       throw new Error('采编状态已更新，请查看最近一期。')
     }
     if (active(prior) || this.publishing.has(prior.id) || this.issues.some(i => i.runId === prior.id)) return prior.id
@@ -404,7 +404,7 @@ export class Newsroom {
     // Only the winner of concurrent admission checks can reserve the native
     // request id. A losing click must not make the winner look like a takeover.
     if(old && control.resume) old.retryRequest=control.attemptId
-    const configuration=structuredClone(prior.configuration ?? this.configuration())
+    const configuration=structuredClone(prior.configuration)
     if(prior.environment) {
       const {provider,model,effort}=prior.environment
       configuration.fields.model={provider,model}
@@ -437,7 +437,7 @@ export class Newsroom {
   // of every slot. Recheck ownership synchronously before touching the tree.
   async supersedeScheduled(attemptId:string) {
     const job=this.edition,control=this.control
-    if(this.closed || this.retiring || !job || !active(job) || !job.configuration?.coverage?.length ||
+    if(this.closed || this.retiring || !job || !active(job) || !job.configuration.coverage?.length ||
       !job.sessionId || job.id!==attemptId || !control?.active || control.attemptId!==attemptId ||
       control.takeover || this.publishing.has(job.id) || this.issues.some(i=>i.runId===job.id)) return false
     this.retiring=true
@@ -461,7 +461,7 @@ export class Newsroom {
     job.status='failed'
     this.control?.end('failed')
     job.error=describe(new Error(reason))
-    if (job.sessionId) this.sessions.cancel(job.sessionId,job.attemptId ?? job.id)
+    if (job.sessionId) this.sessions.cancel(job.sessionId,job.attemptId)
     this.notify()
   }
 
@@ -531,13 +531,15 @@ export class Newsroom {
   }
 
   private async execute(task: Task, title: string, prompt: string, incoming?:ScheduledInput) {
-    const control=isQuestion(task) ? undefined : this.control
-    const attempt=isQuestion(task) ? undefined : this.sourceAttempt
-    const review=isQuestion(task) ? undefined : this.interestReview
+    const question=isQuestion(task)
+    const requestId=question ? task.id : task.attemptId
+    const control=question ? undefined : this.control
+    const attempt=question ? undefined : this.sourceAttempt
+    const review=question ? undefined : this.interestReview
     try {
       if (!incoming || !task.sessionId) task.sessionId = await this.sessions.ensure(task.sessionId, title)
       if (!active(task) || this.closed) return
-      if (!isQuestion(task) && task.configuration && this.events) {
+      if (!question && this.events) {
         const {coverage,slotId,fields}=task.configuration
         await this.events.reserve(task.id,coverage?.map(c=>c.slotId) ?? slotId,fields)
         if (!active(task) || this.closed) return
@@ -546,52 +548,53 @@ export class Newsroom {
       await this.save(task)
       this.notify()
       if (!active(task) || this.closed) return
-      const fields=task.configuration?.fields
-      const render=(environment:EditionEnvironment)=>{
-        const configuration=task.configuration!
-        const plan=this.events?.plan(task.id,configuration.coverage?.map(c=>c.slotId) ?? configuration.slotId,configuration.fields)
-        if(this.edition===task) this.plan=plan
-        return [this.prompt(task.id,task.instructions,configuration.fields,environment,configuration.coverage),
-          control?.recovery,trackingPrompt(plan),review && reviewPrompt,attempt?.prompt()].filter(Boolean).join('\n')
-      }
-      const result = await this.sessions.run(task.sessionId,task.attemptId ?? task.id,prompt, progress => {
-        if (!active(task) || this.closed || control?.outcome || (!isQuestion(task) && task!==this.edition)) return
+      const result = await this.sessions.run(task.sessionId,requestId,prompt, progress => {
+        if (!active(task) || this.closed || control?.outcome || (!question && task!==this.edition)) return
         if (progress.interrupted) {
           // Once a durable write has started its receipt decides whether the
           // edition was published, even if a native interruption wins the race.
-          if (this.publishing.has(task.id) || this.issues.some(i=>i.runId===task.id)) return
+          if (!question && (this.publishing.has(task.id) || this.issues.some(i=>i.runId===task.id))) return
           task.status='failed'
           task.error=describe(new Error(progress.interrupted))
           this.notify()
           return
         }
-        if (progress.environment) task.environment=progress.environment
-        if (progress.memberCount!==undefined) task.memberCount=progress.memberCount
-        if (progress.status) {
-          task.status = progress.status
-          task.approvalSessionId=progress.approvalSessionId
+        if (progress.status) task.status = progress.status
+        if (question) {
+          if (progress.tool && ['briefroom_memory','briefroom_settings','briefroom_source_memory','briefroom_follow'].includes(progress.tool)) {
+            const pending=this.questions.get(task.id)
+            if(pending) pending.management=true
+          }
+          if (progress.answer !== undefined) task.answer = progress.answer
+        } else {
+          if (progress.status) task.approvalSessionId=progress.approvalSessionId
+          if (progress.environment) task.environment=progress.environment
+          if (progress.memberCount!==undefined) task.memberCount=progress.memberCount
+          if (progress.fetched && URL.canParse(progress.fetched)) {
+            this.fetched.add(evidenceKey(progress.fetched))
+            task.pageCount=this.fetched.size
+          }
+          if (!progress.status && progress.memberCount===undefined && !progress.environment && !progress.fetched) return
         }
-        if (isQuestion(task) && progress.tool && ['briefroom_memory','briefroom_settings','briefroom_source_memory','briefroom_follow'].includes(progress.tool)) {
-          const pending=this.questions.get(task.id)
-          if(pending) pending.management=true
-        }
-        if (isQuestion(task) && progress.answer !== undefined) task.answer = progress.answer
-        if (!isQuestion(task) && progress.fetched && URL.canParse(progress.fetched)) {
-          this.fetched.add(evidenceKey(progress.fetched))
-          task.pageCount=this.fetched.size
-        }
-        if (!isQuestion(task) && !progress.status && progress.memberCount===undefined && !progress.environment && !progress.fetched) return
         this.notify()
-      }, fields && !isQuestion(task) ? {
-        fields, incoming, render, control, observe:attempt?.enabled || review ? observation=>{
+      }, question ? undefined : {
+        fields:task.configuration.fields, incoming, control,
+        render:environment=>{
+          const {coverage,slotId,fields}=task.configuration
+          const plan=this.events?.plan(task.id,coverage?.map(c=>c.slotId) ?? slotId,fields)
+          if(this.edition===task) this.plan=plan
+          return [this.prompt(task.id,task.instructions,fields,environment,coverage),
+            control?.recovery,trackingPrompt(plan),review && reviewPrompt,attempt?.prompt()].filter(Boolean).join('\n')
+        },
+        observe:attempt?.enabled || review ? observation=>{
           if(control?.outcome || this.control!==control) return
           review?.observe(observation)
           if(attempt?.enabled) attempt.observe(observation)
         } : undefined,
-      } : undefined)
-      if (!isQuestion(task)) await this.publishing.get(task.id)
+      })
+      if (!question) await this.publishing.get(task.id)
       if (!active(task)) return
-      if (isQuestion(task)) {
+      if (question) {
         if (!result?.trim()) throw new Error('没有收到回答，请打开原生会话查看。')
         task.answer = result
       } else if (!this.issues.some(i => i.runId === task.id)) {
@@ -599,8 +602,8 @@ export class Newsroom {
       }
       task.status = 'completed'
     } catch (error) {
-      if (!isQuestion(task)) await this.publishing.get(task.id)?.catch(()=>{})
-      if (this.issues.some(i => i.runId === task.id)) task.status = 'completed'
+      if (!question) await this.publishing.get(task.id)?.catch(()=>{})
+      if (!question && this.issues.some(i => i.runId === task.id)) task.status = 'completed'
       else if (control?.outcome==='stopped') task.status='cancelled'
       else if (task.status !== 'cancelled' && task.status !== 'failed') {
         task.status = 'failed'
@@ -608,7 +611,7 @@ export class Newsroom {
       }
     } finally {
       control?.end(task.status==='cancelled'?'stopped':'failed')
-      delete task.approvalSessionId
+      if (!question) delete task.approvalSessionId
       task.endedAt = Date.now()
       // Queue the write, then release any waiting native inbox before the
       // next editor can replace this terminal job during the asynchronous flush.
@@ -621,16 +624,16 @@ export class Newsroom {
       }
       this.notify()
       try { await Promise.all([saved,learning]) }
-      catch(error) { if(isQuestion(task)) this.questions.delete(task.id); throw error }
-      if(isQuestion(task)) await this.finishQuestion(task).catch(()=>{})
+      catch(error) { if(question) this.questions.delete(task.id); throw error }
+      if(question) await this.finishQuestion(task).catch(()=>{})
     }
   }
 
   async cancel(requestId: string) {
-    const task = (this.edition?.attemptId ?? this.edition?.id) === requestId
+    const task = this.edition?.attemptId === requestId
       ? this.edition : this.exchanges.find(q => q.id === requestId)
     if (!task || !active(task)) return
-    if (this.publishing.has(task.id)) throw new Error('本期正在交稿，请稍后再试。')
+    if (!isQuestion(task) && this.publishing.has(task.id)) throw new Error('本期正在交稿，请稍后再试。')
     if (task.sessionId && task.status !== 'starting') {
       const accepted = this.sessions.cancel(task.sessionId,requestId)
       if (!accepted && active(task)) throw new Error('暂时无法停止，请查看关联会话。')
@@ -651,7 +654,7 @@ export class Newsroom {
     this.notify()
     const job=this.edition
     if (job && active(job) && job.sessionId && !this.publishing.has(job.id)) {
-      this.sessions.cancel(job.sessionId,job.attemptId ?? job.id)
+      this.sessions.cancel(job.sessionId,job.attemptId)
     }
     await Promise.allSettled([...this.pending, ...this.publishing.values()])
   }

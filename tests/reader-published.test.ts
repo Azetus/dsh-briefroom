@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { canRetryEdition, supersededEdition, type Exchange, type Job } from '../src/shared.ts'
+import { resolveSettings } from '../src/settings.ts'
 import { commandSchema } from '../src/host/http.ts'
 import { issues } from './fixtures.ts'
 import { dictionaries, type Translate } from '../src/client/dictionaries.ts'
@@ -19,7 +20,7 @@ const catalog = issues.map((issue,i) => ({
 const [current, previous] = catalog
 
 test('已让位的自动采编不再提示重试，保留普通失败和手动停止后的重试',()=>{
-  const job:Job={id:'auto',status:'cancelled',startedAt:0}
+  const job:Job={id:'auto',attemptId:'auto',configuration:{version:1,fields:resolveSettings({})},status:'cancelled',startedAt:0}
   assert.equal(canRetryEdition({...job,error:supersededEdition}),false)
   assert.equal(canRetryEdition(job),true)
   assert.equal(canRetryEdition({...job,status:'failed'}),true)
