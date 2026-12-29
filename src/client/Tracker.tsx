@@ -4,6 +4,7 @@ import { ArrowRight, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { appliesTo, type EventAction, type EventCheck, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
 import type { SettingsSlot } from '../settings.ts'
 import { hasUpstream, webLink } from './reader.ts'
+import { checkHistory, checkSummary } from './tracker-text.ts'
 import { Citation } from './Citation.tsx'
 import './tracker.css'
 
@@ -101,6 +102,7 @@ export function Tracker({storyId,jump}:{storyId?:string;jump?:(id:string)=>void}
   const [query,setQuery]=useState('')
   const lock=useRef(false)
   const current=data?.events.find(e=>e.id===target)
+  const describe=checkHistory(current?.checks ?? [],t)
   const following=data?.events.filter(e=>e.follows.length && [e.name,...e.aliases,...e.follows.map(f=>f.condition)]
     .some(v=>v.toLowerCase().includes(query.toLowerCase()))) ?? []
   useEffect(()=>{
@@ -173,16 +175,21 @@ export function Tracker({storyId,jump}:{storyId?:string;jump?:(id:string)=>void}
         <button disabled={busy} onClick={()=>setForm({event:current,version:data.version})}><Plus size={15}/>{t('reader.addCondition')}</button>
         <h4>{t('reader.timeline')}</h4>
         {!current.stories.length && !current.checks.length && <p>{t('reader.noHistory')}</p>}
-        {[...current.checks,...current.stories].sort((a,b)=>('checkedAt' in b?b.checkedAt:b.publishedAt)-('checkedAt' in a?a.checkedAt:a.publishedAt))
-          .map(item=>'storyId' in item?<article key={item.storyId}>
+        {[...current.checks,...current.stories].sort((a,b)=>
+          ('checkedAt' in b?b.checkedAt:b.publishedAt)-('checkedAt' in a?a.checkedAt:a.publishedAt)
+        ).map(item=>{
+          if ('storyId' in item) return <article key={item.storyId}>
             <small>{stamp(item.publishedAt)} · {t('reader.published')}</small>
             <button className="br-t-title" onClick={()=>jump?.(item.storyId)}>{item.title}<ArrowRight size={15}/></button>
             {item.correction && <p>{t('reader.correction')} · {item.correction}</p>}
             <button onClick={()=>setForm({split:true,storyId:item.storyId,version:data.version})}>{t('reader.split')}</button>
-          </article>:<article key={item.id}>
-            <small>{stamp(item.checkedAt)} · {t('reader.check.'+item.kind)}
-              {item.pending?' · '+t('reader.pending'):item.reportedStoryId?' · '+t('reader.published'):''}</small>
-            {item.conditionLabels?.length && <strong>{item.conditionLabels.join(' · ')}</strong>}
+          </article>
+          const {status,conditions,superseded,retired}=describe(item)
+          return <article key={item.id}>
+            <small>{stamp(item.checkedAt)} · {status}</small>
+            {conditions && <strong>{conditions}</strong>}
+            {superseded && <p className="br-help">{superseded}</p>}
+            {retired && <p className="br-help">{retired}</p>}
             <p>{item.summary}</p>
             {item.delta && item.delta!==item.summary && <p>{item.delta}</p>}
             {item.unresolved && <p>{t('reader.check.failed')} · {item.unresolved}</p>}
@@ -190,7 +197,8 @@ export function Tracker({storyId,jump}:{storyId?:string;jump?:(id:string)=>void}
               <a href={url} target="_blank" rel="noopener noreferrer">{t('reader.source',{n:i+1})}</a>
             </Citation>)}
             {item.notes && hasUpstream(item.notes) && <p className="br-help">{t('reader.upstreamHint')}</p>}
-          </article>)}
+          </article>
+        })}
       </> : <>
         <div className="br-t-actions">
           {data.events.some(e=>e.follows.length) && <input aria-label={t('reader.find')} placeholder={t('reader.find')} value={query} onChange={e=>setQuery(e.target.value)}/>}
@@ -201,7 +209,7 @@ export function Tracker({storyId,jump}:{storyId?:string;jump?:(id:string)=>void}
           const check=preview(event)
           return <button key={event.id} className="br-line" onClick={()=>open(event.id)}>
             <span><small>{health(event,check,t)} · {t('reader.total',{count:event.stories.length})}</small><strong>{event.name}</strong>
-              {check && <p>{check.conditionLabels?.length===1 && event.follows.length>1 && check.conditionLabels[0]+' · '}{check.summary}</p>}</span><ChevronRight size={15}/>
+              {check && <p>{checkSummary(check,event.follows.length>1,t)}</p>}</span><ChevronRight size={15}/>
           </button>
         })}
       </>}
