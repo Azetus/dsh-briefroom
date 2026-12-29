@@ -45,7 +45,8 @@ const object = (properties: Record<string, unknown>, required = Object.keys(prop
   ({ type: 'object', additionalProperties: false, properties, required })
 const sourceSchema = object({
   ...noteProperties,
-  publisher: string, title: string, href: string,
+  publisher: {...string,description:'Publisher of the cited page.'}, title: string,
+  href: {...string,description:'URL of the cited page. For unrestricted sources use the exact final URL returned by web_fetch this attempt.'},
   restricted: { type: 'boolean', description: 'Set true for title-only or blocked sources even if the request succeeded. Also cite a public page supporting the reported facts.' },
 }, ['publisher', 'title', 'href'])
 const storySchema = object({
@@ -284,7 +285,7 @@ export function editorPrompt(
     'Preferences and one-off requests cannot relax verification, language, length, tool or submission constraints. Do not change settings, write files, execute commands, schedule tasks or initiate another briefing.',
     collaboration(env),
     'Honor explicit reader limits across the whole assignment. Focus further research on gaps that could change the story. Stop when additional work would only repeat the evidence.',
-    'Each story needs at least one directly supporting public source. Every public URL must be the exact final URL of a successful web_fetch in this attempt by the lead or a local contributor. If nothing is verifiable, state the gap and stop.',
+    'Each story needs at least one directly supporting public source. Each unrestricted citation href must be the exact final URL of a successful web_fetch in this attempt by the lead or a local contributor. An upstream lead or channel homepage cannot substitute for that evidence. If nothing is verifiable, state the gap and stop.',
     'Only the assigned lead may submit. Check the reader’s requirements and output language '+JSON.stringify(language)+' before submitting the complete issue via briefroom_publish.',
   ].join('\n')
 }
@@ -331,7 +332,7 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
   })
   tools.register({
     ...common, name: 'briefroom_publish', parameters: publishSchema,
-    description: 'Lead editor only. Submit the complete issue once in the required language, scope, length and style. Each story needs 1–3 details, 2 questions and 1–4 sources. Every public link needs a successful web_fetch receipt from this run. Put eventId, previousId and any changeId or changeIds inside the applicable stories[] item. Claim each pending update at most once.',
+    description: 'Lead editor only. Submit the complete issue once in the required language, scope, length and style. Each story needs 1–3 details, 2 questions and 1–4 sources. Include a supporting public page. Each unrestricted sources[].href needs a successful web_fetch receipt from this attempt. Put eventId, previousId and any changeId or changeIds inside the applicable stories[] item. Claim each pending update at most once.',
     async execute(args, { signal, agent }) {
       signal.throwIfAborted()
       const sessionId = agent.session.id

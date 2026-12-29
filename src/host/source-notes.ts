@@ -12,8 +12,13 @@ export const tactic=z.strictObject({
 }).describe('Legacy comparison only. For new techniques use briefroom_sources review then report lessons.')
 export type Tactic=z.infer<typeof tactic>
 const role=z.enum(['primary','independent','relay','commentary'])
-const supports=z.string().trim().min(1).max(300).describe('Specific claim actually supported.')
-const upstream=publicUrl.describe('Upstream link if known, a lead only unless separately read.')
+const supports=z.string().trim().min(1).max(300).describe(
+  'Briefly state what this page supports. Include relevant attribution (who said or relayed what) and limits of verification.')
+// webKey validates the complete URL. Its custom refinement is invisible in JSON Schema.
+const upstream=publicUrl.meta({
+  pattern:'^[Hh][Tt][Tt][Pp][Ss]?://',
+  description:'Optional absolute HTTP(S) URL of the specific original item. A lead unless verified. If unknown, omit it and name the source in supports. Never guess, substitute a homepage or search just to fill this field.',
+})
 const claim=z.strictObject({
   supports,
   roles:z.array(role).min(1).max(role.options.length).refine(values=>new Set(values).size===values.length,
@@ -25,7 +30,7 @@ export const citation=z.object({
   role:role.optional(),
   supports:supports.optional(),
   upstream:upstream.optional(),
-  claims:z.array(claim).min(1).max(8).optional().describe('For mixed evidence, list distinct claims actually read, with optional roles and upstream per claim. Cite each article once. Do not repeat these facts in article-level supports.'),
+  claims:z.array(claim).min(1).max(8).optional().describe('Use only when separate attributions or roles clarify the evidence. Cite the page once and avoid repeating these facts in article-level supports.'),
 })
 export const note=z.object({
   ...citation.shape,
