@@ -250,7 +250,8 @@ export function openCounters(item:Inference,signals:Map<string,Evidence>) {
   })
 }
 
-export function describeInterests(data:Learning,stories:Catalog,blocked:string[]) {
+export function describeInterests(data:Learning,stories:Catalog,blocked:string[],
+  inScope?:(topic:string,title?:string)=>boolean) {
   const signals=new Map(data.signals.map(s=>[s.id,s]))
   const assigned=assignedTo(data)
   const groups=new Map<string,Evidence[]>()
@@ -260,6 +261,13 @@ export function describeInterests(data:Learning,stories:Catalog,blocked:string[]
     const corrected=!!item?.corrected || group.some(s=>s.corrected)
     const stage=item?.stage ?? (corrected?'short':'observation')
     const support=group.filter(s=>s.kind!=='skip' && !item?.against.includes(s.id))
+    // The reader sees a short list of recent reasons, including counters.
+    // Match editorial scope against the actual support before truncating it.
+    if(inScope && !inScope(label) && !support.some(s=>{
+      if(item && !supportsRecord(item,s)) return false
+      const {story}=stories.get(s.storyId)!
+      return inScope(story.topic,story.title)
+    })) return
     const opposed=item && openCounters(item,signals).length>0
     const suppressed=excluded(blocked,label) || (item && suppressedArchive(item,blocked)) || support.some(s=>{
         const {story}=stories.get(s.storyId)!

@@ -422,11 +422,8 @@ export class LibraryService {
     if(!prefs.enabled) return ''
     const {data,stories}=this.learning()
     const visible=review?.visible(data) ?? data
-    const topics=describeInterests(visible,stories,prefs.excluded).filter(i=>i.eligible && focus.safeParse(i.topic).success &&
-      (fits(fields,prefs.excluded,i.topic) || i.reasons.some(r=>{
-        const {story}=stories.get(r.storyId)!
-        return fits(fields,prefs.excluded,story.topic,story.title)
-      })))
+    const topics=describeInterests(visible,stories,prefs.excluded,(topic,title)=>fits(fields,prefs.excluded,topic,title))
+      .filter(i=>i.eligible && focus.safeParse(i.topic).success)
       .slice(0,4).map(i=>i.topic)
     // Until the reviewer assesses a skip, reduce repetition of that event
     // only. Do not veto an interest, override explicit follows or prevent

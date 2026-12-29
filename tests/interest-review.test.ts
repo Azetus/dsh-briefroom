@@ -207,6 +207,7 @@ test('跳过先减少同一事件的收藏推荐，核对为单篇后不会反�
 
 test('反例需后续新支持才能显式解除，普通确认不解除，解除保留历史且允许再度削弱',async()=>{
   const f=fixture()
+  f.days[2].stories[0].topic='游戏'
   await f.ask(0)
   await f.create()
   const skip=async(i:number)=>{
@@ -231,6 +232,7 @@ test('反例需后续新支持才能显式解除，普通确认不解除，解�
   assert.equal(result.status,'saved')
   assert.equal(result.changes[0].action,'resolve')
   assert.match(f.library.hints(defaults),/硬件门槛/)
+  assert.equal(f.library.hints({...defaults,scope:'only',topics:['游戏']}),'')
   const page=f.read(f.attempt())
   assert.equal(page.interests[0].contested,false)
   assert(page.history.some(s=>s.counter && s.resolved))
@@ -238,6 +240,19 @@ test('反例需后续新支持才能显式解除，普通确认不解除，解�
   await skip(5)
   await f.library.memory({action:'exclude',version:0,topic})
   assert.deepEqual(f.read(f.attempt()).interests,[])
+})
+
+test('跨题材兴趣按有效依据选取，早期的支持不受设置页最近四条展示数量限制',async()=>{
+  const f=fixture()
+  f.days[0].stories[0].topic='游戏'
+  for(let n=0;n<5;n++) {
+    await f.ask(n)
+    f.clock.at++
+  }
+  await f.create()
+  assert.equal(f.library.snapshot().interests[0].reasons.length,4)
+  assert.match(f.library.hints({...defaults,scope:'only',topics:['游戏']}),/硬件门槛/)
+  assert.equal(f.library.hints({...defaults,scope:'only',topics:['财经']}),'')
 })
 
 test('较新的反例不能延长支持，最后一条正面依据失效时反例不会重新变成可用支持',async()=>{
@@ -742,6 +757,7 @@ test('整理跨阶段兴趣时保留较高等级，普通合并也不能把较�
     await assert.rejects(f.save(run,[{...change,id:short.id,version:short.version,mergeId:long.id,mergeVersion:long.version}]))
     await f.save(run,[{...change,id:long.id,version:long.version,mergeId:short.id,mergeVersion:short.version}])
     assert.equal(f.read(f.attempt()).history[0].interest,long.id)
+    assert.equal(f.library.hints({...defaults,scope:'only',topics:['财经']}),'')
     await f.library.memory({action:'exclude',version:0,topic:'财经'})
     for(const elapsed of [0,31*day]){
       f.clock.at+=elapsed
