@@ -664,34 +664,35 @@ type SourceMemoryResult =
 ```ts
 type PersonalizationInput =
   | { action: 'observe'; storyId: string; observation: string; shortInterest?: string }
+  | { action: 'observe'; storyId: string; observation?: string; shortInterest: string }
   | { action: 'review'; runId: string; purpose?: 'suggest' | 'learn'; offset?: number }
   | { action: 'report'; runId: string; changes?: InterestChange[]; reviewed?: string[] }
-type InterestAction = 'create' | 'confirm' | 'revise' | 'reword' | 'weaken'
-  | 'resolve' | 'promote' | 'demote' | 'remove' | 'merge'
+type InterestAction = 'create' | 'update' | 'merge' | 'weaken' | 'resolve' | 'remove'
 type InterestChange = {
   action: InterestAction
   topic?: string
-  id?: string
+  interestId?: string
   version?: number
-  evidence?: string[]
+  evidenceIds?: string[]
+  stage?: InterestStage
   mergeId?: string
   mergeVersion?: number
 }
 ```
 
-- `observe` 只接受已开启学习的本轮手写或编辑追问。`storyId` 必须属于选中的报道，未选中时须属于当前期。`observation` 最长 120 字符，可选 `shortInterest` 最长 64 字符，分别概括观察和拟即时保留的短期角度。不能照抄问题。每问限一份观察，重复提交相同内容可以接受。
+- `observe` 只接受已开启学习的本轮手写或编辑追问。`storyId` 必须属于选中的报道，未选中时须属于当前期。`observation` 最长 120 字符，`shortInterest` 最长 64 字符，至少填写一项。只有观察时不自动创建兴趣，只有短期兴趣时同时用其原文记录观察。两者都提供时分别使用。不能照抄问题。每问限一份观察，重复提交相同内容可以接受。
 - `review` 的 `purpose` 可省略，由当前任务确定。主编在交稿前用 `suggest`，需先取得至少一条本次搜索命中。独立归纳会话用 `learn`，只有明确指定 `learn` 才能传非负整数 `offset`。
 - `report` 只能由本次自动回顾会话在 `review` 后提交。`changes` 最多 8 项，`reviewed` 最多 92 个已复核且无需修改的兴趣或观察 ID，至少一组非空。暂缓判断的记录不列入 `reviewed`。读者插话或数据冲突后需要刷新回顾。
-- `create` 使用新主题 `topic` 和证据，其余操作须提供现有兴趣 `id` 与正整数 `version`。`mergeId` 和 `mergeVersion` 成对出现，指向并入的另一项兴趣。合并保留阶段较高的记录。`evidence` 最多 16 个观察 ID，每批次同一条观察仅允许使用一次。
+- 除 `create` 外均需要本次回顾中现有兴趣的 `interestId` 与正整数 `version`。`evidenceIds` 可提供 1–16 个观察 ID，每条观察每批只能用一次。条目冲突或任一操作无效时整批拒绝。用户修正、排除和证据过期优先于自动判断。
 
 | 变更动作 | 约束 |
 | --- | --- |
-| `create`、`confirm` | 前者新建，后者为已有兴趣增加支持。都需要依据，后者不传 `topic`。 |
-| `revise`、`reword` | 都须给新 `topic`，可同时并入另一条兴趣。前者修订或扩展范围，需要支持。后者仅整理措辞或收窄，不接受非空证据。 |
-| `merge` | 必须指明并入项，可指定新 `topic`，不接受非空证据。 |
-| `weaken`、`resolve` | 分别添加未分配反证、用晚于当前反证的新支持解除暂停。 |
-| `promote` | 仅可提升没有未决反证、具备历史支持与本次新支持的短期兴趣。 |
-| `demote`、`remove` | 分别降低阶段或移除兴趣，无需证据。 |
+| `create` | 传 `topic` 和新证据。按支持情况落为观察或短期兴趣。 |
+| `update` | 至少提供新描述 `topic`、新支持 `evidenceIds`、目标阶段 `stage` 之一。仅改文字不续期，支持按证据时间生效。未指定阶段时保留现阶段。 |
+| `update` 指定阶段 | 可在观察、短期、长期间升降一级。降级不传证据。升级需要新支持且无未决反证，升至短期须符合短期支持条件，升至长期还须有既往独立支持。 |
+| `merge` | 保留较高阶段的 `interestId`，传并入项的 `mergeId` 与 `mergeVersion`。可选新描述与新支持。较低阶段的历史记录不能续期，合并保留未决反证。 |
+| `weaken`、`resolve` | 传 `evidenceIds`，分别添加未分配反证、用晚于所有未决反证的新支持解除暂停。普通更新不解除暂停。 |
+| `remove` | 仅传兴趣 ID 和版本，移除该兴趣。 |
 
 **回执**
 
@@ -702,16 +703,16 @@ type QuestionOrigin = 'manual' | 'edited' | 'suggestion' | 'unknown'
 type Presentation = 'chat_cursor' | 'unknown'
 type ReviewCounts = { observations: number; interests: number }
 type ReviewRow = {
-  id: string
-  issue: string
+  evidenceId: string
+  issueId: string
   kind: SignalKind
   topic: string
   at: number
   headlineGroup: string
   articleGroups: string[]
   presentation: Presentation
-  event?: string
-  interest?: string
+  eventId?: string
+  interestId?: string
   origin?: QuestionOrigin
   angle?: string
   counter?: true
@@ -723,7 +724,7 @@ type ReviewRow = {
   context: 'tracked' | 'saved_lead' | 'suggestions_seen' | 'unknown'
 }
 type ReviewInterest = {
-  id: string
+  interestId: string
   topic: string
   version: number
   stage: InterestStage
@@ -738,14 +739,13 @@ type PersonalizationResult =
   | { status: 'unavailable' | 'discover_first' }
   | { status: 'ok'; hints: string }
   | {
-      status: 'ok'
       now: number
       guidance: string
       pending: ReviewCounts
       evidence: ReviewRow[]
       history: ReviewRow[]
       interests: ReviewInterest[]
-      coverage: { issue: string; event: string; presentation: Presentation }[]
+      coverage: { issueId: string; eventId: string; presentation: Presentation }[]
       nextOffset?: number
     }
   | {
@@ -768,10 +768,10 @@ type PersonalizationResult =
 | --- | --- |
 | `observe` | `pending_answer` 表示已暂存，追问成功结束后才尝试写入。 |
 | `review` 选题 | `unavailable` 表示无法读取当前建议，`discover_first` 需要先独立发现候选。成功的 `hints` 为可空字符串，可含最多 4 项兴趣、4 个待减少重复的事件 ID 和 2 条收藏线索。 |
-| `review` 归纳 | 每页最多 32 条观察，先分页再分为未分配且待审的 `evidence` 和其余 `history`。`pending` 汇总待审观察和到期兴趣。`coverage` 最多 8 项，表示相关报道出现过。 |
-| `report` | `saved` 返回实际保留状态、复核后仍保留的无变更记录数和剩余数量。`original` 和 `merged` 是原兴趣与被合并兴趣的名称。同一请求完成后再次回顾或提交可返回 `already_saved`。 |
+| `review` 归纳 | 模型先获得 `guidance` 中的私有归纳说明，再获得其余字段的释义和 JSON。每页最多 32 条观察，先分页再分为未分配且待审的 `evidence` 和其余 `history`。`pending` 汇总待审观察和到期兴趣。`coverage` 最多 8 项，表示相关报道出现过。 |
+| `report` | `saved` 返回实际保留状态、复核后仍保留的无变更记录数和剩余数量。`original` 仅在名称改变时给出旧名称，`merged` 是并入的兴趣名称。只有复核、没有变更时，模型收到简短确认和剩余数量。同一请求完成后再次回顾或提交可返回 `already_saved`。 |
 
-`ReviewRow.id` 是观察 ID，`issue`、`event`、`interest` 分别是简报、事件、兴趣 ID。`kind` 表示展开、提问或跳过，`origin` 区分手写、编辑建议、直接点击建议和来源未知。`angle` 为追问角度。`counter` 和 `resolved` 表示反证及其解除状态。已关联且 `pending` 的观察仅可为所属兴趣使用一次，`historyOnly` 仅供回顾。
+`ReviewRow.evidenceId` 是观察 ID，`issueId`、`eventId`、`interestId` 分别是简报、事件、兴趣 ID。`kind` 表示展开、提问或跳过，`origin` 区分手写、编辑建议、直接点击建议和来源未知。`angle` 为追问角度。`counter` 和 `resolved` 表示反证及其解除状态。`evidence` 中的记录均待审，`history` 中已关联且 `pending` 的观察仅可为所属兴趣使用一次，`historyOnly` 仅供回顾。
 
 `headlineGroup` 和 `articleGroups` 仅在本页内用于辨认重复。`chat_cursor` 只表示选中展示。`eventHasFollows` 表示存在追踪历史，`tracked` 才表示本报道认领了追踪进展。`saved_lead` 表示来自收藏线索，`suggestions_seen` 表示本期提供过建议。`sameStoryInterests` 给出跳过时同一报道关联的兴趣 ID。`contested` 标记尚未解除的反证，`due` 表示到期应复核。复核时间和最后有效支持时间分别计算。
 
@@ -807,7 +807,8 @@ type MemoryInput = {
 **回执**
 
 ```ts
-type MemoryResult = {
+type MemoryResult = { version: number } | MemorySnapshot
+type MemorySnapshot = {
   version: number
   enabled: boolean
   followSaved: boolean
@@ -843,4 +844,4 @@ type MemoryResult = {
 }
 ```
 
-读写均返回当前状态，`reviewer` 指独立记忆会话。`eligible` 表示能否用于建议，`corrected` 表示读者已纠正。`summary` 是较早兴趣的摘要，`reasons` 列出最近至多 4 条依据，`against` 标记反证，`resolved` 表示已解除。关闭个性化时附 `notice`，`interests` 为空。回执省略内部过期时间，保存失败和版本冲突走工具错误通道。
+写操作只返回阅读库 `version`，模型看到操作结果和版本号。`get` 返回 `MemorySnapshot`。`reviewer` 指独立记忆会话。`eligible` 表示能否用于建议，`corrected` 表示读者已纠正。`summary` 是较早兴趣的摘要，`reasons` 列出最近至多 4 条依据，`against` 标记反证，`resolved` 表示已解除。关闭个性化时附 `notice`，`interests` 为空。回执省略内部过期时间，保存失败和版本冲突走工具错误通道。

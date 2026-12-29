@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import { LibraryService, memoryActionSchema, openLibrary } from '../src/host/library.ts'
 import { memoryRecord } from '../src/host/interests.ts'
-import { legacyReader, progressOf, resumeLibrary } from '../src/library.ts'
+import { progressOf, resumeLibrary } from '../src/library.ts'
 import { expand, move, restore, step } from '../src/client/reader.ts'
 import { defaults } from '../src/settings.ts'
 import type { Published } from '../src/shared.ts'
@@ -59,21 +59,11 @@ test('个性化存储暂时不可读时，问答和采编按未启用处理',()=
   assert.equal(library.ticket(),undefined)
 })
 
-test('旧依据保留修正与未知来源，首写升级，过期或失去报道的依据不再出现',async()=>{
-  const {open,signals,days,clock,create}=fixture(2,false)
-  const library=await open()
-  const old=[
-    {storyId:'0-0',kind:'question',topic:'遥感',corrected:true,at:clock.at},
-    {storyId:'0-1',kind:'more',topic:'航天',corrected:false,at:clock.at},
-    {storyId:'1-1',kind:'more',topic:'航天',corrected:false,at:clock.at},
-  ]
-  signals.set('recent',memoryRecord.parse(old))
-  assert.equal(library.snapshot().interests[0].reasons[0].origin,'unknown')
-  assert.match(library.hints(defaults),/遥感/)
-  assert.doesNotMatch(library.hints(defaults),/航天/)
-  assert.deepEqual(signals.get('recent'),old)
-  await library.answered(0,'0-2',{origin:'edited',exchangeId:'q',observation:'演员选择'})
-  assert(!Array.isArray(memoryRecord.parse(signals.get('recent'))))
+test('失去报道和过期的观察都不会继续出现',async()=>{
+  const {open,days,clock,create}=fixture(2,false)
+  const host=await open()
+  await host.answered(0,'0-2',{origin:'manual',exchangeId:'film',observation:'演员选择'})
+  await host.answered(0,'1-0',{origin:'edited',exchangeId:'rocket',observation:'载荷成本'})
   days.shift()
   assert.deepEqual(create().snapshot().interests.map(i=>i.topic),['航天'])
   clock.at+=30*86400000
@@ -87,7 +77,7 @@ test('关闭与清空阻断旧问答、旧版点击和延迟的收藏学习',asy
   await library.memory({action:'update',enabled:false,version:0})
   await library.action({action:'save',storyId:'0-2',version:1,value:true})
   await library.memory({action:'update',enabled:true,version:1})
-  await library.action({action:'signal',kind:'question',storyIds:['0-0'],version:2})
+  await assert.rejects(library.action({action:'signal',kind:'question',storyIds:['0-0'],version:2}),{status:400})
   await library.action({action:'save',storyId:'1-1',version:1,value:true})
   await library.answered(0,'0-0',note)
   assert.deepEqual(library.snapshot().interests,[])
@@ -111,14 +101,14 @@ test('首次启用记忆和收藏后续，保留旧配置以及明确关闭的�
   assert.deepEqual([old.snapshot().enabled,old.snapshot().followSaved],[false,false])
 })
 
-test('旧正式刊收藏和阅读游标只导入一次，不接收演示刊、草稿、选择或其他私有内容',async()=>{
+test('阅读位置与收藏跨重启保存，拒绝上传草稿或选择',async()=>{
   const {days,open,create}=fixture()
   const service=await open()
   const old=step(expand(restore(null,days),0),1,days)
-  const state=legacyReader({...old,saved:['0-0','0-0','far-side'],selected:['0-0'],draft:'未发出的私人问题'})
-  assert(!('draft' in state) && !('selected' in state))
-  const request={action:'import',device:'pc',...state}
-  const [data]=await Promise.all([service.action(request),service.action(request)])
+  const request={action:'progress',progress:progressOf({...old,selected:['0-0'],draft:'未发出的私人问题'})}
+  assert(!('draft' in request.progress) && !('selected' in request.progress))
+  await service.action({action:'save',value:true,storyId:'0-0'})
+  const data=await service.action(request)
   assert.deepEqual(data.saved,['0-0'])
   assert.equal(data.current,'0')
   assert.deepEqual(data.progress,[progressOf(old)])
@@ -127,7 +117,7 @@ test('旧正式刊收藏和阅读游标只导入一次，不接收演示刊、�
   await service.action({action:'progress',progress:progressOf(step(old,1,days))})
   await service.close()
   const restarted=create()
-  const result=await restarted.action(request)
+  const result=restarted.snapshot()
   assert.deepEqual(result.saved,[])
   assert.deepEqual(result.later,['0-1'])
   const restored=resumeLibrary(restore(null,days),result,days,true)
@@ -177,7 +167,7 @@ test('旧标签切速览保留已读对话和追问位置，恢复后不重新�
   assert.deepEqual(replay.interests,[])
 })
 
-test('不同设备的展开按新增顺序合并，跳转与下一条不重复，迁移不抢当前游标',async()=>{
+test('不同设备的展开按新增顺序合并，跳转与下一条不重复，过时版本不补学',async()=>{
   const {open,days}=fixture()
   const host=await open()
   await enable(host)
@@ -185,19 +175,18 @@ test('不同设备的展开按新增顺序合并，跳转与下一条不重复�
   const first=step(expand(start,0),1,days)
   const finish=move(start,{...start.place,view:'finish',index:3},'jump',days)
   const second=expand(finish,1)
-  await host.action({action:'import',device:'a',...legacyReader(first)})
+  await host.action({action:'progress',progress:progressOf(first)})
   const request={action:'progress',progress:progressOf(second),version:1}
   const data=await host.action(request)
   const merged=[...first.threads['0'],...second.threads['0'].slice(2)]
   assert.deepEqual(data.progress[0],{...progressOf(second),thread:merged})
   assert.deepEqual(data.interests[0].reasons.map(r=>r.storyId),['0-1'])
   const other=expand(move(start,{...start.place,index:2},'jump',days),2)
-  const imported=await host.action({action:'import',device:'b',...legacyReader(other)})
-  assert.deepEqual(imported.progress[0],{...progressOf(second),thread:[...merged,{kind:'more',index:2}]})
-  assert.deepEqual(imported.interests,data.interests)
-  assert.deepEqual(await host.action(request),imported)
-  const restored=resumeLibrary(start,imported,days,true)
-  assert.deepEqual(progressOf(restored),imported.progress[0])
+  const later=await host.action({action:'progress',progress:progressOf(other),version:0})
+  assert.deepEqual(later.progress[0],{...progressOf(other),thread:[...merged,{kind:'more',index:2}]})
+  assert.deepEqual(later.interests,data.interests)
+  const restored=resumeLibrary(start,later,days,true)
+  assert.deepEqual(progressOf(restored),later.progress[0])
 })
 
 test('关闭时保存进度、收藏和稍后读，绝不查阅、写入或注入推断信号',async()=>{
@@ -205,7 +194,7 @@ test('关闭时保存进度、收藏和稍后读，绝不查阅、写入或注�
   const host=await open()
   const expanded=expand(restore(null,days),0)
   await host.action({action:'progress',version:0,progress:progressOf(expanded)})
-  await host.action({action:'signal',version:0,kind:'question',storyIds:['0-1']})
+  await assert.rejects(host.action({action:'signal',version:0,kind:'question',storyIds:['0-1']}),{status:400})
   await host.action({action:'save',storyId:'0-3',value:true})
   await host.action({action:'later',storyId:'1-2',value:true})
   assert.equal(host.hints(defaults),'')
@@ -214,13 +203,13 @@ test('关闭时保存进度、收藏和稍后读，绝不查阅、写入或注�
   assert.deepEqual(stats,{read:0,write:0})
   await host.memory({action:'update',enabled:true,version:1})
   assert.deepEqual(host.snapshot().interests,[])
-  await host.action({action:'signal',version:2,kind:'question',storyIds:['1-0','1-1']})
+  await assert.rejects(host.action({action:'signal',version:2,kind:'question',storyIds:['1-0','1-1']}),{status:400})
   assert.equal(host.hints(defaults),'')
   await host.answered(2,'1-0',{exchangeId:'x',origin:'manual',observation:'轨道高度'})
   assert.equal(host.snapshot().interests.length,1)
   const before={...stats}
   const off=await host.memory({action:'update',enabled:false,version:2})
-  await host.action({action:'signal',version:2,kind:'question',storyIds:['1-3']})
+  await assert.rejects(host.action({action:'signal',version:2,kind:'question',storyIds:['1-3']}),{status:400})
   assert.deepEqual(off.interests,[])
   assert.deepEqual(host.snapshot().later,['1-2'])
   assert.deepEqual(host.snapshot().saved,['0-3'])
@@ -257,7 +246,7 @@ test('单篇只观察，重复操作和过时回执不累加，支持查看依�
   await host.memory({action:'restore',version:3,topic:'遥感'})
   assert.match(host.hints(defaults),/遥感/)
   await host.memory({action:'forget',version:4,topic:'遥感'})
-  await host.action({action:'signal',kind:'question',version:1,storyIds:['0-0','0-1']})
+  await assert.rejects(host.action({action:'signal',kind:'question',version:1,storyIds:['0-0','0-1']}),{status:400})
   assert.equal(host.hints(defaults),'')
   await host.answered(5,'0-0',{...note,exchangeId:'new'})
   assert.equal(host.hints(defaults),'')
@@ -292,18 +281,6 @@ test('收藏只在两个开关均开启时提供近期次级线索，跳过无�
   assert.deepEqual(cleared.excluded,['航天'])
 })
 
-test('迁移旧收藏仅用于展示，不补学历史阅读',async()=>{
-  const {open,days,clock}=fixture()
-  const host=await open()
-  days[0].publishedAt=clock.at-90*86400000
-  await host.action({action:'import',device:'old',saved:['0-1','1-0'],progress:[],current:'1'})
-  await host.memory({action:'update',version:0,enabled:true,followSaved:true})
-  const hint=host.hints(defaults)
-  assert.doesNotMatch(hint,/0-event-1/)
-  assert.doesNotMatch(hint,/1-event-0/)
-  assert.equal(host.snapshot().saved.length,2)
-})
-
 test('并发设置按版本串行，重验本轮授权，schema 可注册，回执无损转 JSON',async()=>{
   const {open}=fixture()
   const host=await open()
@@ -332,7 +309,7 @@ test('大批历史与收藏仅注入两件线索和四项推断，不携带用�
   }
   const hint=host.hints(defaults)
   assert.equal((hint.match(/专题/g) ?? []).length,4)
-  assert.equal((hint.match(/eventId/g) ?? []).length,2)
+  assert.equal((hint.match(/"eventId":/g) ?? []).length,2)
   assert(!hint.includes(days[0].stories[0].intro))
   assert(hint.length<600)
 })
@@ -362,23 +339,6 @@ test('长期兴趣跨过原始窗口只保留精简说明，用户仍可排除�
   await host.memory({action:'forget',version:3,topic:'运载成本'})
   assert.deepEqual(host.snapshot().interests,[])
   assert.deepEqual(signals.get('recent'),{items:[],signals:[]})
-})
-
-test('P2 迁移不把旧记录变成长期兴趣或激活弱推断，不回放问答',async()=>{
-  const {open,clock,signals}=fixture(2,false)
-  const host=await open()
-  const at=clock.at-10*86400000
-  const prior={signals:['0','1'].map(i=>({id:i,at,issueId:i,storyId:i+'-0',topic:'科技',kind:'question',
-    observation:'本地推理',origin:'manual',corrected:i==='1'})),
-    items:['0','1'].map(id=>({id,version:1,topic:id==='0'?'推理':'用户修正',refs:[id],against:[]}))}
-  signals.set('recent',memoryRecord.parse(prior))
-  const items=host.snapshot().interests
-  assert.deepEqual(items.map(i=>[i.stage,i.eligible]),[['observation',false],['short',true]])
-  assert.deepEqual(signals.get('recent'),prior)
-  await host.answered(0,'1-1',{exchangeId:'new',origin:'unknown'})
-  assert.deepEqual(host.snapshot().interests.filter(i=>i.topic!=='航天'),items)
-  clock.at+=21*86400000
-  assert(!host.hints(defaults))
 })
 
 test('纠正后的兴趣压缩旧依据也保留用户对原题材和标题的排除',async()=>{
@@ -418,7 +378,7 @@ test('记忆会话绑定跨重启保留，更换不清空兴趣，清空才解�
   assert.equal(request.version,0)
   assert.deepEqual(await host.memory({action:'replaceSession',version:0}),request)
   assert.deepEqual(changed,[])
-  assert.equal((await host.saveReview(active,{changes:[],reviewed:[row.id]},()=>{})).status,'saved')
+  assert.equal((await host.saveReview(active,{changes:[],reviewed:[row.evidenceId]},()=>{})).status,'saved')
   const restored=f.create()
   assert.equal(restored.reviewer()?.requestId,'private-request')
   await restored.updateReviewer(state=>({...state,status:'idle',lastReviewedAt:f.clock.at}))
@@ -443,7 +403,7 @@ test('归纳写失败保留原记录，同一请求可重试，回执只计算�
   const page=host.review(run,0,[])
   assert.deepEqual(page,JSON.parse(JSON.stringify(page)))
   const [a,b]=page.evidence
-  const report={changes:[{action:'create' as const,topic:'  费用分担  ',evidence:[a.id]}],reviewed:[a.id,b.id,b.id]}
+  const report={changes:[{action:'create' as const,topic:'  费用分担  ',evidenceIds:[a.evidenceId]}],reviewed:[a.evidenceId,b.evidenceId,b.evidenceId]}
   const save=()=>host.saveReview(run,report,()=>{})
   const fail=t.mock.method(f.signals,'set',()=>{throw new Error('storage unavailable')})
   await assert.rejects(save(),/storage unavailable/)

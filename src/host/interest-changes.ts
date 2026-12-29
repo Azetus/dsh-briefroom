@@ -6,12 +6,30 @@ import { supports,assignedTo,canonical,combineArchive,excluded,focus,openCounter
 const id=z.string().min(1).max(200)
 const version=z.number().int().positive()
 export const changeSchema=z.strictObject({
-  action:z.enum(['create','confirm','revise','reword','weaken','resolve','promote','demote','remove','merge']),
-  topic:focus.optional().describe('Reading angle for create, revise or reword. Optional on merge for a shared description supported by both interests.'),
-  id:id.optional(),version:version.optional(),
-  evidence:z.array(id).max(16).optional().describe('Fresh evidence IDs. Required for new support or a broader scope.'),
-  mergeId:id.optional().describe('On merge, reword or revise: another reviewed interest to fold into this one. Keep the higher stage as id.'),
-  mergeVersion:version.optional(),
+  action:z.enum(['create','update','merge','weaken','resolve','remove'])
+    .describe('Create, update label/support/stage, merge into the retained interest, add counterevidence, resolve a pause or remove.'),
+  topic:focus.optional().describe('Required for create. Optional final angle on update/merge. Editing text alone never renews support.'),
+  interestId:id.optional().describe('Existing interestId from this review. Required except for create. Retained on merge.'),
+  version:version.optional().describe('Current version of interestId from the same review. Required with interestId.'),
+  evidenceIds:z.array(id.describe('An evidenceId from this review.')).min(1).max(16).optional()
+    .describe('Fresh evidence. Required for create, promotion, weaken and resolve. Optional new support for update or merge. Omit on removal or demotion.'),
+  stage:z.enum(['observation','short','long']).optional()
+    .describe('Update only. Target stage, at most one step up with support or down without it. Omit to preserve the current stage.'),
+  mergeId:id.optional().describe('Merge only. Other interestId to absorb. Keep the higher stage as interestId.'),
+  mergeVersion:version.optional().describe('Merge only. Current version of mergeId from the same review.'),
+}).superRefine((change,ctx)=>{
+  const {action,topic,interestId,version,evidenceIds,stage,mergeId,mergeVersion}=change
+  const invalid=(message:string)=>ctx.addIssue({code:'custom',message})
+  if(action==='create' ? !!(interestId || version) : !interestId || !version)
+    invalid('Supply interestId and version together except when creating.')
+  if(action==='merge' ? !mergeId || !mergeVersion : !!(mergeId || mergeVersion))
+    invalid('Only merge needs mergeId and mergeVersion.')
+  if(action==='create' && !topic) invalid('Create needs a topic.')
+  if(topic && !['create','update','merge'].includes(action)) invalid('Only create, update and merge accept topic.')
+  if(stage && action!=='update') invalid('Only update accepts a target stage.')
+  if(action==='update' && !topic && !stage && !evidenceIds) invalid('Specify a topic, stage or new support, or use reviewed.')
+  if(['create','weaken','resolve'].includes(action) && !evidenceIds) invalid('Supply fresh evidenceIds.')
+  if(action==='remove' && evidenceIds) invalid('Omit evidenceIds on removal. Acknowledge assessed rows separately.')
 })
 export const reportSchema=z.strictObject({
   changes:z.array(changeSchema).max(8),
@@ -29,8 +47,8 @@ export interface Offered {
 const stageRank={observation:0,short:1,long:2}
 
 function mergeInterests(data:Learning,item:Inference,other:Inference,evidence:Map<string,Evidence>) {
-  if(stageRank[item.stage ?? 'observation']<stageRank[other.stage ?? 'observation']) {
-    throw new Error('Keep the higher stage as id and use the lower stage as mergeId.')
+  if(stageRank[item.stage]<stageRank[other.stage]) {
+    throw new Error('Keep the higher stage as interestId and use the lower stage as mergeId.')
   }
   // Transferred observations explain the common angle. Only evidence of
   // the same stage can carry its existing support date into the merged item.
@@ -86,18 +104,7 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
     data.items=data.items.filter(i=>i!==item)
   }
   for(const c of batch.changes){
-    const creating=c.action==='create',renaming=c.action==='revise' || c.action==='reword'
-    const organizing=c.action==='merge' || c.action==='reword'
-    const reduction=c.action==='demote' || c.action==='remove'
-    if(c.action==='merge' && !c.mergeId) throw new Error('Supply mergeId and mergeVersion for the second interest.')
-    if(!!c.mergeId!==!!c.mergeVersion || (c.mergeId && !renaming && c.action!=='merge')) {
-      throw new Error('Use mergeId and mergeVersion together on merge, reword or revise.')
-    }
-    if(creating && (c.id || c.version)) throw new Error('Create does not take an existing ID or version.')
-    if(c.action!=='merge' && !!c.topic!==(creating || renaming)) {
-      throw new Error('Supply topic for create, revise or reword. Only merge allows an optional topic.')
-    }
-    let item=creating ? undefined : matches(c.id,c.version)
+    let item=c.action==='create' ? undefined : matches(c.interestId,c.version)
     const original=item?.topic
     const merge=c.mergeId ? matches(c.mergeId,c.mergeVersion) : undefined
     if(c.topic && (excluded(blocked,c.topic) ||
@@ -106,19 +113,18 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
       throw new Error('Duplicate or unavailable interest. Compare the existing catalog.')
     }
     const targets=item ? (merge?[item,merge]:[item]) : []
-    if(organizing && c.evidence?.length) throw new Error('Omit evidence when organizing interests. Use revise for new support.')
-    const rows=[...new Set(c.evidence)].map(ref=>take(ref,targets))
-    if(!reduction && !organizing && !rows.length) throw new Error('New evidence required.')
+    const rows=[...new Set(c.evidenceIds)].map(ref=>take(ref,targets))
     if(item && merge && item.stage!==merge.stage && rows.some(s=>owners.get(s.id)===merge.id)){
       throw new Error('Lower-stage history cannot renew the retained interest.')
     }
-    if(!creating && !reduction && c.action!=='weaken' && rows.some(s=>!supports(s))){
-      throw new Error('Weak feedback cannot renew or expand an interest.')
-    }
     const fresh=rows.filter(s=>!owners.has(s.id))
     const refs=fresh.map(s=>s.id)
-    if(c.action!=='weaken' && !reduction && rows.some(s=>s.kind==='skip')) throw new Error('Skips cannot support an interest.')
-    if(c.action==='weaken' && rows.length!==fresh.length) throw new Error('Counterevidence must be unassigned.')
+    if(c.action==='weaken'){
+      if(rows.length!==fresh.length) throw new Error('Counterevidence must be unassigned.')
+    } else {
+      if(rows.some(s=>s.kind==='skip')) throw new Error('Skips cannot support an interest.')
+      if(item && rows.some(s=>!supports(s))) throw new Error('Weak feedback cannot renew or expand an interest.')
+    }
     if(!item){
       if(data.items.length>=60) throw new Error('Interest capacity reached.')
       item={id:randomUUID(),topic:c.topic!,version:1,refs,against:[],reviewedAt:now,
@@ -129,13 +135,9 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
     } else {
       if(merge) mergeInterests(data,item,merge,evidence)
       if(c.topic) item.topic=c.topic
-      if(c.action==='demote'){
-        item.stage=item.stage==='long'?'short':'observation'
-        delete item.migratedUntil
-      } else if(c.action==='weaken'){
+      if(c.action==='weaken') {
         item.against.push(...refs)
-      } else if(!organizing) {
-        const support=item.refs.flatMap(ref=>evidence.get(ref) ?? [])
+      } else {
         const counters=openCounters(item,evidence)
         if(c.action==='resolve'){
           const latest=Math.max(...counters.map(s=>s.at))
@@ -144,24 +146,30 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
           }
           for(const row of counters) row.resolved=true
         }
-        if(c.action==='promote'){
-          const prior=support.filter(s=>!rows.includes(s))
-          if(item.stage!=='short' || counters.length || !rows.some(supports) || !prior.some(supports)) {
-            throw new Error('Promote only an existing short interest with fresh corroboration.')
+        if(c.stage && c.stage!==item.stage){
+          const step=stageRank[c.stage]-stageRank[item.stage]
+          if(Math.abs(step)>1) throw new Error('Move only one stage at a time.')
+          if(step<0 && rows.length) throw new Error('Omit evidenceIds when lowering the stage.')
+          if(step>0){
+            const prior=item.refs.flatMap(ref=>evidence.get(ref) ?? []).filter(s=>!rows.includes(s))
+            if(counters.length || !rows.length || (c.stage==='long'
+                ? !prior.some(supports) : !supportsInterest([...prior,...rows],stories))) {
+              throw new Error('Promote only with sufficient new support and no open counterevidence.')
+            }
           }
-          item.stage='long'
+          item.stage=c.stage
+        } else if(c.stage && !c.topic && !rows.length) {
+          throw new Error('Use reviewed when the stage and other fields are unchanged.')
         }
-        if(item.stage==='observation' && supportsInterest([...support,...fresh],stories)) item.stage='short'
         item.refs.push(...refs)
       }
       acknowledge(item)
     }
     for(const row of rows) {
-      if(row.kind==='more' && row.context==='suggestions_seen' && item.refs.includes(row.id)) row.acceptedExpansion=true
       mark(row)
-      if(!reduction) delete row.related
+      delete row.related
     }
-    changes.push({action:c.action,item,...(original && {original}),...(merge && {merged:merge.topic})})
+    changes.push({action:c.action,item,...(original && original!==item.topic && {original}),...(merge && {merged:merge.topic})})
   }
   for(const ref of new Set(batch.reviewed)){
     if(touched.has(ref) || consumed.has(ref)) continue

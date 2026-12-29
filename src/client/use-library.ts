@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { useLocale } from './i18n.tsx'
-import { legacyReader, progressOf, resumeLibrary } from '../library.ts'
+import { progressOf, resumeLibrary } from '../library.ts'
 import type { LibraryData } from '../library.ts'
-import { publishedKey, restore, type Reader } from './reader.ts'
+import type { Reader } from './reader.ts'
 import type { Issue } from './issues.ts'
 
 export const memoryChange='briefroom:memory'
@@ -20,24 +20,6 @@ export async function requestLibrary(body?:object):Promise<LibraryData> {
   return result
 }
 
-const migration=publishedKey+'.import'
-function legacy(catalog:Issue[]) {
-  try {
-    const local=localStorage.getItem(publishedKey)
-    const old=localStorage.getItem(migration)
-    if(old==='done') return
-    // Mark fresh browsers too, before the reader writes its first local
-    // snapshot. A later reload must not import a stale copy as legacy data.
-    if(!local) {
-      localStorage.setItem(migration,'done')
-      return
-    }
-    const device=old || crypto.randomUUID()
-    localStorage.setItem(migration,device)
-    return {action:'import',device,...legacyReader(restore(local,catalog))}
-  } catch { return }
-}
-
 type Pending=Record<string,unknown>
 export function useLibrary(reader:Reader,setReader:Dispatch<SetStateAction<Reader>>,catalog:Issue[],initial?:string) {
   const {t,message}=useLocale()
@@ -45,7 +27,7 @@ export function useLibrary(reader:Reader,setReader:Dispatch<SetStateAction<Reade
   const [error,setError]=useState('')
   const [sync]=useState(()=>({
     pending:[] as Pending[], first:true,busy:false,alive:false,local:reader,
-    applied:undefined as Reader|undefined, start:legacy(catalog), navigated:!!initial,
+    applied:undefined as Reader|undefined, navigated:!!initial,
   }))
   const issues=useRef(catalog)
   useEffect(()=>{ issues.current=catalog },[catalog])
@@ -58,17 +40,7 @@ export function useLibrary(reader:Reader,setReader:Dispatch<SetStateAction<Reade
     let rejected=''
     try {
       let next:LibraryData|undefined
-      if(sync.start) {
-        try {
-          next=await requestLibrary(sync.start)
-          try {localStorage.setItem(migration,'done')} catch { /* The host also deduplicates imports. */ }
-        }catch(error) {
-          if(!(error instanceof Rejected)) throw error
-          rejected=error.message
-        }
-        sync.start=undefined
-      }
-      if(!next && !sync.pending.length) next=await requestLibrary()
+      if(!sync.pending.length) next=await requestLibrary()
       while(sync.pending.length){
         try {next=await requestLibrary(sync.pending[0])}
         catch(error){

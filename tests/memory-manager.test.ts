@@ -29,7 +29,7 @@ function deferred<T>() {
   const promise=new Promise<T>(done=>{resolve=done})
   return {resolve,promise}
 }
-type Receipt={status:string;hints?:string;guidance?:string;evidence?:{id:string}[];history?:{id:string}[];interests?:{id:string;version:number}[]}
+type Receipt={status?:string;hints?:string;guidance?:string;evidence?:{evidenceId:string}[];history?:{evidenceId:string}[];interests?:{interestId:string;version:number}[]}
 
 // Exercise the actual tool, edition admission, library and publication order.
 // The editor and memory session have separate completion gates, as do durable writes.
@@ -62,7 +62,7 @@ async function setup(t:TestContext,available=false,slots:SettingsSlot[]=[]) {
     return data
   }
   const evidence=record().signals[0].id
-  const changes=[{action:'create',topic,evidence:[evidence]}]
+  const changes=[{action:'create',topic,evidenceIds:[evidence]}]
   const calls:(ReviewTask & {finish:(outcome:'completed'|'stopped'|'failed')=>void})[]=[]
   const roots:string[]=[],retired:string[]=[]
   let detach!:(id:string)=>void
@@ -84,11 +84,22 @@ async function setup(t:TestContext,available=false,slots:SettingsSlot[]=[]) {
     },
   },()=>'zh',()=>[])
   room.attachManager(manager)
-  let tool!:{execute:(input:object,exec:object)=>Promise<Receipt>}
+  let tool!:{execute:(input:object,exec:object)=>Promise<Receipt>
+    output:{render:(input:object,value:Receipt)=>{text:string}[]}}
   registerPersonalization({on(){},get:()=>({register(value:typeof tool){tool=value}})} as unknown as Context,room)
   const invoke=async(input:object,id:string,origin='user')=>{
     const value=await tool.execute(input,{agent:{id,session:{id,header:{origin}}},signal:new AbortController().signal})
     assert.deepEqual(JSON.parse(JSON.stringify(value)),value,'DSH requires lossless JSON')
+    const [{text}]=tool.output.render(input,value)
+    if(value.guidance){
+      const {guidance,...page}=value
+      assert(text.startsWith(guidance))
+      assert.deepEqual(JSON.parse(text.split('\n').at(-1)!),page)
+      if(value.evidence?.length) assert.match(text,/evidence\[\]\.evidenceId \(string\)/)
+      if(value.interests?.length) assert.match(text,/interests\[\]\.interestId \(string\)/)
+    } else if(value.status==='already_saved') assert.match(text,/already saved/)
+    else if(value.status==='discover_first') assert.match(text,/web_search/)
+    else if(value.status==='ok') assert(!text.includes(exchangeId))
     return value
   }
   function memory(index=0) {
@@ -172,7 +183,7 @@ test('交稿写入后才投递，无子代理也可运行。主编只读建议�
   await assert.rejects(b.call(learn,undefined,'subagent'))
   await assert.rejects(b.report())
   const review=await b.call()
-  assert.equal(review.evidence?.[0]?.id,f.evidence)
+  assert.equal(review.evidence?.[0]?.evidenceId,f.evidence)
   const guide=readFileSync(new URL('../guidance/interest-review.md',import.meta.url),'utf8').trim()
   assert.equal(review.guidance,guide)
   assert.match(guide,/Do not search, delegate/)
@@ -240,7 +251,7 @@ test('分别出刊的严格时段可跨题材归纳，范围只约束主编建�
   assert.equal(f.calls.length,1,'仅财经的晚报仍应触发航运追问的回顾')
   const first=f.memory()
   first.claim()
-  assert.equal((await first.call()).evidence?.[0]?.id,f.evidence)
+  assert.equal((await first.call()).evidence?.[0]?.evidenceId,f.evidence)
   await first.report()
   first.task.finish('completed')
   await setImmediate()
@@ -255,11 +266,11 @@ test('分别出刊的严格时段可跨题材归纳，范围只约束主编建�
   const second=f.memory(1)
   second.claim()
   const page=await second.call()
-  assert.deepEqual(page.history?.map(s=>s.id),[f.evidence])
+  assert.deepEqual(page.history?.map(s=>s.evidenceId),[f.evidence])
   assert.equal(page.evidence?.length,1)
   const [item]=page.interests!
   await second.call({action:'report',changes:[
-    {action:'confirm',id:item.id,version:item.version,evidence:[page.evidence![0].id]},
+    {action:'update',interestId:item.interestId,version:item.version,evidenceIds:[page.evidence![0].evidenceId]},
   ]})
   second.task.finish('completed')
   await setImmediate()
@@ -273,7 +284,7 @@ test('分别出刊的严格时段可跨题材归纳，范围只约束主编建�
   const third=f.memory(2)
   third.claim()
   const combined=await third.call()
-  assert.equal(combined.interests?.[0]?.id,item.id)
+  assert.equal(combined.interests?.[0]?.interestId,item.interestId)
   assert.equal(combined.history?.length,2)
   await f.library.memory({action:'exclude',version:0,topic:'财经'})
   const refreshed=await third.call()
@@ -281,7 +292,7 @@ test('分别出刊的严格时段可跨题材归纳，范围只约束主编建�
   assert.deepEqual(refreshed.history,[])
   assert.equal(refreshed.evidence?.length,1)
   assert.equal(f.library.hints(defaults),'')
-  await third.call({action:'report',changes:[],reviewed:[refreshed.evidence![0].id]})
+  await third.call({action:'report',changes:[],reviewed:[refreshed.evidence![0].evidenceId]})
   third.task.finish('completed')
 })
 
@@ -300,7 +311,7 @@ test('忙时合并同一模型的待办，开始后冻结依据，后续模型�
   await f.library.answered(0,'games',{exchangeId:'third',origin:'manual',observation:'谁承担费用'})
   const rows=(await a.call()).evidence!
   assert.equal(rows.length,2)
-  await a.call({action:'report',changes:[],reviewed:rows.map(s=>s.id)})
+  await a.call({action:'report',changes:[],reviewed:rows.map(s=>s.evidenceId)})
   assert.equal(f.calls.length,1)
   a.task.finish('completed')
   await setImmediate()
@@ -330,7 +341,7 @@ test('插话使旧提交作废，明确纠正优先，未冲突的依据可重�
   await f.library.memory({action:'correct',topic:'航运保险',replacement:'保险费用的承担者',version:0})
   await assert.rejects(a.report(),/Refresh/)
   assert.deepEqual((await a.call()).interests,[])
-  await assert.rejects(a.call({action:'report',changes:[{action:'promote',id:old.id,version:old.version,evidence:[f.evidence]}]}))
+  await assert.rejects(a.call({action:'report',changes:[{action:'update',stage:'long',interestId:old.interestId,version:old.version,evidenceIds:[f.evidence]}]}))
   await a.report()
   a.task.finish('stopped')
   await setImmediate()

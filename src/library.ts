@@ -60,12 +60,6 @@ export function progressOf(reader:Reader, issueId=reader.place.issueId):ReadingP
   return {place,thread:reader.threads[issueId] ?? [],...(context && {context})}
 }
 
-// Never upload drafts, selected references or the old demonstration shelf.
-export function legacyReader(reader:Reader) {
-  return {current:reader.place.issueId,saved:reader.saved,
-    progress:Object.keys(reader.threads).map(id=>progressOf(reader,id))}
-}
-
 // Restore only the initial cursor. An intentional navigation, selection or
 // unsubmitted question in this tab takes precedence over the remote cursor.
 export function resumeLibrary(reader:Reader,data:LibraryData,catalog:Issue[],resume:boolean):Reader {

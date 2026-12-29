@@ -16,45 +16,40 @@ export const plain=(max:number)=>z.string().trim().min(1).max(max)
     'Use a short, plain focus without URLs, accounts or control characters.')
 export const focus=plain(64)
 export const angle=plain(120)
-const legacy=z.strictObject({
+const evidence=z.strictObject({
   kind:z.enum(['more','question','skip']),storyId:id,topic,at:z.number(),corrected:z.boolean(),
-})
-const evidence=legacy.extend({
   id,issueId:id,exchangeId:id.optional(),observation:angle.optional(),
   origin:z.enum(['manual','edited','suggestion','unknown']).optional(),
   reviewedAt:z.number().optional(),related:id.optional(),
   context:z.enum(['tracked','saved_lead','suggestions_seen']).optional(),
-  acceptedExpansion:z.literal(true).optional(),
   resolved:z.literal(true).optional(),
   historyOnly:z.literal(true).optional(),
 })
 const inference=z.strictObject({
   id,version:z.number().int().positive(),topic,refs:z.array(id),against:z.array(id),
-  stage:z.enum(['observation','short','long']).optional(),
-  corrected:z.boolean().optional(),reviewedAt:z.number().optional(),migratedUntil:z.number().optional(),
+  stage:z.enum(['observation','short','long']),
+  corrected:z.boolean().optional(),reviewedAt:z.number().optional(),
   // A bounded explanation survives the raw window. No article, exchange or source IDs.
   archive:z.strictObject({at:z.number(),angle:z.string().max(120),topics:z.array(topic).max(16),historyOnly:z.literal(true).optional(),
     exclusions:z.array(topic).max(50).optional()}).optional(),
 })
 // A single record keeps references and evidence consistent across crashes.
-// V1 arrays are projected on read, then upgraded on the first actual write.
 // The editor saw a hint, or the reader selected a story in Chat. Neither
 // event establishes why a story was chosen or whether it was read.
 const exposure=z.strictObject({
   issueId:id,at:z.number(),savedStories:z.array(id),
   suggested:z.boolean().optional(),presented:z.array(id).optional(),
 })
-const current=z.strictObject({
+export const memoryRecord=z.strictObject({
   signals:z.array(evidence).max(300),items:z.array(inference).max(60),
   exposures:z.array(exposure).max(300).optional(),
   // In the same write as the changes. A stopped message need not have a final reply.
   receipt:z.strictObject({requestId:id,at:z.number()}).optional(),
 })
-export const memoryRecord=z.union([current,z.array(legacy)])
 export type MemoryRecord=z.infer<typeof memoryRecord>
 export type Evidence=z.infer<typeof evidence>
 export type Inference=z.infer<typeof inference>
-export type Learning=z.infer<typeof current>
+export type Learning=MemoryRecord
 export type QuestionNote={exchangeId:string;origin:QuestionOrigin;observation?:string;shortInterest?:string}
 export function indexStories(issues:Published[]) {
   return new Map(issues.flatMap(i=>i.stories.map(story=>[story.id,{story,issueId:i.id}] as const)))
@@ -63,7 +58,7 @@ export type Catalog=ReturnType<typeof indexStories>
 export const excluded=(values:string[],label:string)=>values.some(t=>containsScope(canonical(label),canonical(t),'topics'))
 
 function expiry(item:Inference,last:number) {
-  return Math.max(item.migratedUntil ?? 0,last+retention[item.stage ?? 'observation'])
+  return last+retention[item.stage]
 }
 
 type Archive=NonNullable<Inference['archive']>
@@ -120,30 +115,10 @@ export function prune(data:Learning,now?:number,stories?:Catalog,blocked:string[
 }
 
 export function readLearning(raw:MemoryRecord|undefined,stories:Catalog,now:number,blocked:string[]=[]):Learning {
-  const data:Learning={signals:[],items:[]}
-  if(!raw) return data
-  if(!Array.isArray(raw)) {
-    if(raw.receipt) data.receipt={...raw.receipt}
-    data.items=structuredClone(raw.items)
-    if(raw.exposures) data.exposures=structuredClone(raw.exposures.filter(e=>e.at>now-lifetime))
-    data.signals=structuredClone(raw.signals.filter(s=>stories.get(s.storyId)?.issueId===s.issueId))
-    const byId=new Map(data.signals.map(s=>[s.id,s]))
-    for(const item of data.items) if(!item.stage) {
-      const support=item.refs.flatMap(id=>{const s=byId.get(id);return s && s.at>now-lifetime?[s]:[]})
-      for(const id of [...item.refs,...item.against]){
-        const used=byId.get(id)
-        if(used) used.reviewedAt=used.at // Never offer P2's spent evidence as new.
-      }
-      if(support.length) item.migratedUntil=Math.max(...support.map(s=>s.at))+lifetime
-      item.corrected=support.some(s=>s.corrected)
-      item.stage=item.corrected || previouslyEligible(support,stories)?'short':'observation'
-    }
-  } else for(const signal of raw) {
-    const entry=stories.get(signal.storyId)
-    if(!entry || signal.at<=now-lifetime) continue
-    data.signals.push({...signal,issueId:entry.issueId,id:'legacy-'+signal.kind+'-'+signal.storyId,
-      ...(signal.kind==='question' && {origin:'unknown' as const})})
-  }
+  if(!raw) return {signals:[],items:[]}
+  const data=structuredClone(raw)
+  if(data.exposures) data.exposures=data.exposures.filter(e=>e.at>now-lifetime)
+  data.signals=data.signals.filter(s=>stories.get(s.storyId)?.issueId===s.issueId)
   return prune(data,now,stories,blocked)
 }
 
@@ -175,37 +150,13 @@ export function appendEvidence(data:Learning,entry:NonNullable<ReturnType<Catalo
   return true
 }
 
-// Migration only. Preserve P2's restriction on previously unconfirmed items.
-// No new or already migrated interest goes through the old maturity test.
-function previouslyEligible(signals:Evidence[],stories:Catalog) {
-  const candidates=signals.flatMap(s=>{
-    const story=stories.get(s.storyId)?.story
-    if(!story?.eventId || s.kind==='skip' || (s.kind==='more' && (s.context || s.id.startsWith('legacy-'))) || (s.kind==='question' &&
-      (!s.observation || (s.origin!=='manual' && s.origin!=='edited')))) return []
-    // The same fetched article can be reused under a new headline. Use it
-    // for deduplication in memory only. Never persist outlet identifiers.
-    const links=story.sources.flatMap(s=>!s.restricted && s.href ? [s.href.split('#')[0]] : [])
-    return [{issue:s.issueId,event:story.eventId,title:canonical(story.title),asked:s.kind==='question',
-      coverage:links.length ? JSON.stringify([...new Set(links)].sort()) : story.id}]
-  })
-  const anchor=candidates.find(s=>s.asked && candidates.some(t=>
-    t.issue!==s.issue && t.event!==s.event && t.title!==s.title && s.coverage!==t.coverage))
-  const count=Math.min(...(['issue','event','title','coverage'] as const).map(key=>new Set(candidates.map(s=>s[key])).size))
-  // Without a reader-written question, require an additional independent
-  // expansion. Merely publishing or suggesting stories never contributes.
-  return !!anchor || count>=3
-}
-
 // An explicit question can establish current interest. Re-reading an
 // editor-supplied follow-up or clicking a suggested question cannot.
 export function activeEvidence(s:Evidence) {
   return s.kind==='question' && !!s.observation && (s.origin==='manual' || s.origin==='edited')
 }
 function independentExpansion(s:Evidence) {
-  if(s.kind!=='more' || s.id.startsWith('legacy-')) return false
-  // Past reviews could include these rows as context only. An upgrade must
-  // not turn one of those old rows into a new renewal or promotion.
-  return !s.context || (s.context==='suggestions_seen' && (s.reviewedAt===undefined || s.acceptedExpansion===true))
+  return s.kind==='more' && (!s.context || s.context==='suggestions_seen')
 }
 export function supports(s:Evidence) {
   return !s.historyOnly && (activeEvidence(s) || independentExpansion(s))

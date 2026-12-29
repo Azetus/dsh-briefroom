@@ -48,7 +48,7 @@ test('严格范围同时限制追踪的地区和题材，接受不同语言的�
 test('严格范围下收藏线索按完整题材选择，排除项仍优先且不改写报道',()=>{
   const story={...issues[0].stories[0],eventId:'e',topic:'Technology',title:'Original title'}
   const issue={...issues[0],stories:[story],publishedAt:1,runId:'r',sessionId:'s'}
-  const prefs={version:0,enabled:true,followSaved:true,excluded:[] as string[],clearedAt:0,imported:[],later:[],
+  const prefs={version:0,enabled:true,followSaved:true,excluded:[] as string[],clearedAt:0,later:[],
     saved:[{storyId:story.id,at:1}]}
   const service=new LibraryService({
     global:{get:()=>prefs,async set(){}},

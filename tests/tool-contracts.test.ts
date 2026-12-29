@@ -5,6 +5,9 @@ import { registerEditor } from '../src/host/editor.ts'
 import type { Newsroom } from '../src/host/newsroom.ts'
 import { registerSettingsTool } from '../src/host/settings-tool.ts'
 import type { SettingsService } from '../src/host/settings.ts'
+import { registerMemory } from '../src/host/memory.ts'
+import { registerPersonalization } from '../src/host/personalization.ts'
+import type { LibraryService } from '../src/host/library.ts'
 import { receipt } from '../src/host/receipt.ts'
 
 interface Schema {
@@ -27,6 +30,8 @@ function registered() {
   const room={} as Newsroom
   registerEditor(ctx,room)
   registerSettingsTool(ctx,{} as SettingsService,room)
+  registerMemory(ctx,{} as LibraryService,room)
+  registerPersonalization(ctx,room)
   return tools
 }
 
@@ -39,7 +44,7 @@ test('注册后的所有工具参数、数组元素、嵌套字段均提供英�
     for(const branch of schema.anyOf ?? schema.oneOf ?? schema.allOf ?? []) inspect(branch,path,false)
   }
   const tools=registered()
-  assert.equal(tools.size,4)
+  assert.equal(tools.size,6)
   for(const [name,tool] of tools) inspect(tool.parameters,name,false)
   assert.deepEqual(missing,[])
 })

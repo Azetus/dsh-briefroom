@@ -5,7 +5,7 @@ import type { Published } from '../src/shared.ts'
 export function readerLibrary(issues:()=>Published[]=()=>[],clock:()=>number=Date.now) {
   type Domain=ConstructorParameters<typeof LibraryService>[0]
   let prefs:ReturnType<Domain['global']['get']>={
-    enabled:true,version:0,imported:[],excluded:[],saved:[],later:[],clearedAt:0,followSaved:true,
+    enabled:true,version:0,excluded:[],saved:[],later:[],clearedAt:0,followSaved:true,
   }
   let raw:MemoryRecord|undefined
   const table=(name:string)=>{

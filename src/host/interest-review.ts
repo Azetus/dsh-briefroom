@@ -129,37 +129,36 @@ export class InterestReview {
         if(linked) this.offeredIds.linked.set(s.id,linked)
         else this.offeredIds.fresh.add(s.id)
       }
-      return {id:s.id,issue:s.issueId,kind:s.kind,topic:s.topic,at:s.at,
+      return {evidenceId:s.id,issueId:s.issueId,kind:s.kind,topic:s.topic,at:s.at,
         headlineGroup:group(labels,canonical(title)),articleGroups:[...new Set(links)].map(url=>group(articles,url)),
         presentation:presented.has(s.storyId)?'chat_cursor':'unknown',
-        ...(eventId && {event:eventId}),...(linked && {interest:linked}),
+        ...(eventId && {eventId}),...(linked && {interestId:linked}),
         ...(s.origin && {origin:s.origin}),...(s.observation && {angle:s.observation}),
         ...(linked && interests.find(i=>i.id===linked)?.against.includes(s.id) && {counter:true}),
         ...(s.resolved && {resolved:true}),
         ...(s.historyOnly && {historyOnly:true}),
         ...(s.kind==='skip' && fresh && {sameStoryInterests:interests.filter(i=>
           i.refs.some(id=>all.get(id)?.storyId===s.storyId)).map(i=>i.id)}),
-        ...(fresh && {pending:true}),
+        ...(fresh && linked && {pending:true}),
         ...(eventId && tracked.includes(eventId) && {eventHasFollows:true}),
         context:changeId || changeIds?.length?'tracked':s.context ?? 'unknown'}
     })
-    const evidence=rowsOnPage.filter(s=>!s.interest && s.pending)
-    const history=rowsOnPage.filter(s=>s.interest || !s.pending)
-    const related=new Set(rowsOnPage.flatMap(s=>s.event ? [s.event] : []))
+    const evidence=rowsOnPage.filter((s,n)=>!s.interestId && page[n].reviewedAt===undefined)
+    const history=rowsOnPage.filter((s,n)=>s.interestId || page[n].reviewedAt!==undefined)
+    const related=new Set(rowsOnPage.flatMap(s=>s.eventId ? [s.eventId] : []))
     const earlierStories=new Set(page.map(s=>s.storyId))
     const coverage=[]
     if(related.size) for(const {issueId,story} of stories.values()){
       if(!story.eventId || !related.has(story.eventId) || earlierStories.has(story.id) ||
         excluded(blocked,story.topic+' '+story.title)) continue
-      coverage.push({issue:issueId,event:story.eventId,presentation:presented.has(story.id)?'chat_cursor':'unknown'})
+      coverage.push({issueId,eventId:story.eventId,presentation:presented.has(story.id)?'chat_cursor':'unknown'})
       if(coverage.length===8) break
     }
-    return {status:'ok',now,evidence,history,pending,coverage,
-      guidance:'Use fresh evidence once. Linked pending history may inform its own interest once. Other history is read-only. Skip reporting when nothing needs attention. Use reviewed for explicit no-change decisions.',
+    return {now,evidence,history,pending,coverage,
       interests:interests.map(i=>{
         this.offeredIds.known.set(i.id,i.version)
         const at=lastSupport(i,all)
-        return {id:i.id,topic:i.topic,version:i.version,stage:i.stage,contested:openCounters(i,all).length>0,
+        return {interestId:i.id,topic:i.topic,version:i.version,stage:i.stage,contested:openCounters(i,all).length>0,
           ...(Number.isFinite(at) && {lastSupportedAt:at}),...(i.reviewedAt!==undefined && {lastReviewedAt:i.reviewedAt}),
           due:due.includes(i),
           ...(i.archive && {earlierAngle:i.archive.angle})}

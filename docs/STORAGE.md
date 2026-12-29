@@ -328,7 +328,6 @@ type Preferences = {
   followSaved: boolean
   excluded: string[]
   clearedAt: Millis
-  imported: string[]
   current?: string
   saved: {storyId: string, at: Millis, passive?: boolean}[]
   later: string[]
@@ -354,30 +353,27 @@ type ReadingProgress = {place: Place, thread: Turn[], context?: ReadingContext}
 ```
 
 - `enabled` 和 `followSaved` 默认均为 `true`，分别控制个性化和从收藏发现后续。`excluded` 保存排除的兴趣，`clearedAt` 初始为 0，清空后可阻止更早的收藏重新进入线索。`version` 为偏好修订号，阅读进度和回顾会话状态有各自的写入路径。
-- `current` 为当前期次 ID，`saved` 为按报道保存的收藏和时间，`passive` 为真时不参与线索推荐。`later` 存稍后阅读的报道 ID，`imported` 存已处理的浏览器导入标识。
+- `current` 为当前期次 ID，`saved` 为按报道保存的收藏和时间，`passive` 为真时不参与线索推荐。`later` 存稍后阅读的报道 ID。
 - `reviewer` 绑定 DSH 记忆会话。`requestId` 标识自动回顾请求，`issueId` 指向触发期次，`provider` 用于判断能否复用原会话。`lastReviewedAt` 记录成功保存时间，`replaceNext` 请求下次换用新会话。
 - `progress` 按期次存当前位置、阅读轮次和上下文。`index` 与 `replyTo` 使用从 0 开始的报道下标，允许 0 至 999，`thread` 最多 2,001 项。`story`、`next`、`more`、`finish` 分别表示展示报道、主动切换下一条、展开和读完。`finished` 标记已到末尾，`replyTo` 指向展开的报道。文字内容由已刊报道与问答记录还原。
 
 ### 个性化记忆
 
-`interests/recent` 把观察、兴趣和证据关联保存在一条记录中。当前读取逻辑也接受旧观察数组。`LegacySignal` 列出了两种格式共有的字段。
+`interests/recent` 把观察、兴趣和证据关联保存在一条记录中。
 
 ```ts
-type MemoryRecord = Learning | LegacySignal[]
-type Learning = {
+type MemoryRecord = {
   signals: Evidence[]
   items: Inference[]
   exposures?: Exposure[]
   receipt?: {requestId: string, at: Millis}
 }
-type LegacySignal = {
+type Evidence = {
   kind: 'more' | 'question' | 'skip'
   storyId: string
   topic: string
   at: Millis
   corrected: boolean
-}
-type Evidence = LegacySignal & {
   id: string
   issueId: string
   exchangeId?: string
@@ -386,7 +382,6 @@ type Evidence = LegacySignal & {
   reviewedAt?: Millis
   related?: string
   context?: 'tracked' | 'saved_lead' | 'suggestions_seen'
-  acceptedExpansion?: true
   resolved?: true
   historyOnly?: true
 }
@@ -396,10 +391,9 @@ type Inference = {
   topic: string
   refs: string[]
   against: string[]
-  stage?: 'observation' | 'short' | 'long'
+  stage: 'observation' | 'short' | 'long'
   corrected?: boolean
   reviewedAt?: Millis
-  migratedUntil?: Millis
   archive?: {
     at: Millis
     angle: string
@@ -417,9 +411,9 @@ type Exposure = {
 }
 ```
 
-- `Evidence` 记录一次展开、追问或跳过。`storyId` 和 `issueId` 定位报道，`exchangeId` 对应追问。`topic` 为题材标签，`observation` 为简短观察，`origin` 与问答来源共用。`related` 可指向待复核的已有兴趣。`corrected` 标明用户已纠正，`reviewedAt` 记录复核时间。追问的 `shortInterest` 用于创建或关联兴趣，观察行不重复存它。
-- `context` 区分报道了追踪变化、匹配收藏线索、该期提供过兴趣建议。`acceptedExpansion` 标记被接纳的展开依据，`resolved` 标记已解除的反证，`historyOnly` 标记仅供历史参考的观察。
-- `Inference.topic` 为归纳后的兴趣描述，`version` 是该条兴趣的正整数版本。`refs` 和 `against` 保存支持与反对它的观察 ID，`corrected` 保护用户修订。`stage` 为观察、短期或长期，旧记录可能尚无阶段，`migratedUntil` 为旧记录保留期限。最近有效支持时间和过期时间按证据计算，单次复核不会延长寿命。
+- `Evidence` 记录一次展开、追问或跳过。`storyId` 和 `issueId` 定位报道，`exchangeId` 对应追问。`topic` 为题材标签，`observation` 为简短观察，`origin` 与问答来源共用。`related` 可指向待复核的已有兴趣。`corrected` 标明用户已纠正，`reviewedAt` 记录复核时间。追问的 `shortInterest` 用于创建或关联兴趣。单独提交时也作为 `observation`，每次追问按 `exchangeId` 去重。
+- `context` 区分报道了追踪变化、匹配收藏线索、该期提供过兴趣建议。`resolved` 标记已解除的反证，`historyOnly` 标记仅供历史参考的观察。
+- `Inference.topic` 为归纳后的兴趣描述，`version` 是该条兴趣的正整数版本。`refs` 和 `against` 保存支持与反对它的观察 ID，`corrected` 保护用户修订。`stage` 为观察、短期或长期。最近有效支持时间和过期时间按证据计算，单次复核不会延长寿命。
 - `archive` 保存长期兴趣在原始观察过期后的摘要，保留时间、角度、最多 16 个题材和最多 50 个适用的排除项，`historyOnly` 表示不能据此续期。摘要不保留原报道、追问或来源 ID。
 - `Exposure` 按期记录建议与展示背景。`savedStories` 是入选报道中匹配收藏线索的 ID，`presented` 是逐条阅读光标曾定位的报道 ID。`suggested: false` 表示只记录了阅读展示，正常记录过建议的期次可省略该键。获得展示机会不代表实际阅读。
 - `receipt` 与归纳结果一起保存，记录最近一次已提交回顾的请求 ID 和时间，避免重复应用。页面上的推荐资格、原因列表和待回顾数量按需计算。
@@ -530,12 +524,11 @@ type Insight = {
 
 ## 7. 浏览器保存的阅读状态
 
-[阅读器类型与恢复](../src/client/reader.ts) · [本地快照](../src/client/App.tsx) · [首次导入](../src/client/use-library.ts) · [滚动位置](../src/client/Thread.tsx)
+[阅读器类型与恢复](../src/client/reader.ts) · [本地快照](../src/client/App.tsx) · [阅读进度同步](../src/client/use-library.ts) · [滚动位置](../src/client/Thread.tsx)
 
 | 位置 | 键 | 储存值 | 用途 |
 | --- | --- | --- | --- |
 | `localStorage` | `briefroom.published.reader.v1` | `Reader` 的 JSON 字符串 | 恢复本浏览器的阅读页、选中项与输入草稿 |
-| `localStorage` | `briefroom.published.reader.v1.import` | `string` | 首次导入期间的设备 UUID，已处理或无需导入时为 `done` |
 | `sessionStorage` | `briefroom.published.reader.v1.scroll.<issueId>` | `string` | 当前标签页中该期 `scrollTop` 的十进制文本，回到底部时移除 |
 
 ```ts
@@ -550,7 +543,7 @@ type Reader = {
 }
 ```
 
-`Place`、`Turn` 和 `ReadingContext` 见第 5 节。`last`、`threads` 和 `context` 以期次 ID 作键，分别记录上次报道下标、阅读轮次和展开上下文。`saved` 与 `selected` 存报道 ID，后者用于下一次追问。`draft` 存尚未发送的文本。旧浏览器快照导入只发送当前期次、阅读进度和收藏，草稿与选中列表保留在浏览器中。发送追问后，问题及其选定报道才进入问答记录。
+`Place`、`Turn` 和 `ReadingContext` 见第 5 节。`last`、`threads` 和 `context` 以期次 ID 作键，分别记录上次报道下标、阅读轮次和展开上下文。`saved` 与 `selected` 存报道 ID，后者用于下一次追问。`draft` 存尚未发送的文本。与主机同步进度和收藏时，草稿与选中列表保留在浏览器中。发送追问后，问题及其选定报道才进入问答记录。
 
 ## 8. 由 DSH 管理的工作区、会话与定时任务
 
