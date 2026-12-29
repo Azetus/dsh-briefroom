@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { BriefroomSessions, type SessionProgress } from '../src/host/sessions.ts'
+import { directory,home,workspace } from './workspace-fixture.ts'
+import { existsSync,rmdirSync,writeFileSync,unlinkSync,mkdirSync } from 'node:fs'
 
 function harness() {
   const bus = new EventEmitter()
@@ -15,7 +17,7 @@ function harness() {
   }
   const pending: { id: string; source: { rpcId: string } }[] = []
   const agent = {
-    id, status: 'idle',
+    id, session:{id}, status: 'idle',
     inbox: {
       nextTurn: pending, nextStep: [],
       remove(messageId: string) { pending.splice(pending.findIndex(m => m.id === messageId), 1) },
@@ -35,9 +37,10 @@ function harness() {
   const stream = (frame: unknown) => bus.emit('agent/assistant-stream', { agent, frame })
   const archive: string[] = []
   const members = [id]
+  const {workspaceRegistry,workingDirectory,location}=workspace(members,archive)
   const host = {
     agents: { get: () => agent },
-    workspaceRegistry: { archivedSessionIds: archive, findByMainDirectory: async () => [{ sessionIds: members }] },
+    workspaceRegistry, get:()=>workingDirectory,
     sessionController: {
       resolveAgent: async () => ({ agent }),
       prompt: async () => {},
@@ -45,7 +48,8 @@ function harness() {
     },
     sessionQuery: {
       observeSession: async () => ({
-        header: { cwd: 'Briefroom', agentPreset: 'standard' }, cursor: log.length - 1,
+        header: { cwd: directory, agentPreset: 'standard' }, cursor: log.length - 1,
+        projections:{values:{workingDirectory:location.cwd,workingDirectoryHost:workingDirectory.host() ?? null}},
         data: { readEvents: async () => log }, [Symbol.dispose]() {},
       }),
     },
@@ -55,8 +59,65 @@ function harness() {
     },
   }
   const sessions = new BriefroomSessions(host as unknown as Context)
-  return { sessions, id, emit, begin, end, reply, stream, members, archive, agent, bus, controller: host.sessionController }
+  return { sessions, id, emit, begin, end, reply, stream, members, archive, agent, bus, controller: host.sessionController,location,host }
 }
+
+test('旧会话只在启动且成员和生效本机目录都匹配时补目录，改向不投递',async()=>{
+  const {sessions,id,members,location,controller}=harness()
+  rmdirSync(directory)
+  try {
+    await assert.rejects(sessions.binding(id),/目录/)
+    assert(!existsSync(directory))
+    members.pop()
+    await assert.rejects(sessions.ensure(id,'旧刊'),/删除/)
+    members.push(id)
+    location.remote=true
+    await assert.rejects(sessions.ensure(id,'旧刊'),/变更|改变/)
+    location.remote=false
+    location.main=home
+    await assert.rejects(sessions.ensure(id,'旧刊'),/变更|改变/)
+    location.main=directory
+    assert(!existsSync(directory))
+    assert.equal(await sessions.ensure(id,'旧刊'),id)
+    assert(existsSync(directory))
+    location.cwd=home
+    controller.prompt=async()=>assert.fail('不得发送追问')
+    await assert.rejects(sessions.run(id,'ask','问题',()=>{}),/目录/)
+  } finally { mkdirSync(directory,{recursive:true}) }
+})
+
+test('工作目录被同名文件占用时保留文件和绑定，恢复后可复用',async()=>{
+  const {sessions,id}=harness()
+  rmdirSync(directory)
+  writeFileSync(directory,'occupied',{flag:'wx'})
+  try {
+    await assert.rejects(sessions.ensure(id,'旧刊'),/目录/)
+    await assert.rejects(sessions.workspaceId(),/目录/)
+  } finally { unlinkSync(directory);mkdirSync(directory) }
+  assert.equal(await sessions.ensure(id,'旧刊'),id)
+})
+
+test('新任务使用注册表返回的工作区，首次创建后复核生效目录再改名',async()=>{
+  const {sessions,host,controller,location,id}=harness()
+  const titles:string[]=[]
+  Object.assign(controller,{
+    create:async(request:unknown)=>{
+      assert.deepEqual(request,{workspaceId:'desk',agentPreset:'standard'})
+      return {sessionId:id}
+    },
+    rename:async({title}:{title:string})=>titles.push(title),
+  })
+  rmdirSync(directory)
+  assert.deepEqual(await Promise.all([sessions.workspaceId(),sessions.workspaceId()]),['desk','desk'])
+  assert(existsSync(directory))
+  assert.equal(await sessions.ensure(undefined,'新刊'),id)
+  location.cwd=home
+  await assert.rejects(sessions.ensure(undefined,'不应改名'),/目录/)
+  assert.deepEqual(titles,['新刊'])
+  location.cwd=directory
+  host.workspaceRegistry.resolveBySession=()=>{throw new Error('registry temporarily unavailable')}
+  await assert.rejects(sessions.ensure(id,'旧刊'),/temporarily/)
+})
 
 test('只收集请求对应轮次的正文，按尝试替换流，工具与审批只报告状态', async () => {
   const { sessions, id, emit, begin, end, reply, stream, controller, bus } = harness()

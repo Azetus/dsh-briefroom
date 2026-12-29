@@ -180,7 +180,7 @@ export class MemorySession implements ReviewRunner {
   async ensure(sessionId: string | undefined, title: string, signal: AbortSignal, provider?: string) {
     const live = AbortSignal.any([signal, this.closing.signal])
     live.throwIfAborted()
-    if (sessionId && await this.sessions.binding(sessionId, true, provider) === 'ready') {
+    if (sessionId && await this.sessions.binding(sessionId, true, provider, true) === 'ready') {
       live.throwIfAborted()
       return sessionId
     }

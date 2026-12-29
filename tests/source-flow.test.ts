@@ -15,6 +15,7 @@ import type { Storage, Table } from '../src/host/storage.ts'
 import { resolveSettings } from '../src/settings.ts'
 import { clock, FixtureTable } from './source-fixtures.ts'
 import { readerLibrary } from './personalization-fixtures.ts'
+import { workspace } from './workspace-fixture.ts'
 
 const href='https://news.example/release'
 const channel={name:'Release Desk',canonicalUrl:'https://news.example/desk'}
@@ -42,7 +43,9 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
   type Tool={name:string;execute(input:object,exec:object):Promise<unknown>}
   const tools=new Map<string,Tool>()
   const agents=new Map<string,ReturnType<typeof agent>>()
-  let hold:Promise<void>,release!:()=>void
+  const members:string[]=[]
+  const {workspaceRegistry,workingDirectory}=workspace(members)
+  let hold:Promise<void>,release!:()=>void,admitted!:()=>void
   let turn=0,prompt='',rootId='',board=false
   function agent(id:string) {
     return {id,status:'idle',session:{id,seq:0,header:{}},model:{select(){}},whenIdle:()=>hold,
@@ -51,12 +54,14 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
   function create() {
     const next=agent('editor-'+agents.size)
     agents.set(next.id,next)
+    members.push(next.id)
     return next
   }
   function claim(sessionId:string,text:string,source:object) {
     prompt=text
     rootId=sessionId
     bus.emit('agent/inbox/claimed',{agent:agents.get(sessionId),message:{source,id:'wake'},turn})
+    admitted()
   }
   const llm={
     listProviders:()=>[{id:'demo'}],listModels:async()=>[{id:'test'}],
@@ -65,7 +70,7 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
   const registry={register:(tool:Tool)=>tools.set(tool.name,tool),
     getAll:()=>[{name:'subagent'},{name:'team_task_create'}]}
   const services:Record<string,unknown>={
-    llm,tools:registry,
+    llm,tools:registry,workingDirectory,
     subagents:delegation==='solo'?undefined:{
       getProvider:()=>({}),resolveMaxDepth:()=>1,capacityOf:()=>({running:0,limit:2}),
       rootOf:()=>agents.get(rootId),waitForTreeWork:async()=>false,
@@ -75,7 +80,7 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
     }:undefined,
   }
   const ctx={
-    agents,workspaceRegistry:{archivedSessionIds:[]},
+    agents,workspaceRegistry,
     on:(key:string,fn:(...args:unknown[])=>void)=>{bus.on(key,fn);return ()=>bus.off(key,fn)},
     get:(key:string)=>services[key],tools:registry,
     sessionController:{
@@ -100,6 +105,7 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
   })
   async function start(mode:'manual'|'delegated'|'scheduled'|'retry'='manual') {
     hold=new Promise<void>(done=>{release=done})
+    const started=new Promise<void>(done=>{admitted=done})
     turn++
     prompt=''
     if (mode==='scheduled') {
@@ -116,6 +122,7 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
     } else if (mode==='delegated') await call('generate',{instructions:'ONE_ISSUE_ONLY'},'ordinary')
     else if (mode==='retry') await room.retry(room.snapshot().edition!.attemptId!)
     else await room.generate()
+    await started
     await setImmediate()
     const job=room.snapshot().edition!
     assert.equal(job.status,'running',job.error)

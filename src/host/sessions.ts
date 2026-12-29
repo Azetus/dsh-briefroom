@@ -1,6 +1,5 @@
-import { mkdir } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { changedTarget, checkDirectories, directoryStatus, prepareDirectory, unknownTarget, verifyLiveDirectory, type WorkspaceRegistry } from './work-directory.ts'
+export { workDirectory } from './work-directory.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SettingsFields } from '../settings.ts'
 import type { EditionEnvironment } from '../shared.ts'
@@ -38,6 +37,7 @@ interface Input {
 }
 interface Agent {
   id: string
+  session: unknown
   status: 'running' | 'idle'
   inbox: { nextTurn: Input[]; nextStep: Input[]; remove(id: string): boolean }
   whenIdle(): Promise<void>
@@ -56,13 +56,8 @@ type Frame =
   | { type: 'start'; attemptId: string; turn: number }
   | { type: 'chunk'; attemptId: string; chunk: { type: string; text?: string } }
   | { type: 'end'; attemptId: string }
-interface Workspace { id: string; sessionIds: readonly string[] }
 interface Host {
-  workspaceRegistry: {
-    create(path: string, title: string): Promise<Workspace>
-    findByMainDirectory(path: string): Promise<readonly Workspace[]>
-    archivedSessionIds: readonly string[]
-  }
+  workspaceRegistry: WorkspaceRegistry
   agents: { get(id: string): Agent | undefined }
   sessionController: {
     create(request: { workspaceId: string; agentPreset: string }): Promise<{ sessionId: string }>
@@ -76,7 +71,7 @@ interface Host {
   sessionQuery: {
     observeSession(id: string): Promise<Disposable & {
       header: { agentPreset?: string; cwd?: string; origin?: string; isSeeded?: boolean; parentSession?: string }
-      projections?: { values: { agentPreset?: string; modelSelection?: { lastUsed?: { provider: string } | null } } }
+      projections?: { values: { workingDirectory?:string|null;workingDirectoryHost?:unknown;agentPreset?: string; modelSelection?: { lastUsed?: { provider: string } | null } } }
       data: { readEvents(from?: number, to?: number): Promise<readonly Event[]> }
       cursor: number
     }>
@@ -84,12 +79,6 @@ interface Host {
   on(name: 'session/event', listener: (session: { id: string }, event: Event) => void): () => void
   on(name: 'agent/inbox/claimed', listener: (payload: { agent: Agent; message: Input; turn: number }) => void): () => void
   on(name: 'agent/assistant-stream', listener: (payload: { agent: Agent; frame: Frame }) => void): () => void
-}
-
-export function workDirectory(): string {
-  const home = process.env.DSH_HOME
-  const path = home?.trim() ? home : join(homedir(), '.dsh')
-  return resolve(/^~([/\\]|$)/.test(path) ? join(homedir(), path.slice(1)) : path, 'Briefroom')
 }
 
 function isReaderInput(message: Input): boolean {
@@ -219,24 +208,34 @@ export class BriefroomSessions {
   }
 
   async workspaceId() {
-    const dir = workDirectory()
-    await mkdir(dir, { recursive: true })
-    return (await this.host.workspaceRegistry.create(dir, 'Briefroom')).id
+    const registry=this.host.workspaceRegistry
+    const space=await registry.create(await prepareDirectory(),'Briefroom')
+    const main=registry.environments.mainDirectory(space.defaultEnvironmentId)
+    if (await directoryStatus(main)!=='ready') throw new Error(changedTarget)
+    return space.id
   }
 
   // An observation failure is not proof of deletion. Only a confirmed
   // mismatch may release a binding and allow a replacement to be created.
-  async binding(sessionId: string, rootOnly = true, provider?: string): Promise<'archived' | 'missing' | 'changed' | 'ready'> {
+  async binding(sessionId: string, rootOnly = true, provider?: string, repair=false): Promise<'archived' | 'missing' | 'changed' | 'ready'> {
     if (this.isArchived(sessionId)) return 'archived'
-    const workspaces = await this.host.workspaceRegistry.findByMainDirectory(workDirectory())
-    if (!workspaces.some(workspace => workspace.sessionIds.includes(sessionId))) return 'missing'
+    const registry=this.host.workspaceRegistry
+    const space=registry.resolveBySession(sessionId)
+    if (!space?.sessionIds.includes(sessionId)) return 'missing'
     const view = await this.host.sessionQuery.observeSession(sessionId)
     try {
       const { header } = view
-      const last = view.projections?.values.modelSelection?.lastUsed
+      const values=view.projections?.values
+      if (!values || values.workingDirectoryHost===undefined) throw new Error(unknownTarget)
+      const last = values.modelSelection?.lastUsed
       if (provider && last && provider !== last.provider) return 'changed'
       if (rootOnly && (header.origin || header.parentSession || header.isSeeded)) return 'changed'
-      if (!header.cwd || (view.projections?.values.agentPreset ?? header.agentPreset) !== 'standard') return 'changed'
+      if (values.workingDirectoryHost || !header.cwd || (values.agentPreset ?? header.agentPreset) !== 'standard') return 'changed'
+      const main=registry.environments.mainDirectory(space.defaultEnvironmentId)
+      const status=await checkDirectories(main,values.workingDirectory ?? header.cwd,repair)
+      if (status==='changed') return 'changed'
+      if (status==='repaired') return this.binding(sessionId,rootOnly,provider)
+      if (registry.resolveBySession(sessionId)?.id!==space.id) return 'missing'
       return this.isArchived(sessionId) ? 'archived' : 'ready'
     } finally {
       view[Symbol.dispose]()
@@ -245,7 +244,7 @@ export class BriefroomSessions {
 
   async ensure(existingId: string | undefined, title: string): Promise<string> {
     if (existingId) {
-      switch (await this.binding(existingId, false)) {
+      switch (await this.binding(existingId, false, undefined, true)) {
         case 'archived': throw new Error('关联的 DSH 会话已归档，请在原生工作区恢复后重试。')
         case 'missing': throw new Error('关联会话已删除或移出 Briefroom 工作区，请检查原生会话。')
         case 'changed': throw new Error('关联会话的目录或预设已变更，请检查原生会话的 standard 预设。')
@@ -254,9 +253,22 @@ export class BriefroomSessions {
     }
     // Newsroom binds by issue ID. Two different issues may share a display title.
     const controller = this.host.sessionController
-    const { sessionId } = await controller.create({ workspaceId: await this.workspaceId(), agentPreset: 'standard' })
+    const workspaceId=await this.workspaceId()
+    const { sessionId } = await controller.create({ workspaceId, agentPreset: 'standard' })
+    if (await this.binding(sessionId,false)!=='ready' || this.host.workspaceRegistry.resolveBySession(sessionId)?.id!==workspaceId) {
+      throw new Error(changedTarget)
+    }
     await controller.rename({ sessionId, title })
     return sessionId
+  }
+
+  private async verifyLive(sessionId:string,agent:Agent|undefined) {
+    const registry=this.host.workspaceRegistry
+    const space=registry.resolveBySession(sessionId)
+    if (!agent || agent.id!==sessionId || !space?.sessionIds.includes(sessionId)) throw new Error(unknownTarget)
+    await verifyLiveDirectory(this.ctx,agent,space.id,false)
+    this.checkArchive(sessionId)
+    if (this.host.agents.get(sessionId)!==agent || registry.resolveBySession(sessionId)?.id!==space.id) throw new Error(changedTarget)
   }
 
   async recover(sessionId: string, requestId: string): Promise<string | undefined> {
@@ -301,7 +313,7 @@ export class BriefroomSessions {
         // holds its maintenance lock until the observer and model are ready.
         const {messageId,signal,ready}=edition.incoming
         const environment=await prepareEdition(this.ctx,sessionId,edition.fields,AbortSignal.any([signal,stop.signal]),true)
-        this.checkArchive(sessionId)
+        await this.verifyLive(sessionId,this.host.agents.get(sessionId))
         signal.throwIfAborted()
         onProgress({environment})
         const prompt=edition.render(environment)
@@ -323,11 +335,13 @@ export class BriefroomSessions {
       checkIdle()
       if (edition) {
         const environment=await prepareEdition(this.ctx,sessionId,edition.fields,stop.signal)
-        this.checkArchive(sessionId)
+        await this.verifyLive(sessionId,agent)
         checkIdle()
         onProgress({environment})
         return await runEdition(this.ctx,sessionId,requestId,edition.render(environment),onProgress,stop.signal,undefined,edition.observe)
       }
+      await this.verifyLive(sessionId,agent)
+      checkIdle()
       return await this.collect(sessionId, reply, stop, text, onProgress)
     } finally {
       this.active.delete(sessionId)

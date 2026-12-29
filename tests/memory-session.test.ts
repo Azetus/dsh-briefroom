@@ -5,6 +5,8 @@ import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { MemorySession, type ReviewTask } from '../src/host/memory-session.ts'
 import { BriefroomSessions } from '../src/host/sessions.ts'
+import { directory,workspace } from './workspace-fixture.ts'
+import { existsSync,rmdirSync } from 'node:fs'
 
 type Input = { id: string; source: { kind: string; rpcId: string; principal?: string } }
 type Selection = { provider: string; model: string; reasoningEffort?: string }
@@ -17,13 +19,15 @@ const automatic = user('delivered', requestId)
 function fixture() {
   const bus = new EventEmitter()
   const events: string[] = []
+  let notify!:()=>void
+  const admitted=new Promise<void>(resolve=>{notify=resolve})
   const queue: Input[] = []
   const steer: Input[] = []
   const archive: string[] = []
   const members = [sessionId]
-  const header = { cwd: 'Briefroom', agentPreset: 'standard', origin: undefined as string | undefined }
+  const header = { cwd: directory, agentPreset: 'standard', origin: undefined as string | undefined }
   const session = { id: sessionId, header }
-  const values = { agentPreset: 'standard', modelSelection: { lastUsed: null as Selection | null } }
+  const values = { workingDirectory:directory,workingDirectoryHost:null as unknown,agentPreset: 'standard', modelSelection: { lastUsed: null as Selection | null } }
   const emit = (type: string, data: unknown) => bus.emit('session/event', session, { type, data })
   const stop = new AbortController()
   const native = new AbortController()
@@ -94,10 +98,7 @@ function fixture() {
   }
   const host = {
     agents: { get: (id: string) => id === sessionId ? agent : undefined },
-    workspaceRegistry: {
-      archivedSessionIds: archive,
-      findByMainDirectory: async () => [{ sessionIds: members }],
-    },
+    workspaceRegistry: workspace(members,archive).workspaceRegistry,
     sessionQuery: { observeSession: async () => ({ header, projections: { values }, [Symbol.dispose]() {} }) },
     sessionController: {
       resolveAgent: async () => ({ agent }),
@@ -122,7 +123,7 @@ function fixture() {
     sessionId, requestId, signal: stop.signal,
     environment: { provider: 'edition', model: 'main', effort: 'high', delegate: true, board: true },
     prompt() { events.push('snapshot'); return 'review' },
-    claimed() { events.push('claimed') },
+    claimed() { events.push('claimed');notify() },
     interrupted(pending) { events.push(pending ? 'pause' : 'refresh') },
     ended() { events.push('ended') },
   }
@@ -135,8 +136,22 @@ function fixture() {
     runner, task, agent, sessions, members, archive, header, values, host, events, stop, native, bus,
     insert, start, claim, end, reply, queue, steer, emit, step, dispose: () => close(),
     admit: (fn: typeof admission) => { admission = fn },
+    async admitted() { await admitted;await tick() },
   }
 }
+
+test('查看记忆会话不重建目录，归纳时可原地恢复，远端同名目录不得继续使用',async()=>{
+  const f=fixture()
+  rmdirSync(directory)
+  assert(await f.runner.sessionAvailable(sessionId))
+  assert(!existsSync(directory))
+  assert.equal(await f.runner.ensure(sessionId,'记忆管理',f.stop.signal),sessionId)
+  assert(existsSync(directory))
+  f.values.workingDirectoryHost={id:'remote',cwd:directory}
+  assert(!await f.runner.sessionAvailable(sessionId))
+  assert.equal(await f.runner.run(f.task),'stopped')
+  assert.deepEqual(f.events,[])
+})
 
 test('绑定由真实工作区与标准根决定，改名复用，暂时读取失败不另建', async () => {
   const f = fixture()
@@ -186,7 +201,7 @@ test('已有用户工作与停止后遗留队列优先，实际空闲才取得�
   assert.deepEqual(f.events, [])
   assert.equal(f.agent.model.current().provider, 'prior')
   f.agent.inbox.remove('pending')
-  await tick()
+  await f.admitted()
   assert.deepEqual(f.events, ['snapshot', 'send', 'claimed'])
   assert.deepEqual(f.agent.model.current(), route)
   assert.equal(await f.step(), 'enter')
@@ -205,7 +220,7 @@ test('已有用户工作与停止后遗留队列优先，实际空闲才取得�
 test('引导进入 next-step 立即阻止旧提交，认领后保留用户回合，取消不误停', async () => {
   const f = fixture()
   const result = f.runner.run(f.task)
-  await tick()
+  await f.admitted()
   f.insert(user('correct'), 'next-step')
   assert.equal(f.events.at(-1), 'pause')
   f.claim(f.steer.shift()!)
@@ -220,7 +235,7 @@ test('取消自己时保留用户排队，原生停止、归档、删除与预�
   for (const reason of ['cancel', 'stop', 'archive', 'delete', 'preset', 'dispose']) {
     const f = fixture()
     const result = f.runner.run(f.task)
-    await tick()
+    await f.admitted()
     f.insert(user('next'))
     if (reason === 'cancel') f.stop.abort()
     if (reason === 'stop') f.end('aborted')
@@ -275,7 +290,7 @@ test('只有真实末条助手正文和成功结束同时出现才算留下记�
   for (const kind of ['missing', 'empty', 'reasoning', 'tool-call', 'interrupted', 'error', 'max-tokens']) {
     const f = fixture()
     const result = f.runner.run(f.task)
-    await tick()
+    await f.admitted()
     if (kind !== 'missing') f.reply('较早的回答')
     if (kind === 'empty') f.reply('  ')
     if (kind === 'reasoning' || kind === 'tool-call') f.reply('不可见', false, kind)
@@ -288,7 +303,7 @@ test('只有真实末条助手正文和成功结束同时出现才算留下记�
 test('收到原生停止信号同步收权，等 turn/end 撤回退回的 claim，不吞用户输入', async () => {
   const f = fixture()
   const result = f.runner.run(f.task)
-  await tick()
+  await f.admitted()
   assert.equal(await f.step(), 'enter')
   f.native.abort()
   assert.equal(f.events.at(-1), 'ended')
@@ -338,7 +353,7 @@ test('忙时关闭、迟到的入队回执与中途模型变更不获得自动�
 
   const changed = fixture()
   const review = changed.runner.run(changed.task)
-  await tick()
+  await changed.admitted()
   changed.agent.model.select({ ...route, provider: 'other' })
   assert.equal(await changed.step(), 'reject')
   assert.equal(await review, 'failed')
@@ -366,7 +381,7 @@ test('非所有者和其他智能体的中途消息撤销自动回顾权限，�
   ]) {
     const f = fixture()
     const result = f.runner.run(f.task)
-    await tick()
+    await f.admitted()
     f.insert({ id: 'external', source }, 'next-step')
     f.claim(f.steer.shift()!)
     assert.equal(await result, 'stopped')
@@ -381,7 +396,7 @@ test('仅收到取消受理时有界等待，失败收尾后仍精准撤回迟�
   const f = fixture()
   f.host.sessionController.cancel = () => { f.events.push('accepted') }
   const running = f.runner.run(f.task)
-  await tick()
+  await f.admitted()
   f.stop.abort()
   t.mock.timers.tick(5000)
   assert.equal(await running, 'failed')
@@ -395,7 +410,7 @@ test('仅收到取消受理时有界等待，失败收尾后仍精准撤回迟�
 test('撤回未送达的引导后可刷新，用户的排队消息不受影响', async () => {
   const f = fixture()
   const running = f.runner.run(f.task)
-  await tick()
+  await f.admitted()
   f.insert(user('next'))
   f.insert(user('withdrawn'), 'next-step')
   f.agent.inbox.remove('withdrawn')
