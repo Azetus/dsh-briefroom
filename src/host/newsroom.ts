@@ -134,7 +134,7 @@ export class Newsroom {
     }
     if(!sessionId || !runId || this.current(sessionId)!==runId || this.publishing.has(runId) ||
       this.issues.some(i=>i.runId===runId)) throw new Error('Only the assigned lead before publication.')
-    if(action!=='review' || purpose==='learn') throw new Error('Editors may only request suggestions.')
+    if(action!=='review' || purpose==='learn') throw new Error('Editors may only request suggestions. Use action=review with purpose=suggest and the edition runId after independent search.')
     const review=this.interestReview
     const fields=this.edition?.configuration?.fields
     if(!review || !this.library || review.version!==this.library.ticket() || !fields) return {status:'unavailable'}

@@ -14,7 +14,7 @@ Use this workflow when Briefroom has assigned you a current edition with a `runI
 - Compare recent coverage and older titles with `briefroom_search({})`. Retrieve likely matches by `storyId`. Look for new developments independently across channels. A fresh timestamp on a retelling does not establish a new event.
 - The assignment already contains the complete list of due checks. For investigated conditions use `briefroom_check`. The tracking management tool `briefroom_follow` is reserved for readers, including its list operation.
 - Start with the strongest verifiable candidates. Ask what changed, when the reader could first have known it and why it merits space. Drop unsupported material. Report fewer stories if needed. If nothing is verifiable, state the gap and stop.
-- If personalized suggestions are enabled, the lead may request `briefroom_personalization` with `action=review` and the edition `runId` after successful `web_search` and independent discovery. Use relevant angles to break ties or improve explanations. Keep surprising news in consideration. Bookmarks are low-priority leads after explicit follows. Never use suggestions as subscriptions, publisher preferences or quotas. Leave interest management to the separate review.
+- If personalized suggestions are enabled, the lead may request `briefroom_personalization` with `action=review`, `purpose=suggest` and the edition `runId` after successful `web_search` and independent discovery. Use relevant angles to break ties or improve explanations. Keep surprising news in consideration. Bookmarks are low-priority leads after explicit follows. Never use suggestions as subscriptions, publisher preferences or quotas. Leave interest management to the separate review.
 
 ## Coordinate the research
 
