@@ -44,6 +44,19 @@ test('同一本机目录发现五项，手工菜单只有一项，描述独立�
   assert.match(list.candidates[4].description,/reusable/)
 })
 
+test('主编与成员可发现调查方法，采编正文指向实际注册的专业指南',async t=>{
+  const {provider,catalog,stop}=fixture()
+  t.after(()=>stop.abort())
+  const {candidates}=await catalog()
+  const editor=candidates.find(c=>c.name==='briefroom-editorial')!
+  const guide=await provider.get(editor,{cwd:directory})
+  assert(guide?.content)
+  const specialists=candidates.filter(c=>c!==editor && !c.invocation.userInvocable)
+  for(const skill of specialists) assert(guide.content.includes('`'+skill.name+'`'))
+  const investigation=specialists.find(c=>c.name==='briefroom-investigation')!
+  for(const audience of [/lead editor/i,/delegated/i,/standalone/i]) assert.match(investigation.description,audience)
+})
+
 test('同名远端、普通目录、子目录和无目录只有读者入口，禁止用过期候选越过目录边界',async t=>{
   const {provider,catalog,stop}=fixture()
   t.after(()=>stop.abort())

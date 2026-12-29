@@ -1,6 +1,6 @@
 # Investigate public information
 
-Use for open-ended research, news discovery, reader questions and delegated fact checks. Work within the current task, access and tool limits. No briefing ID is needed. Answer the research question directly unless assigned a specific deliverable.
+Use this method when investigating a story as the lead editor, researching a delegated question or answering a reader. Standalone public research needs no briefing ID. Work within the current task, access and tool limits. Answer the question directly unless assigned a specific deliverable.
 
 ## Frame the question
 

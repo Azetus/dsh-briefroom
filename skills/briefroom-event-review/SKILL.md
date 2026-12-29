@@ -1,6 +1,6 @@
 # Review an event over time
 
-Reconstruct an event or compare a new report with earlier coverage. A request to explain what changed does not authorize creating a follow, recording a formal check or editing a past issue.
+Use this guide to determine what changed, even for an event never covered or tracked in Briefroom. Contributors return the comparison and evidence to the lead. A request to explain a timeline does not authorize creating a follow, recording a formal check or editing a past issue.
 
 ## Compare the facts
 

@@ -5,11 +5,11 @@ import type { BUNDLED_SKILL_RANK, SkillProvider, SkillProviderControl, SkillSumm
 import { directoryStatus,workDirectory } from './host/work-directory.ts'
 
 const descriptions={
-  briefroom:'Handle reader requests to start a Briefroom (简报室) news briefing, read or find published stories, explicitly track an event, or manage schedules, editorial preferences, models and memory. Request one edition and leave production to its editor.',
-  'briefroom-editorial':'Produce and publish an assigned Briefroom edition as lead editor with a current runId. Plan coverage, delegate research, review evidence, write and submit the issue. Reader requests to start a new edition use briefroom.',
-  'briefroom-investigation':'Investigate public information, discover news, verify claims or rumors, trace original statements and compare evidence. Use for independent research, company history, reader questions and delegated investigations. No edition required.',
-  'briefroom-event-review':'Reconstruct an event timeline, compare earlier reporting with new evidence and distinguish updates, reposts, reversals or corrections. Assigned editors can record or revise checks and link pending changes.',
-  'briefroom-source-learning':'Identify publishers and reusable research lessons. After discovery, compare, confirm or revise investigation methods and channel identities. Only a current lead can consult or contribute Briefroom source memory during research.',
+  briefroom:'Handle reader requests in Briefroom (简报室) to start a briefing, read or find published stories, explicitly track an event, or manage schedules, editorial preferences, models and memory. Assigned editors use briefroom-editorial.',
+  'briefroom-editorial':'Produce and publish an assigned Briefroom edition as lead editor with a current runId. Plan coverage, coordinate contributors, assess evidence, select stories, write and submit. Use specialist guides for research and event checks.',
+  'briefroom-investigation':'Discover news and investigate public information. Trace original statements and shared sources, verify claims or rumors and compare conflicting evidence. Use for a lead editor’s own research, delegated investigations, reader questions and standalone public research.',
+  'briefroom-event-review':'Reconstruct an event timeline and decide what changed since an earlier report. Compare past and current evidence for assigned checks, pending updates, reposts, reversals or corrections. Also use for events a reader has never tracked.',
+  'briefroom-source-learning':'Use when research reveals a reusable method, a stable feature of a publishing channel or an exception to a past lesson. Explain the approach or help the assigned lead compare, confirm and revise source memory after discovery.',
 }
 const rank:typeof BUNDLED_SKILL_RANK=600
 const provider='dsh-briefroom'
