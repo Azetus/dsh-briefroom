@@ -53,7 +53,7 @@ const sourceSchema = object({
   restricted: { type: 'boolean', description: 'Set true for title-only or blocked sources even if the request succeeded. Also cite a public page supporting the reported facts.' },
 }, ['publisher', 'title', 'href'])
 const storySchema = object({
-  topic: bounded(prose.topic,'Topic shown to the reader.'), label: bounded(prose.label,'Short story title for navigation.'),
+  topic: bounded(prose.topic,'Topic shown to the reader.'), label: bounded(prose.label,'Optional short title for navigation. Defaults to the headline.'),
   linkIn: bounded(prose.linkIn,'Optional transition into this story.'),
   title: bounded(prose.title,'Distinct headline.'), intro: bounded(prose.intro,'Lead with the verified development.'),
   note: bounded(prose.note,'Optional context or caveat shown to readers.'),
@@ -65,7 +65,7 @@ const storySchema = object({
   eventId:{...string,description:'Use the existing event ID even for an independent development outside the tracked conditions.'},
   changeIds:{type:'array',items:bounded(256,'Pending changeId from briefroom_check or the assignment.'),minItems:1,maxItems:maxStoryChanges,uniqueItems:true,
     description:'With eventId, list only the pending updates covered here. Claim each at most once per issue. Omit for independent news.'},
-}, ['topic', 'label', 'title', 'intro', 'details', 'questions', 'sources'])
+}, ['topic', 'title', 'intro', 'details', 'questions', 'sources'])
 // Tool schemas are shared by all sessions. Execution applies the narrower
 // snapshot of this particular issue, even if its settings have since changed.
 const storyLimit = 20
@@ -156,6 +156,7 @@ function issueFrom(draft: Record<string, unknown>, runId: string, history: Publi
     const id = `${runId}-${index + 1}`
     const title = text(entry.title, key + '.title', prose.title)
     const intro = text(entry.intro, key + '.intro', prose.intro)
+    const label = optionalText(entry.label, key + '.label', prose.label)
     const linkIn = optionalText(entry.linkIn, key + '.linkIn', prose.linkIn)
     const note = optionalText(entry.note, key + '.note', prose.note)
     const details = list(entry.details, key + '.details', 1, 3).map((v, i) => text(v, `${key}.details[${i}]`, prose.detail))
@@ -178,11 +179,10 @@ function issueFrom(draft: Record<string, unknown>, runId: string, history: Publi
     if (prior && eventId && prior!==eventId) throw new Error('事件与前情不一致，请重新核对。')
     return {
       id,eventId:eventId ?? prior ?? id,...(changeIds && {changeIds}),title,intro,
-      topic: text(entry.topic, key + '.topic', prose.topic), label: text(entry.label, key + '.label', prose.label),
-      chat: { ...(linkIn ? { linkIn } : {}), opener: title, follow: intro, details },
-      paragraphs: details, ...(note ? { note } : {}), cover: 'city',
+      topic: text(entry.topic, key + '.topic', prose.topic), ...(label && label!==title && {label}),
+      ...(linkIn && {linkIn}), details, ...(note && {note}),
       sources: sources(items,annotations.stories[index].sources,key + '.sources',notes,id,String(entry.topic)), questions: [questions[0], questions[1]],
-      ...(previous ? { link: { id: previous.id, label: '回看前情 · ' + previous.label }, update: intro } : {}),
+      ...(previous && {previousId:previous.id}),
       ...(entry.correction !== undefined ? { correction: text(entry.correction, key + '.correction', prose.correction) } : {}),
     }
   })
@@ -190,7 +190,7 @@ function issueFrom(draft: Record<string, unknown>, runId: string, history: Publi
     throw new Error('本期有重复的标题，请核对后提交。')
   }
   const length = stories.reduce((n, s) =>
-    n + [s.chat.linkIn, s.title, s.intro, ...s.paragraphs, s.note, s.correction].join('').length, greeting?.length ?? 0)
+    n + [s.linkIn, s.title, s.intro, ...s.details, s.note, s.correction].join('').length, greeting?.length ?? 0)
   return {
     id: runId, ...editionAt(now),
     day: '星期' + '日一二三四五六'[now.getDay()], ...(greeting ? { greeting } : {}),
@@ -240,7 +240,7 @@ function search(args: unknown, api:EditorApi) {
       if (storyId && storyId !== s.id) continue
       const event=api.eventFor?.(s.id) ?? s.eventId ?? s.id
       if (eventId && eventId!==event) continue
-      if (query && ![s.topic, s.label, s.title, s.intro, s.correction, ...s.paragraphs].join(' ').toLowerCase().includes(query)) continue
+      if (query && ![s.topic, s.label, s.title, s.intro, s.correction, ...s.details].join(' ').toLowerCase().includes(query)) continue
       if (skipped++<offset) continue
       if (results.length >= maxSummaries) {
         if (query || eventId || issueId || fieldsIn.from || fieldsIn.until) return {results,nextOffset:offset+results.length}
@@ -252,9 +252,9 @@ function search(args: unknown, api:EditorApi) {
         issueId: issue.id, publishedAt: new Date(issue.publishedAt).toISOString(),
         ...(api.eventFor?{eventId:event}:{}),
         storyId: s.id, title: s.title, intro: storyId ? s.intro : excerpt(s.intro),
-        ...(s.link ? { previousId: s.link.id } : {}),
+        ...(s.previousId && {previousId:s.previousId}),
         ...(s.correction ? { correction: s.correction } : {}),
-        ...(storyId ? { details: s.paragraphs, sources: s.sources, ...(s.note ? { note: s.note } : {}) } : {}),
+        ...(storyId ? { details: s.details, sources: s.sources, ...(s.note ? { note: s.note } : {}) } : {}),
       })
       if (storyId) return { results }
     }

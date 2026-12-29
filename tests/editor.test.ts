@@ -5,7 +5,7 @@ import { editorPrompt, registerEditor } from '../src/host/editor.ts'
 import { trackingPrompt } from '../src/host/tracking-prompt.ts'
 import { questionPrompt } from '../src/host/newsroom.ts'
 import { publicationSchema } from '../src/host/storage.ts'
-import { compose, restore } from '../src/client/reader.ts'
+import { compose, readingLines, restore } from '../src/client/reader.ts'
 import { defaults, resolveSettings, type SettingsFields } from '../src/settings.ts'
 import type { Published } from '../src/shared.ts'
 
@@ -218,8 +218,9 @@ test('整期发布后按会话和任务幂等，速览与逐条共用校验后�
   const [entry] = issue.stories
   assert.equal(entry.topic, '科学')
   assert.equal(entry.eventId, entry.id)
-  assert.equal(entry.chat.follow, entry.intro)
-  assert.deepEqual(entry.chat.details, entry.paragraphs)
+  assert.equal(entry.intro,story.intro)
+  assert.deepEqual(entry.details,story.details)
+  for(const key of ['chat','paragraphs','cover','update']) assert(!Object.hasOwn(entry,key))
   assert.equal(entry.sources[1].restricted, true)
 })
 
@@ -229,7 +230,7 @@ test('英文成稿允许短段落超过 300 字符，仍校验各字段的独立
   const value = {...draft, stories: [{...story, details, intro:details[0]}]}
   await assert.rejects(call('publish',{...draft,stories:[{...story,details:['a'.repeat(801)]}]}),/details.+800/)
   await call('publish',value)
-  assert.deepEqual(issues[0].stories[0].paragraphs,details)
+  assert.deepEqual(issues[0].stories[0].details,details)
 })
 
 test('子代理只能提供采编材料，不能发起新刊或代替主编交稿',async()=>{
@@ -343,9 +344,27 @@ test('协作说明匹配原生能力，关闭任务板仍鼓励委派，缺少�
   assert.doesNotMatch(solo,/subagent|team_task_create/)
 })
 
+test('一次交稿共用导语和正文，未提供短标题也能检索、展开和追问', async()=>{
+  const {call,issues,tools}=setup()
+  const {label,...article}=story
+  assert(!tools.get('briefroom_publish')!.parameters.properties.stories.items.required.includes('label'))
+  await call('publish',{...draft,stories:[article]})
+  const issue=publicationSchema.parse(JSON.parse(JSON.stringify(issues[0])))
+  const [saved]=issue.stories
+  assert(!Object.hasOwn(saved,'label'))
+  assert.deepEqual(readingLines(issue,{kind:'story',index:0}),[draft.greeting,article.linkIn,article.intro])
+  assert.deepEqual(readingLines(issue,{kind:'more',index:0}),[...article.details,{kind:'note',text:article.note}])
+  const hit=await call('search',{query:article.details[0]}) as {results:{storyId:string}[]}
+  assert.equal(hit.results[0].storyId,saved.id)
+  const input={issueId:issue.id,storyIds:[saved.id],question:'具体时间？',after:1}
+  for(const text of [compose(input.storyIds,input.question,[issue]),questionPrompt([issue],input)]) {
+    for(const part of [article.title,article.intro,...article.details]) assert.equal(text.split(part).length,2)
+  }
+})
+
 test('同一组材料省略可选文字或留空时不生成占位，阅读时长按实际文字计算', async () => {
   const { call, issues, start } = setup()
-  const { linkIn, note, ...plain } = story
+  const { linkIn, note, label, ...plain } = story
   const article = { ...plain, details: ['文'.repeat(300), '文'.repeat(100 - plain.title.length - plain.intro.length)] }
   await call('publish', { runId: 'run-1', stories: [article] })
   start('run-2')
@@ -354,14 +373,16 @@ test('同一组材料省略可选文字或留空时不生成占位，阅读时�
     assert.equal(issue.minutes, 1)
     assert.equal(Object.hasOwn(issue, 'greeting'), false)
     const [s] = issue.stories
-    assert.deepEqual(s.chat, { opener: plain.title, follow: plain.intro, details: article.details })
+    assert.deepEqual(s.details,article.details)
+    assert(!Object.hasOwn(s,'linkIn'))
+    assert(!Object.hasOwn(s,'label'))
     assert.equal(Object.hasOwn(s, 'note'), false)
     assert.deepEqual(s.sources, plain.sources)
   }
   start('run-3')
   await call('publish', { ...draft, runId: 'run-3', stories: [{ ...article, linkIn, note }] })
   assert.equal(issues[2].minutes, 2)
-  assert.equal(issues[2].stories[0].chat.linkIn, linkIn)
+  assert.equal(issues[2].stories[0].linkIn, linkIn)
   assert.equal(issues[2].stories[0].note, note)
 })
 
@@ -395,7 +416,7 @@ test('后续沿用事件 ID，有独立报道 ID，可检索更正、前情及�
   const current = issues[1].stories[0]
   assert.notEqual(current.id, prior.id)
   assert.equal(current.eventId, prior.eventId)
-  assert.equal(current.link?.id, prior.id)
+  assert.equal(current.previousId, prior.id)
   const latest = await call('search', {}) as { results: { storyId: string }[] }
   assert.deepEqual(latest.results.map(s => s.storyId), [current.id, prior.id])
   assert.deepEqual(latest.results[0], {
@@ -404,7 +425,7 @@ test('后续沿用事件 ID，有独立报道 ID，可检索更正、前情及�
   })
   assert.deepEqual(await call('search', { query: '实际' }), { results: [latest.results[0]] })
   assert.deepEqual(await call('search', { storyId: prior.id }), {
-    results: [{ ...latest.results[1], sources: prior.sources, details: prior.paragraphs, note: prior.note }],
+    results: [{ ...latest.results[1], sources: prior.sources, details: prior.details, note: prior.note }],
   })
   assert.deepEqual(await call('search', { query: '不存在' }), { results: [] })
   assert.ok(!JSON.stringify(latest).includes('sessionId'))
@@ -425,7 +446,7 @@ test('同一前情下的独立进展可同期分稿，检索、收藏与联合�
   assert.deepEqual(storyIds,['run-2-1','run-2-2'])
   for(const s of published.stories) {
     assert.equal(s.eventId,previousId)
-    assert.equal(s.link?.id,previousId)
+    assert.equal(s.previousId,previousId)
   }
   const {results}=await call('search',{eventId:previousId,issueId:runId}) as {results:{storyId:string}[]}
   assert.deepEqual(results.map(s=>s.storyId),storyIds)

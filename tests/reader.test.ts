@@ -13,7 +13,7 @@ const step=(state:reader.Reader,delta:1|-1)=>reader.step(state,delta,issues)
 
 const [morning, evening] = issues
 
-test('样刊的报道 ID 唯一，跨期进展可往返，并有受限来源和更正', () => {
+test('报道 ID 唯一，跨期进展可定位前情，并有受限来源和更正', () => {
   assert.ok(issues.length >= 2)
   assert.equal(new Set(issues.map(issue => issue.id)).size, issues.length)
   assert.equal(new Set(allStories.map(({ story }) => story.id)).size, allStories.length)
@@ -21,13 +21,12 @@ test('样刊的报道 ID 唯一，跨期进展可往返，并有受限来源和�
     assert.equal(issue.stories[index], story)
     assert.ok(story.sources.length && story.sources.every(source => source.publisher.trim() && source.title.trim()))
     assert.ok(story.questions.length && story.questions.every(q => q.trim()))
-    if (!story.link) continue
-    const related = lookup(story.link.id)
+    if (!story.previousId) continue
+    const related = lookup(story.previousId)
     assert.ok(related, story.title)
     assert.notEqual(related.issue.id, issue.id)
-    assert.equal(related.story.link?.id, story.id)
   }
-  assert.ok(allStories.some(({ story }) => story.update && story.link))
+  assert.ok(allStories.some(({ story }) => story.previousId))
   assert.ok(allStories.some(({ story }) => story.sources.some(source => source.restricted)))
   assert.ok(allStories.some(({ story }) => story.correction?.trim()))
 })
@@ -92,7 +91,7 @@ test('换期后恢复两期进度、选择和草稿，引用按选中顺序去�
     `《${evening.date}${evening.edition}》第 1 条「${first.title}」`,
     `《${morning.date}${morning.edition}》第 2 条「${second.title}」`,
   ])
-  assert.ok(prompt.includes(first.chat.follow) && prompt.includes(second.chat.details[0]))
+  assert.ok(prompt.includes(first.intro) && prompt.includes(second.details[0]))
   assert.ok(prompt.includes('部分来源受限') && !prompt.includes(morning.stories[0].title))
   assert.ok(prompt.endsWith('\n\n对比两次测试'))
 })
@@ -149,10 +148,8 @@ test('从速览跳转不生成读者发言，重读不重复追加，结束状�
   assert.deepEqual(move(finished, fresh.place).threads, finished.threads)
 })
 
-test('旧版阅读进度能恢复，快照中缺少原文的回复、重复内容和未知动作被丢弃', () => {
+test('阅读快照中缺少原文的回复、重复内容和未知动作被丢弃', () => {
   const place = { issueId:morning.id, view:'story', index:1 }
-  const old = restore(JSON.stringify({place,last:{[morning.id]:1}}))
-  assert.deepEqual(old.threads[morning.id], [{kind:'story',index:0}, {kind:'story',index:1}])
   const damaged = restore(JSON.stringify({place,threads:{[morning.id]:[
     null, {kind:'more',index:1}, {kind:'next',index:0}, {kind:'story',index:0},
     {kind:'more',index:0}, {kind:'more',index:0}, {kind:'finish',index:1}, {kind:'???',index:1},

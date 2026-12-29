@@ -27,16 +27,15 @@ const job = z.object({
 })
 const strings = z.array(str)
 const story = z.object({
-  id: str, eventId: str.optional(), title: str, intro: str, label: str, topic: str,
+  id: str, eventId: str.optional(), title: str, intro: str, label: str.optional(), topic: str,
   changeIds:strings.min(1).max(maxStoryChanges).refine(ids=>new Set(ids).size===ids.length).optional(),
-  chat: z.object({ linkIn: str.optional(), opener: str, follow: str, details: strings }),
-  paragraphs: strings, note: str.optional(), cover: z.enum(['moon','chip','marsh','city','books','peaks']),
+  linkIn: str.optional(), details: strings.min(1).max(3), note: str.optional(),
   questions: z.tuple([str,str]),
   sources: z.array(z.object({
     title: str, publisher: str, href: z.url({protocol:/^https?$/}).optional(), restricted: z.boolean().optional(),
     ...citation.shape,
   })),
-  link: z.object({id:str, label:str}).optional(), update: str.optional(), correction: str.optional(),
+  previousId: str.optional(), correction: str.optional(),
 })
 export const publicationSchema = z.object({
   language:str.optional(),

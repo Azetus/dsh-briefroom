@@ -10,7 +10,7 @@ import type { Story, Issue } from './issues.ts'
 import type { Exchange } from '../shared.ts'
 import { Formatted, Question } from './Question.tsx'
 import type { QuestionActions } from './Question.tsx'
-import { hasDetails, publishedKey, readingLines, timeline } from './reader.ts'
+import { lookup, hasDetails, publishedKey, readingLines, timeline } from './reader.ts'
 import type { Turn } from './reader.ts'
 import './thread.css'
 
@@ -32,6 +32,7 @@ function TranscriptItem({ props, turn, previous, visible, skip }: {
   const { issue, thread, index, done, more, source, selected, select, bookmark, jump } = props
   const {t}=useLocale()
   const story = issue.stories[turn.index]
+  const prior = story.previousId && lookup(story.previousId,props.actions.entries)?.story
   const lines = readingLines(issue, turn,t)
   const typing = visible < lines.length
   const overview = turn.kind === 'next' || turn.kind === 'story'
@@ -41,13 +42,13 @@ function TranscriptItem({ props, turn, previous, visible, skip }: {
   return <section className="br-turn" data-story={overview ? turn.index : undefined}
     aria-label={turn.kind === 'finish' ? t('reader.end') : story.title}>
     {turn.kind !== 'story' && <UserMessageBubble className="br-reply" aria-label={t('reader.myReply')}>
-      {quoted && <small>{t('reader.story',{n:turn.index+1})} · {story.label}</small>}
+      {quoted && <small>{t('reader.story',{n:turn.index+1})} · {story.label ?? story.title}</small>}
       {turn.kind === 'more' ? t('reader.more') : turn.kind === 'next' ? t('reader.next') : t('reader.finish')}
     </UserMessageBubble>}
     <div className="br-incoming">
       {turn.kind !== 'finish' && <div className="br-byline">
-        {String(turn.index+1).padStart(2,'0')} · {turn.kind === 'more' ? story.label : story.topic}
-        {turn.kind !== 'more' && (story.correction ? ' · '+t('reader.corrected') : story.update ? ' · '+t('reader.update') : '')}
+        {String(turn.index+1).padStart(2,'0')} · {turn.kind === 'more' ? story.label ?? story.title : story.topic}
+        {turn.kind !== 'more' && (story.correction ? ' · '+t('reader.corrected') : story.previousId ? ' · '+t('reader.update') : '')}
       </div>}
       {lines.slice(0,visible).map((line,i) => typeof line === 'string'
         ? <div key={i} className="br-bubble"><Formatted text={line}/></div>
@@ -58,8 +59,8 @@ function TranscriptItem({ props, turn, previous, visible, skip }: {
         <i/><i/><i/>
       </button>}
       {!typing && overview && <>
-        {story.link && <button className="br-connection" onClick={() => jump(story.link!.id)}>
-          <History size={15}/>{story.link.label.replace(/^回看前情 · /,()=>t('reader.previous')+' · ')}<ChevronRight size={15}/></button>}
+        {prior && <button className="br-connection" onClick={() => jump(prior.id)}>
+          <History size={15}/>{t('reader.previous')} · {prior.label ?? prior.title}<ChevronRight size={15}/></button>}
         <div className="br-story-tools">
           <button onClick={() => source(story)}><Link2 size={15}/>{t('reader.sourceCount',{count:story.sources.length})}</button>
           {bookmark(story)}

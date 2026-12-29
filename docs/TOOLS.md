@@ -148,7 +148,7 @@ type SearchResult = {
 type PublishInput = { runId: string; greeting?: string; stories: DraftStory[] }
 type DraftStory = {
   topic: string
-  label: string
+  label?: string
   title: string
   intro: string
   details: string[]
@@ -166,7 +166,7 @@ type DraftStory = {
 | 字段 | 含义与校验 |
 | --- | --- |
 | `runId`、`greeting`、`stories` | 当前任务 ID、可选开场白（至多 160 字符）和阅读顺序。至少一篇，上限取本期篇幅上限和 20 中的较小者。允许少于配置的最小篇幅。 |
-| `topic`、`label`、`title`、`intro` | 题材、引用短标题、正式标题、导语，分别至多 40、80、160、600 字符。同一期正式标题不得重复。 |
+| `topic`、`label`、`title`、`intro` | 题材、可选的引用短标题、正式标题、导语，分别至多 40、80、160、600 字符。省略短标题时界面使用正式标题。同一期正式标题不得重复。 |
 | `details`、`questions` | 1–3 段正文，每段至多 800 字符。恰好两条不同的推荐追问，每条至多 160 字符。 |
 | `linkIn`、`note` | 可选的逐条阅读过渡语、展开附注，分别至多 100、300 字符。 |
 | `sources` | 每篇 1–4 个不同页面，`publisher` 为引用页发布者，`title` 为引用页标题，分别至多 100、300 字符。每项必须有 `href`。仅标题或被阻挡须标 `restricted: true`。每篇至少一个非受限来源，每个非受限地址都须有本次尝试中主编或本地成员成功取页的终址记录。 |

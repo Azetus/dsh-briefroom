@@ -14,9 +14,8 @@ type ReadingLine = string | { kind: 'note' | 'correction'; text: string }
 export function readingLines(issue: Issue, turn: Turn, t: Translate = defaultT): ReadingLine[] {
   if (turn.kind === 'finish') return [t('reader.finishText')]
   const story = issue.stories[turn.index]
-  const { chat } = story
   if (turn.kind === 'more') {
-    const lines: ReadingLine[] = [...chat.details]
+    const lines: ReadingLine[] = [...story.details]
     if (story.note?.trim()) lines.push({ kind:'note', text:story.note })
     return lines
   }
@@ -25,10 +24,8 @@ export function readingLines(issue: Issue, turn: Turn, t: Translate = defaultT):
   if (turn.index === 0 && issue.greeting?.trim()) {
     lines.push(issue.greeting)
   }
-  if (chat.linkIn?.trim()) lines.push(chat.linkIn)
-  // The published title belongs to the overview. Start the conversation with the facts.
-  if (chat.opener !== story.title) lines.push(chat.opener)
-  lines.push(chat.follow)
+  if (story.linkIn?.trim()) lines.push(story.linkIn)
+  lines.push(story.intro)
   if (story.correction) lines.push({ kind:'correction', text:story.correction })
   return lines
 }
@@ -74,8 +71,7 @@ export function hasDetails(thread: Turn[], index: number) {
   return thread.some(t => t.kind === 'more' && t.index === index)
 }
 
-// Old snapshots only store a cursor. New ones also keep the order of
-// responses, including details requested after moving on to another story.
+// Keep valid turns in order and reconstruct missing headlines up to the cursor.
 function readThread(issue: Issue, raw: unknown, index: number, finished: boolean): Turn[] {
   const result: Turn[] = []
   let next = 0
@@ -258,7 +254,7 @@ export function compose(ids: string[], question: string, catalog: Issue[], curre
     return [
       t('reader.reference',{issue:title,n:index+1,title:story.title}),
       t('reader.referenceId',{issue:issue.id,story:story.id}),
-      story.chat.follow, ...story.chat.details,
+      story.intro, ...story.details,
       story.correction && t('reader.correction')+' · '+story.correction,
       story.sources.some(s => s.restricted) && t('reader.partial'),
       ...story.sources.flatMap(source=>sourceLines(source,t)),

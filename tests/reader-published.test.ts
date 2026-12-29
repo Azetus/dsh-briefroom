@@ -48,7 +48,7 @@ test('重试仅沿用同一记忆版本下的原有来源，不给旧回答或�
   assert.deepEqual(questionMemory(undefined,retry.question,[],retry),{})
 })
 
-test('多选报道只发送一组追问来源，旧客户端可省略而错误来源和版本不被接受',()=>{
+test('多选报道只发送一组追问来源，个性化关闭时可省略而错误来源和版本不被接受',()=>{
   const input={issueId:current.id,after:1,question:'比较两者。',storyIds:[current.stories[0].id,previous.stories[0].id]}
   const ask={action:'ask',id:randomUUID(),input}
   assert.deepEqual(commandSchema.parse(ask),ask)
@@ -84,33 +84,33 @@ test('语言切换只改变内置刊名、日期与阅读提示，保留时段�
 
 test('同一篇报道按刊出内容显示可选文案，省略时直接读正文和展开材料', () => {
   const article = current.stories[0]
-  const story = { ...article, chat:{...article.chat, opener:article.title} }
+  const story = { ...article }
   const issue = { ...current, stories:[story, story] }
   const first = { kind:'story', index:0 } as const
   const next = { kind:'next', index:1 } as const
   const more = { kind:'more', index:0 } as const
-  assert.deepEqual(readingLines(issue,first), [issue.greeting, story.chat.linkIn, story.chat.follow])
-  assert.deepEqual(readingLines(issue,next), [story.chat.linkIn, story.chat.follow])
-  assert.deepEqual(readingLines(issue,more), [...story.chat.details, {kind:'note', text:story.note}])
+  assert.deepEqual(readingLines(issue,first), [issue.greeting, story.linkIn, story.intro])
+  assert.deepEqual(readingLines(issue,next), [story.linkIn, story.intro])
+  assert.deepEqual(readingLines(issue,more), [...story.details, {kind:'note', text:story.note}])
 
   delete issue.greeting
-  delete story.chat.linkIn
+  delete story.linkIn
   delete story.note
-  assert.deepEqual(readingLines(issue,first), [story.chat.follow])
-  assert.deepEqual(readingLines(issue,next), [story.chat.follow])
-  assert.deepEqual(readingLines(issue,more), story.chat.details)
+  assert.deepEqual(readingLines(issue,first), [story.intro])
+  assert.deepEqual(readingLines(issue,next), [story.intro])
+  assert.deepEqual(readingLines(issue,more), story.details)
   assert.deepEqual(readingLines(issue,{kind:'finish', index:1}), ['本期已读完，可继续追问。'])
 })
 
-test('无开场、空白转场不留占位，同时保留旧版独立开头与更正', () => {
+test('无开场、空白转场不留占位，仍单独显示更正', () => {
   const story = previous.stories[1]
   const issue = { ...previous, greeting:' ', stories:[
-    { ...story, chat:{ ...story.chat, linkIn:'\n' }, note:'  ' },
+    { ...story, linkIn:'\n', note:'  ' },
   ] }
   assert.deepEqual(readingLines(issue,{kind:'story',index:0}), [
-    story.chat.opener, story.chat.follow, {kind:'correction',text:story.correction},
+    story.intro, {kind:'correction',text:story.correction},
   ])
-  assert.deepEqual(readingLines(issue,{kind:'more',index:0}), story.chat.details)
+  assert.deepEqual(readingLines(issue,{kind:'more',index:0}), story.details)
 })
 
 test('真实期与样刊分别存储和查找，换期可恢复阅读、选中和草稿', () => {

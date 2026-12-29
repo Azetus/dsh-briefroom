@@ -44,7 +44,7 @@ export function questionPrompt(issues: (Issue & {language?:string})[], input: As
     if (ids.size ? !ids.has(story.id) : it.id !== input.issueId) return []
     return [{
       issue: it.id, date: it.date, edition: it.edition, number: index + 1,
-      id: story.id, title: story.title, summary: story.intro, facts: story.paragraphs,
+      id: story.id, title: story.title, summary: story.intro, facts: story.details,
       correction: story.correction, sources: story.sources,
     }]
   }))
@@ -313,7 +313,7 @@ export class Newsroom {
       }
     }
     const save=()=>this.storage.issues.put(runId,record)
-    if (!this.events && record.stories.some(s=>s.changeIds || (s.eventId && s.eventId!==s.id && !s.link))) {
+    if (!this.events && record.stories.some(s=>s.changeIds || (s.eventId && s.eventId!==s.id && !s.previousId))) {
       throw new Error('事件索引暂不可用，无法确认关联。')
     }
     const attempt=this.sourceAttempt

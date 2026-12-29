@@ -1,25 +1,17 @@
-export type Cover = 'moon' | 'chip' | 'marsh' | 'city' | 'books' | 'peaks'
 export interface Story {
   id: string
   eventId?: string
   changeIds?: string[]
   topic: string
   title: string
-  label: string
+  label?: string
   intro: string
-  chat: {
-    linkIn?: string
-    opener: string
-    follow: string
-    details: string[]
-  }
-  paragraphs: string[]
+  linkIn?: string
+  details: string[]
   note?: string
-  cover: Cover
   sources: ({ title: string; publisher: string; href?: string; restricted?: boolean } & import('../sources.ts').EvidenceNote)[]
   questions: [string, string]
-  link?: { id: string; label: string }
-  update?: string
+  previousId?: string
   correction?: string
 }
 

@@ -54,7 +54,7 @@ export function Question({ item, actions }: { item: Exchange; actions: QuestionA
     const { story, issue, index } = entry
     const labels=issueLabels(issue,t,locale)
     const edition = item.issueId === issue.id ? '' : [labels.date, labels.edition, labels.time].filter(Boolean).join(' ') + ' · '
-    return edition+t('reader.story',{n:index+1})+' · '+story.label
+    return edition+t('reader.story',{n:index+1})+' · '+(story.label ?? story.title)
   })
   return <section className="br-turn br-question" aria-label={t('reader.followUp')}>
     <UserMessageBubble className="br-reply" aria-label={t('reader.myQuestion')}>

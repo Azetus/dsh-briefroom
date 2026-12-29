@@ -60,24 +60,22 @@ type Story = {
   changeIds?: string[]
   topic: string
   title: string
-  label: string
+  label?: string
   intro: string
-  chat: {linkIn?: string, opener: string, follow: string, details: string[]}
-  paragraphs: string[]
+  linkIn?: string
+  details: string[]
   note?: string
-  cover: 'moon' | 'chip' | 'marsh' | 'city' | 'books' | 'peaks'
   questions: [string, string]
   sources: StorySource[]
-  link?: {id: string, label: string}
-  update?: string
+  previousId?: string
   correction?: string
 }
 ```
 
 - `edition` 为时段名或内置早午晚刊名，`date`、`day` 为当时生成的日期和星期文案。客户端可用 `publishedAt` 本地化显示。`greeting` 是可选开场，`minutes` 是估算阅读分钟数。`stories` 至少一条，数组顺序就是阅读顺序。
 - 报道 ID 由 `runId`、连字符和从 1 开始的序号组成。`eventId` 是出刊时的事件归属。可选的 `changeIds` 指向实际报道的 1–8 条核查记录，各 ID 不能重复。仅归入同一事件不会消耗待刊变化。
-- `topic` 为题材，`label` 为引用短标题。当前写入会把 `title`、`intro` 和详情同时放入 `chat.opener`、`chat.follow`、`chat.details`，详情也写入 `paragraphs`。`linkIn` 是过渡语，`note` 是补充说明，`questions` 为两个推荐问题。新稿的 `cover` 固定为 `city`。
-- `link.id` 指向前情报道，`link.label` 是回看按钮文案。有前情时 `update` 保存导语，`correction` 另存勘误内容。
+- `topic` 为题材，引用时优先使用 `label`，省略或与标题相同时用 `title`。两种阅读模式共用标题、导语 `intro` 和 1–3 段正文 `details`。`linkIn` 是过渡语，`note` 是附注，`questions` 为两个推荐问题。
+- `previousId` 指向前情报道，页面据此查找前情标题并显示更新标志。有 `correction` 时优先显示更正标志及勘误内容。
 
 ### 引用
 

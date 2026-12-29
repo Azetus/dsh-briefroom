@@ -35,7 +35,7 @@ function host() {
 
 function story(id:string,patch:Partial<Story>={}):Story {
   return {id,title:'报道 '+id,topic:'游戏',label:'发布',intro:'发布进度',
-    chat:{opener:'消息',follow:'影响',details:['来源']},paragraphs:['详情'],cover:'city',
+    details:['详情'],
     sources:[{...sources[0],title:'原始公告',publisher:'官网'}],questions:['何时？','为何？'],...patch}
 }
 function issue(article:Story,publishedAt=start):Published {
@@ -137,11 +137,11 @@ test('未报道 → 基线 → 转载 → 达成但版面已满 → 重启刊登
   await s.transactPublication(initial,async()=>{})
   assert.equal(s.plan('later',undefined,defaults).pending.length,0)
   assert.equal(s.eventFor('first'),eventId)
-  assert.throws(()=>s.validate([story('repeat',{eventId,changeIds:[changeId],link:{id:'first',label:'前情'}})]),/待刊/)
+  assert.throws(()=>s.validate([story('repeat',{eventId,changeIds:[changeId],previousId:'first'})]),/待刊/)
   db.advance(1)
   const correction=await verify('correction','correction','更正为十二月二十一日')
   assert(correction.changeId)
-  const report=story('new',{eventId,changeIds:[correction.changeId],link:{id:'first',label:'前情'}})
+  const report=story('new',{eventId,changeIds:[correction.changeId],previousId:'first'})
   assert.throws(()=>s.validate([report]),/correction/)
   report.correction='前次公告日期有误'
   await s.transactPublication(issue(report,db.now),async()=>{})
@@ -195,7 +195,7 @@ test('旧刊按首篇或真实前情恢复，人工拆分持久化，纠正关�
   const db=host()
   const s=db.create()
   const first=issue(story('a'))
-  const second=issue(story('b',{eventId:'a',link:{id:'a',label:'过去'}}),start+day)
+  const second=issue(story('b',{eventId:'a',previousId:'a'}),start+day)
   await s.reconcile([second,first])
   assert.equal(s.eventFor('a'),'a')
   assert.equal(s.eventFor('b'),'a')
@@ -208,7 +208,7 @@ test('旧刊按首篇或真实前情恢复，人工拆分持久化，纠正关�
   await restored.reconcile([first,second])
   assert.equal(restored.eventFor('b'),id)
   assert.equal(restored.eventFor('a'),'a')
-  const update=story('c',{eventId:'a',link:{id:'b',label:'前情'}})
+  const update=story('c',{eventId:'a',previousId:'b'})
   assert.throws(()=>restored.validate([update]),/其他事件/)
   update.eventId=id
   assert.doesNotThrow(()=>restored.validate([update]))
@@ -299,7 +299,7 @@ test('审批核查只有基线、转载、无变化或未核实时，仍可单�
     const s=host().create()
     await s.reconcile([issue(story('original'))])
     const tracking=await s.action({action:'add',storyId:'original',condition:'监管审批'})
-    const article=story('bid',{eventId:'original',title:'收购报价提高',link:{id:'original',label:'收购案'}})
+    const article=story('bid',{eventId:'original',title:'收购报价提高',previousId:'original'})
     const draft=issue(article)
     s.plan(draft.runId,undefined,defaults)
     const result=await s.check(draft.runId,{eventId:'original',results:[{conditionIds:[tracking.event!.follows[0].id],kind,summary:'审批进度',sources}]})
@@ -326,7 +326,7 @@ test('独立报道不认领无关待刊，可明确补刊有效进展，不能�
   assert((await s.check(draft.runId,{eventId,results:[{conditionIds:[follows[0].id],kind:'unchanged',summary:'上次公告仍有效',sources}]})).ok)
   await s.transactPublication(draft,async()=>{})
   assert.deepEqual(s.plan('defer',undefined,defaults).pending.map(c=>c.changeId),[changeId])
-  const next=issue(story('date',{eventId,title:'发售日确定',link:{id:'price',label:'前情'},changeIds:['not-a-receipt']}),db.now+1)
+  const next=issue(story('date',{eventId,title:'发售日确定',previousId:'price',changeIds:['not-a-receipt']}),db.now+1)
   await assert.rejects(s.transactPublication(next,async()=>{}),/changeId/)
   next.stories[0].changeIds=[changeId]
   await s.transactPublication(next,async()=>{})
@@ -376,7 +376,7 @@ test('发布和人工拆分不会穿插。先持久化的报道使用原事件�
   const s=host().create()
   await s.reconcile([issue(story('a')),issue(story('b',{eventId:'a'}),start+day)])
   const eventId='a'
-  const update=issue(story('c',{eventId,link:{id:'b',label:'前情'}}),start+2*day)
+  const update=issue(story('c',{eventId,previousId:'b'}),start+2*day)
   const order:string[]=[]
   const written=s.transactPublication(update,async()=>{
     order.push('writing')
@@ -548,7 +548,7 @@ test('同一事件可只刊部分进展，其余保留；重启、再核与补�
   const next=restarted.plan('new',undefined,defaults)
   assert.deepEqual(next.checks[0].conditions.find(f=>f.conditionId===price)?.reported,{storyId:'price',summary:'发布售价'})
   assert.equal(next.checks[0].conditions.find(f=>f.conditionId===date)?.reported,undefined)
-  const combined=issue(story('release',{eventId,changeIds:[b,c],link:{id:'price',label:'前情'}}),db.now)
+  const combined=issue(story('release',{eventId,changeIds:[b,c],previousId:'price'}),db.now)
   await restarted.action({action:'pause',followId:language})
   await assert.rejects(restarted.transactPublication(combined,async()=>{}),/暂停/)
   await restarted.action({action:'resume',followId:language})

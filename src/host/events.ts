@@ -71,7 +71,7 @@ function append(state:EventSnapshot,issues:Published[]) {
     for (const story of issue.stories) {
       // An explicit split is authoritative over the old publication's eventId.
       if (stories.has(story.id)) continue
-      const previousId=story.link?.id
+      const {previousId}=story
       const id=(previousId && stories.get(previousId)?.id) || story.eventId || story.id
       let event=events.get(id)
       if (!event) {
@@ -202,8 +202,8 @@ export class EventService {
     // Distinct stories may share a timeline. Only explicit update claims consume pending records.
     const claimed=new Set<string>()
     for (const story of stories) {
-      const previous=story.link && this.eventFor(story.link.id)
-      if (story.link && !previous) throw new Error('前情报道不存在，请重新检索后提交。')
+      const previous=story.previousId && this.eventFor(story.previousId)
+      if (story.previousId && !previous) throw new Error('前情报道不存在，请重新检索后提交。')
       const id=story.eventId ?? previous ?? story.id
       const event=this.catalog.events.get(id)
       if (previous && previous!==id) throw new Error('前情报道已属于其他事件，请核对归属。')

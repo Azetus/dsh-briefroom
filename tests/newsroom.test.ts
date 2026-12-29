@@ -272,7 +272,7 @@ test('两期分配不同采编，按期续问，重启后可继续访问旧编�
       if (prompt === id) {
         for (const item of source.sources) progress({fetched:item.href})
         await room.publish(session,id,{...issues[0],id,greeting:undefined,stories:[
-          {...source,id:id+'-1',note:undefined,chat:{...source.chat,linkIn:undefined}},
+          {...source,id:id+'-1',note:undefined,linkIn:undefined},
         ]})
       }
       return '已完成'

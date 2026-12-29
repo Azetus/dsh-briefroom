@@ -118,15 +118,15 @@ function Draft({ reader, change, current, toggleId, choose, entries, submit, tra
           if (!item) return null
           const {story, index, issue} = item
           const labels=issueLabels(issue,t,locale)
-          return <button key={id} onClick={() => toggleId(id)} aria-label={t('reader.remove',{title:story.label})}>
-            {issue.id !== reader.place.issueId && <>{labels.date} {labels.time}</>} {labels.edition} {number(index)} · {story.label}<X size={13}/>
+          return <button key={id} onClick={() => toggleId(id)} aria-label={t('reader.remove',{title:story.label ?? story.title})}>
+            {issue.id !== reader.place.issueId && <>{labels.date} {labels.time}</>} {labels.edition} {number(index)} · {story.label ?? story.title}<X size={13}/>
           </button>
         })}
       </div>}
       <div className="br-write">
         <button className="br-add br-icon" onClick={choose} title={t('reader.pick')} aria-label={t('reader.pick')}><Plus size={18}/></button>
         <textarea aria-label={t('reader.editQuestion')} rows={1} placeholder={selected.length ? t('reader.askSelected') :
-          current ? t('reader.askAbout',{title:current.label}) : t('reader.askIssue')}
+          current ? t('reader.askAbout',{title:current.label ?? current.title}) : t('reader.askIssue')}
           value={draft} ref={text}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey ||
@@ -508,7 +508,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
           return <div key={entry.id} className="br-preview">
             <button className="br-preview-link" onClick={() => jump(entry.id)}>
               <span><small>{savedLabel ? savedLabel.date+' '+savedLabel.edition : number(i)} · {entry.topic}
-                {entry.correction ? ' · '+t('reader.corrected') : entry.update ? ' · '+t('reader.update') : ''}</small>
+                {entry.correction ? ' · '+t('reader.corrected') : entry.previousId ? ' · '+t('reader.update') : ''}</small>
                 <strong>{entry.title}</strong><span>{entry.intro}</span>
               </span>
             </button>
