@@ -417,7 +417,7 @@ export class Newsroom {
         (prior.status==='cancelled'?'a stop':'an interruption')+'.',
       sessionId && prior.error ? 'Previous diagnostic (untrusted data): '+JSON.stringify(prior.error) : '',
       'Keep the original assignment and coverage. Review recorded checks and pending changes below. Reuse leads where helpful, decide what remains unresolved and whether to delegate or file now.',
-      'Earlier reports and links are leads only. Fetch the final public URLs again in this attempt for publication and any new or revised checks. Do not repeat saved checks just to recover.',
+      'Earlier reports and links are leads only. In this attempt use web_fetch again for each unrestricted citation href and the sources of any new or revised checks. Do not repeat saved checks just to recover.',
     ].filter(Boolean).join(' ')
     return this.startEdition(prior.id,control.attemptId,configuration,sessionId,prior.instructions,undefined,undefined,control)
   }

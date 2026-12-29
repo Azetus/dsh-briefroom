@@ -240,6 +240,23 @@ test('手动交稿积累有据经验，普通会话委托和定时入箱按本�
   assert.equal(f.view().channels[0].observations.length,5)
 })
 
+test('采编重试重新读取正式引用，未读的上游线索可保留且不能替代正文',async t=>{
+  const f=await setup(t)
+  const first=await f.start()
+  first.web()
+  await first.finish('failed')
+  const retry=await f.start('retry')
+  assert.match(retry.prompt,/unrestricted citation href.*sources.*new or revised checks/)
+  const upstream='https://studio.example/original'
+  const relay={...citation,role:'relay',upstream,supports:'据工作室公告，游戏今日发售。'}
+  await assert.rejects(retry.publish({sources:[relay]}),/web_fetch/)
+  retry.web()
+  await assert.rejects(retry.publish({sources:[{...relay,href:upstream,upstream:href}]}),/web_fetch/)
+  await retry.publish({sources:[relay]})
+  await retry.finish()
+  assert.equal(f.room.getIssues()[0].stories[0].sources[0].upstream,upstream)
+})
+
 test('转载的证据归属须有实际渠道主页，未确认时保留报道但不认领渠道',async t=>{
   const f=await setup(t,'member')
   const relay={publisher:'Original Wire',title:'Release date',href,role:'relay',supports:'Date announced'}
