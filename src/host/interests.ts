@@ -26,13 +26,14 @@ const evidence=legacy.extend({
   context:z.enum(['tracked','saved_lead','suggestions_seen']).optional(),
   acceptedExpansion:z.literal(true).optional(),
   resolved:z.literal(true).optional(),
+  historyOnly:z.literal(true).optional(),
 })
 const inference=z.strictObject({
   id,version:z.number().int().positive(),topic,refs:z.array(id),against:z.array(id),
   stage:z.enum(['observation','short','long']).optional(),
   corrected:z.boolean().optional(),reviewedAt:z.number().optional(),migratedUntil:z.number().optional(),
   // A bounded explanation survives the raw window. No article, exchange or source IDs.
-  archive:z.strictObject({at:z.number(),angle:z.string().max(120),topics:z.array(topic).max(16),
+  archive:z.strictObject({at:z.number(),angle:z.string().max(120),topics:z.array(topic).max(16),historyOnly:z.literal(true).optional(),
     exclusions:z.array(topic).max(50).optional()}).optional(),
 })
 // A single record keeps references and evidence consistent across crashes.
@@ -65,6 +66,20 @@ function expiry(item:Inference,last:number) {
   return Math.max(item.migratedUntil ?? 0,last+retention[item.stage ?? 'observation'])
 }
 
+type Archive=NonNullable<Inference['archive']>
+
+// The historical topic and any reader exclusions survive even when the
+// incoming evidence cannot advance the support date of the retained item.
+export function combineArchive(previous:Archive|undefined,incoming:Archive):Archive {
+  const keep=previous && (previous.historyOnly===incoming.historyOnly ?
+    previous.at>=incoming.at : !previous.historyOnly)
+  return {
+    ...(keep ? previous : incoming),
+    topics:[...new Set([...incoming.topics,...(previous?.topics ?? [])])].slice(0,16),
+    exclusions:[...new Set([...(previous?.exclusions ?? []),...(incoming.exclusions ?? [])])].slice(0,50),
+  }
+}
+
 export function prune(data:Learning,now?:number,stories?:Catalog,blocked:string[]=[]) {
   const original=new Map(data.signals.map(s=>[s.id,s]))
   data.signals=data.signals.filter(s=>now===undefined || s.at>now-lifetime).slice(-300)
@@ -76,19 +91,16 @@ export function prune(data:Learning,now?:number,stories?:Catalog,blocked:string[
     const removed=item.refs.length+item.against.length-refs.length-against.length
     if(item.stage==='long' && removed){
       const lost=item.refs.flatMap(id=>!ids.has(id) && original.has(id)?[original.get(id)!]:[])
-        .filter(s=>supportsRecord(item,s))
-      const last=lost.sort((a,b)=>b.at-a.at)[0]
-      if(last){
-        const earlier=item.archive
+        .filter(s=>s.historyOnly || supportsRecord(item,s)).sort((a,b)=>b.at-a.at)
+      if(lost.length){
+        const last=lost.find(s=>!s.historyOnly) ?? lost[0]
         const topics=lost.map(s=>stories?.get(s.storyId)?.story.topic ?? s.topic)
-        const exclusions=blocked.filter(t=>earlier?.exclusions?.includes(t) || lost.some(s=>{
+        const exclusions=blocked.filter(t=>lost.some(s=>{
           const story=stories?.get(s.storyId)?.story
           return excluded([t],[story?.topic,story?.title,s.observation,s.topic].join(' '))
         }))
-        item.archive={at:Math.max(earlier?.at ?? 0,last.at),
-          angle:earlier && earlier.at>last.at ? earlier.angle : last.observation ?? last.topic,
-          topics:[...new Set([...topics,...(earlier?.topics ?? [])])].slice(0,16),
-          ...(exclusions.length && {exclusions})}
+        item.archive=combineArchive(item.archive,{at:last.at,angle:last.observation ?? last.topic,
+          topics,exclusions,...(last.historyOnly && {historyOnly:true})})
       }
     }
     const last=lastSupport(item,ids)
@@ -196,13 +208,14 @@ function independentExpansion(s:Evidence) {
   return !s.context || (s.context==='suggestions_seen' && (s.reviewedAt===undefined || s.acceptedExpansion===true))
 }
 export function supports(s:Evidence) {
-  return activeEvidence(s) || independentExpansion(s)
+  return !s.historyOnly && (activeEvidence(s) || independentExpansion(s))
 }
 export function supportsRecord(item:Inference,s:Evidence) {
-  return item.stage==='observation' || item.corrected || s.corrected || supports(s)
+  return !s.historyOnly && (item.stage==='observation' || item.corrected || s.corrected || supports(s))
 }
 export function lastSupport(item:Inference,signals:Map<string,Evidence>) {
-  return Math.max(item.archive?.at ?? -Infinity,...item.refs.map(id=>{
+  const prior=item.archive && !item.archive.historyOnly ? item.archive.at : -Infinity
+  return Math.max(prior,...item.refs.map(id=>{
     const s=signals.get(id)
     return s && supportsRecord(item,s)?s.at:-Infinity
   }))
@@ -214,6 +227,7 @@ export function suppressedArchive(item:Inference,blocked:string[]) {
 }
 
 export function supportsInterest(rows:Evidence[],stories:Catalog) {
+  rows=rows.filter(s=>!s.historyOnly)
   if(rows.some(activeEvidence)) return true
   const expanded=rows.filter(independentExpansion)
   const first=expanded[0]

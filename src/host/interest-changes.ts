@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { supports,assignedTo,canonical,excluded,focus,openCounters,supportsInterest,
+import { supports,assignedTo,canonical,combineArchive,excluded,focus,openCounters,supportsInterest,
   type Catalog,type Evidence,type Inference,type Learning } from './interests.ts'
 
 const id=z.string().min(1).max(200)
 const version=z.number().int().positive()
 export const changeSchema=z.strictObject({
-  action:z.enum(['create','confirm','revise','weaken','resolve','promote','demote','remove','merge']),
-  topic:focus.optional().describe('Plain reading angle. Required for create or revise only.'),
+  action:z.enum(['create','confirm','revise','reword','weaken','resolve','promote','demote','remove','merge']),
+  topic:focus.optional().describe('Plain reading angle for create, revise or reword. Reword only restates existing evidence.'),
   id:id.optional(),version:version.optional(),
   evidence:z.array(id).max(16).optional().describe('Fresh evidence IDs. Required for new support or a broader scope.'),
-  mergeId:id.optional().describe('On merge or revise: another reviewed interest to fold into this one.'),
+  mergeId:id.optional().describe('On merge, reword or revise: another reviewed interest to fold into this one. Keep the higher stage as id.'),
   mergeVersion:version.optional(),
 })
 export const reportSchema=z.strictObject({
@@ -24,6 +24,25 @@ export interface Offered {
   known:Map<string,number>
   fresh:Set<string>
   linked:Map<string,string>
+}
+
+const stageRank={observation:0,short:1,long:2}
+
+function mergeInterests(data:Learning,item:Inference,other:Inference,evidence:Map<string,Evidence>) {
+  if(stageRank[item.stage ?? 'observation']<stageRank[other.stage ?? 'observation']) {
+    throw new Error('Keep the higher stage as id and use the lower stage as mergeId.')
+  }
+  // Transferred observations explain the common angle. Only evidence of
+  // the same stage can carry its existing support date into the merged item.
+  const lower=item.stage!==other.stage
+  if(lower) for(const id of other.refs) evidence.get(id)!.historyOnly=true
+  item.refs=[...new Set([...item.refs,...other.refs])]
+  item.against=[...new Set([...item.against,...other.against])]
+  for(const row of data.signals) if(row.related===other.id) row.related=item.id
+  if(other.archive){
+    item.archive=combineArchive(item.archive,{...other.archive,...(lower && {historyOnly:true})})
+  }
+  data.items=data.items.filter(i=>i!==other)
 }
 
 // The library supplies an isolated copy inside its serialized write. Retain
@@ -67,7 +86,8 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
     data.items=data.items.filter(i=>i!==item)
   }
   for(const c of batch.changes){
-    const creating=c.action==='create',renaming=c.action==='revise'
+    const creating=c.action==='create',renaming=c.action==='revise' || c.action==='reword'
+    const organizing=c.action==='merge' || c.action==='reword'
     const reduction=c.action==='demote' || c.action==='remove'
     if((creating && (c.id || c.version)) || !!c.topic!==(creating || renaming) ||
        !!c.mergeId!==!!c.mergeVersion || (c.mergeId && !renaming && c.action!=='merge') ||
@@ -81,8 +101,12 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
       throw new Error('Duplicate or unavailable interest. Compare the existing catalog.')
     }
     const targets=item ? (merge?[item,merge]:[item]) : []
+    if(organizing && c.evidence?.length) throw new Error('Omit evidence when organizing interests. Use revise for new support.')
     const rows=[...new Set(c.evidence)].map(ref=>take(ref,targets))
-    if(!reduction && c.action!=='merge' && !rows.length) throw new Error('New evidence required.')
+    if(!reduction && !organizing && !rows.length) throw new Error('New evidence required.')
+    if(item && merge && item.stage!==merge.stage && rows.some(s=>owners.get(s.id)===merge.id)){
+      throw new Error('Lower-stage history cannot renew the retained interest.')
+    }
     if(!creating && !reduction && c.action!=='weaken' && rows.some(s=>!supports(s))){
       throw new Error('Weak feedback cannot renew or expand an interest.')
     }
@@ -98,24 +122,14 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
     } else if(c.action==='remove'){
       remove(item)
     } else {
-      if(merge){
-        item.refs.push(...merge.refs)
-        item.against.push(...merge.against)
-        for(const row of data.signals) if(row.related===merge.id) row.related=item.id
-        if(merge.archive){
-          const summary=item.archive && item.archive.at>merge.archive.at ? item.archive : merge.archive
-          item.archive={...summary,topics:[...new Set([...merge.archive.topics,...(item.archive?.topics ?? [])])].slice(0,16),
-            exclusions:[...new Set([...(merge.archive.exclusions ?? []),...(item.archive?.exclusions ?? [])])].slice(0,50)}
-        }
-        data.items=data.items.filter(i=>i!==merge)
-      }
+      if(merge) mergeInterests(data,item,merge,evidence)
+      if(c.topic) item.topic=c.topic
       if(c.action==='demote'){
         item.stage=item.stage==='long'?'short':'observation'
         delete item.migratedUntil
       } else if(c.action==='weaken'){
         item.against.push(...refs)
-      } else {
-        if(c.topic) item.topic=c.topic
+      } else if(!organizing) {
         const support=item.refs.flatMap(ref=>evidence.get(ref) ?? [])
         const counters=openCounters(item,evidence)
         if(c.action==='resolve'){

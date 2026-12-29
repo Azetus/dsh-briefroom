@@ -136,6 +136,7 @@ export class InterestReview {
         ...(s.origin && {origin:s.origin}),...(s.observation && {angle:s.observation}),
         ...(linked && interests.find(i=>i.id===linked)?.against.includes(s.id) && {counter:true}),
         ...(s.resolved && {resolved:true}),
+        ...(s.historyOnly && {historyOnly:true}),
         ...(s.kind==='skip' && fresh && {sameStoryInterests:interests.filter(i=>
           i.refs.some(id=>all.get(id)?.storyId===s.storyId)).map(i=>i.id)}),
         ...(fresh && {pending:true}),
