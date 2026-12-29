@@ -102,7 +102,9 @@ export class EditionNotices {
           // reject ends DSH's driver. Preserve a later wake queued while its
           // pre-step middleware was running, without waking for context alone.
           void agent.whenIdle().then(()=>{
-            if(host.agents.get(agent.id)===agent && agent.status==='idle' && agent.inbox.nextTurn.length) agent.wake?.()
+            if(host.agents.get(agent.id)!==agent || agent.status!=='idle') return
+            if(agent.inbox.nextTurn.length || agent.inbox.nextStep?.some(m=>
+              ['user','retry','schedule','webhook','agent-message','subagent-settled'].includes(m.source.kind))) agent.wake?.()
           }).catch(()=>{})
           return {kind:'reject'}
         }

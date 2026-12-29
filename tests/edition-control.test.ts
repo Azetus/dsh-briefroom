@@ -8,7 +8,7 @@ function fixture() {
   const bus=new EventEmitter()
   let wakes=0
   const agent={id:'lead',session:{id:'lead',seq:1},status:'idle' as const,whenIdle:async()=>{},
-    wake:()=>wakes++,inbox:{nextTurn:[] as Input[],remove:()=>false}}
+    wake:()=>wakes++,inbox:{nextTurn:[] as Input[],nextStep:[] as Input[],remove:()=>false}}
   const control=new EditionControl('issue','old')
   const notices=new EditionNotices()
   const close=notices.listen({agents:new Map([[agent.id,agent]]),get:()=>undefined,
@@ -34,6 +34,17 @@ test('停止后仅拒绝可归属的首步纯通知，放行下一次输入，�
   assert.deepEqual((await f.enter([f.late])).messages,[f.late])
   f.close()
   assert.deepEqual(f.bus.eventNames(),[])
+})
+
+test('拦截期间插话仍会唤醒，单独注入的非唤醒上下文保持排队',async()=>{
+  for(const kind of ['user','briefroom-context']) {
+    const f=fixture()
+    f.control.end('stopped')
+    const step=f.enter([f.late])
+    f.agent.inbox.nextStep.push({id:'next',source:{kind}})
+    assert.deepEqual(await step,{kind:'reject'})
+    assert.equal(f.wakes(),kind==='user'?1:0)
+  }
 })
 
 test('其他输入、宿主决策及后续步骤保留，已失败、已刊、已让位只附加本次状态',async()=>{
