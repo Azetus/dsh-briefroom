@@ -437,6 +437,26 @@ test('审批与原生提问重叠不重复扣时，空闲主编的上下文不�
   assert.deepEqual(f.cancelled,[])
 })
 
+test('排期在主编提问时入队，答复写入结束后才注入一次，不重入 session/event',async()=>{
+  for(const published of [true,false]) {
+    const control=new EditionControl('issue','request')
+    const f=fixture(true,control)
+    await f.run(async()=>{
+      f.begin(f.root)
+      f.fetch(f.root,'question',1,'ask_user_question')
+      control.waiting=true
+      control.remind!()
+      f.result(f.root,'','question')
+      assert.equal(f.root.inbox.nextStep.length,0)
+      if(published) control.end('published')
+      await Promise.resolve()
+      assert.equal(f.root.inbox.nextStep.length,published?0:1)
+      if(!published) assert.match(f.root.inbox.nextStep[0].content[0].text,/queued/)
+      f.end(f.root)
+    })
+  }
+})
+
 test('同一步待领的排期与计时提醒合并，交稿时撤回，失败后只补未送达的内容',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout']})
   for(const queueFirst of [true,false]) {

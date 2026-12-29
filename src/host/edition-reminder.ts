@@ -28,7 +28,7 @@ export function editorReminder(root:Editor,control:EditionControl) {
     timer=undefined
     remaining=Math.max(0,remaining-Math.max(0,Date.now()-started))
   }
-  const update=()=>{
+  const update=(afterAnswer=false)=>{
     if(!control.active || paused) {pause();return}
     if(remaining && timer===undefined) {
       started=Date.now()
@@ -39,6 +39,12 @@ export function editorReminder(root:Editor,control:EditionControl) {
       },remaining)
     }
     if(!root.inject || ((remaining || elapsed) && (!control.waiting || scheduled))) return
+    // DSH forbids another append while session/event is dispatching the
+    // answer or approval. Resume the clock now and write after dispatch.
+    if(afterAnswer) {
+      queueMicrotask(()=>{if(control.remind===update) update()})
+      return
+    }
     remove()
     const time=!remaining && !elapsed
     const queue=control.waiting && !scheduled
@@ -51,7 +57,12 @@ export function editorReminder(root:Editor,control:EditionControl) {
     control.reminders.add(message.id)
     elapsed ||= time
     scheduled ||= queue
-    try {root.inject(message)} catch {pending=undefined}
+    try {root.inject(message)} catch {
+      pending=undefined
+      control.reminders.delete(message.id)
+      if(time) elapsed=false
+      if(queue) scheduled=false
+    }
   }
   control.withdraw=()=>{pause();remove()}
   control.remind=update
@@ -60,7 +71,7 @@ export function editorReminder(root:Editor,control:EditionControl) {
     approval(waiting:boolean) {
       if(paused===waiting) return
       paused=waiting
-      update()
+      update(!waiting)
     },
     dispose() {
       control.withdraw?.()
