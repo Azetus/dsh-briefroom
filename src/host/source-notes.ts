@@ -46,6 +46,22 @@ export type Contribution=Annotation & {topic?:string;storyId?:string;eventId?:st
 export const citationNote=citation.extend({href:publicUrl})
 export const noteProperties=z.toJSONSchema(note,{io:'input',target:'draft-7'}).properties!
 
+// Keep the tool's full input path. A single edition can contain several
+// misattributed links, including multiple claims on the same page.
+export function parseWithCitations<T extends z.ZodType>(schema:T,input:unknown):z.output<T> {
+  const result=schema.safeParse(input)
+  if(result.success) return result.data
+  const paths=new Set<string>()
+  for(const {path} of result.error.issues) {
+    if(path.at(-1)!=='upstream') continue
+    paths.add(path.map((part,i)=>typeof part==='number' ? `[${part}]` : (i?'.':'')+String(part)).join(''))
+  }
+  if(!paths.size) throw result.error
+  throw new Error([...paths].join(', ') +
+    ' — Each upstream must be an absolute HTTP(S) URL of the specific original item without credentials. ' +
+    'If only the source name is known, preserve its attribution in supports on the same entry and omit upstream.')
+}
+
 // Only compare different citations in the same story. Two claims on one
 // page naming the same upstream do not create a second citation.
 export function hasSharedUpstream(notes:Contribution[]) {

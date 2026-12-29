@@ -5,6 +5,7 @@ import { registerDataHttp } from './http.ts'
 import type { Newsroom } from './newsroom.ts'
 import { SettingsError, type SettingsService } from './settings.ts'
 import { registerUserTool,reviewData } from './user-tool.ts'
+import { parseWithCitations } from './source-notes.ts'
 
 export function registerTracking(ctx:Context,events:EventService,room:Newsroom,settings?:SettingsService) {
   const apply=async(input:unknown,signal?:AbortSignal,verify?:()=>void)=>{
@@ -44,7 +45,7 @@ export function registerTracking(ctx:Context,events:EventService,room:Newsroom,s
     output:{schema:{type:'object',additionalProperties:true},render:(_:unknown,value:unknown)=>[{type:'text',text:JSON.stringify(value)}]},
     execute(input:unknown,{agent,signal}:CheckCall){
       if (agent.session.header.origin==='subagent') throw new Error('仅允许当期主编提交查证。')
-      const {runId,...data}=inputSchema.parse(input)
+      const {runId,...data}=parseWithCitations(inputSchema,input)
       return room.checkEvent(agent.session.id,runId,data,signal)
     },
   })

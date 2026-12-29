@@ -1,11 +1,12 @@
 import { outputLanguage, styleInstruction, writingLanguage } from '../languages.ts'
 import { scopeLabels } from '../topics.ts'
 import type { Context } from '@deepseek-ai/cordis'
+import { z } from 'zod'
 import type { Issue, Story } from '../client/issues.ts'
 import { maxStoryChanges } from '../events.ts'
 import { defaults, type SettingsFields } from '../settings.ts'
 import { editionAt, type Coverage, type EditionEnvironment, type Published } from '../shared.ts'
-import { hasSharedUpstream, note, noteProperties, type Contribution } from './source-notes.ts'
+import { hasSharedUpstream, note, noteProperties, parseWithCitations, type Contribution } from './source-notes.ts'
 import { webKey } from './source-store.ts'
 
 export interface EditorApi {
@@ -101,9 +102,12 @@ function list(value: unknown, path: string, min: number, max: number): unknown[]
   return value
 }
 
-function sources(value: unknown, path: string, notes:Contribution[],storyId:string,topic:string): Story['sources'] {
+// Parse annotations together so a rejected issue identifies every affected citation.
+const issueNotes=z.object({stories:z.array(z.object({sources:z.array(note)}))})
+
+function sources(items: unknown[], annotations: z.infer<typeof note>[], path: string, notes:Contribution[],storyId:string,topic:string): Story['sources'] {
   const seen = new Set<string>()
-  const result = list(value, path, 1, 4).map((item, index) => {
+  const result = items.map((item, index) => {
     const key = `${path}[${index}]`
     const source = fields(item, sourceSchema, key)
     const href = text(source.href, key + '.href', 4096)
@@ -117,7 +121,7 @@ function sources(value: unknown, path: string, notes:Contribution[],storyId:stri
     if (source.restricted !== undefined && typeof source.restricted !== 'boolean') {
       throw new Error(`${key}.restricted 应为布尔值。`)
     }
-    const {channel,insight,method,language,region,...evidence}=note.parse(source)
+    const {channel,insight,method,language,region,...evidence}=annotations[index]
     if(!source.restricted && (evidence.reading==='blocked' || evidence.reading==='title')) {
       throw new Error('仅标题或不可读的来源须标为 restricted，另附可核实的公开正文。')
     }
@@ -139,9 +143,13 @@ function sources(value: unknown, path: string, notes:Contribution[],storyId:stri
 function issueFrom(draft: Record<string, unknown>, runId: string, history: Published[], settings: SettingsFields,api:EditorApi,notes:Contribution[]): Issue {
   const now = new Date()
   const greeting = optionalText(draft.greeting, 'greeting', prose.greeting)
-  const stories = list(draft.stories, 'stories', 1, Math.min(storyLimit, settings.maxStories)).map((item, index): Story => {
+  const entries = list(draft.stories, 'stories', 1, Math.min(storyLimit, settings.maxStories)).map((item, index) => {
     const key = `stories[${index}]`
     const entry = fields(item, storySchema, key)
+    return {key,entry,sources:list(entry.sources, key + '.sources', 1, 4)}
+  })
+  const annotations = parseWithCitations(issueNotes, {stories:entries})
+  const stories = entries.map(({key,entry,sources:items}, index): Story => {
     const id = `${runId}-${index + 1}`
     const title = text(entry.title, key + '.title', prose.title)
     const intro = text(entry.intro, key + '.intro', prose.intro)
@@ -171,7 +179,7 @@ function issueFrom(draft: Record<string, unknown>, runId: string, history: Publi
       topic: text(entry.topic, key + '.topic', prose.topic), label: text(entry.label, key + '.label', prose.label),
       chat: { ...(linkIn ? { linkIn } : {}), opener: title, follow: intro, details },
       paragraphs: details, ...(note ? { note } : {}), cover: 'city',
-      sources: sources(entry.sources, key + '.sources',notes,id,String(entry.topic)), questions: [questions[0], questions[1]],
+      sources: sources(items,annotations.stories[index].sources,key + '.sources',notes,id,String(entry.topic)), questions: [questions[0], questions[1]],
       ...(previous ? { link: { id: previous.id, label: '回看前情 · ' + previous.label }, update: intro } : {}),
       ...(entry.correction !== undefined ? { correction: text(entry.correction, key + '.correction', prose.correction) } : {}),
     }

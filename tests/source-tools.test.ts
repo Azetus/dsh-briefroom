@@ -60,3 +60,29 @@ test('交稿、共享核查、分项核查和来源报告都注明可选原链�
     assert.doesNotMatch(text, /every public (link|URL)/i)
   }
 })
+
+test('核查和来源报告指出原链的完整位置，纠错提示不回显输入', async () => {
+  const tool = registeredTools()
+  const exec = { signal: new AbortController().signal, agent: { session: { id: 'editor', header: {} } } }
+  const href = 'https://city.example/report'
+  const event = { eventId: 'event' }
+  const outcome = { kind: 'progress', summary: '搬迁期限待定', sources: [href] }
+  for (const upstream of ['白鹭通讯社', 'https://user:secret@city.example/', 'X'.repeat(4097), null]) {
+    const note = { href, upstream, claims: [{ supports: '通知', upstream }] }
+    const row = { ...outcome, notes: [note] }
+    const inputs = [
+      ['check', { ...event, ...row }, 'notes[0]'],
+      ['check', { ...event, results: [{ ...row, conditionId: 'c1' }] }, 'results[0].notes[0]'],
+      ['sources', { action: 'report', event: '搬迁', note }, 'note'],
+    ] as const
+    for (const [name, args, path] of inputs) {
+      await assert.rejects(async () => tool(name).execute({ runId: 'run', ...args }, exec), (e: Error) => {
+        assert.ok(e.message.includes(path + '.upstream'))
+        assert.ok(e.message.includes(path + '.claims[0].upstream'))
+        assert.match(e.message, /supports/)
+        assert.doesNotMatch(e.message, /secret|city\.example|白鹭通讯社|XXXXX/)
+        return true
+      })
+    }
+  }
+})

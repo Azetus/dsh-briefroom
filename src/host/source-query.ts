@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import type { Newsroom } from './newsroom.ts'
 import { ChannelIndex,channelHint,identifier } from './source-identity.ts'
-import { annotated,publicUrl } from './source-notes.ts'
+import { annotated,parseWithCitations,publicUrl } from './source-notes.ts'
 import { lesson } from './source-experience.ts'
 import type { SourceState } from './source-store.ts'
 import { matchesTopic } from '../topics.ts'
@@ -31,7 +31,7 @@ export function registerResearch(ctx:Context,room:Newsroom) {
     async execute(input:unknown,{agent,signal}:{agent:{session:{id:string;header:{origin?:string}}};signal:AbortSignal}) {
       signal.throwIfAborted()
       if(agent.session.header.origin==='subagent') throw new Error('Lead editor only.')
-      return room.research(agent.session.id,researchSchema.parse(input))
+      return room.research(agent.session.id,parseWithCitations(researchSchema,input))
     },
   })
 }

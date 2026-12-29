@@ -69,6 +69,37 @@ test('多家转述同一上游时给出提示，同一报道的多项证据不�
   assert.match(result.notice,/Shared upstream evidence/)
 })
 
+test('一次指出多篇引用和具体主张的上游错误，保留归属修正后同一任务只出刊一次',async()=>{
+  const {call,issues}=setup()
+  const relay={...source,href:'https://local.example/notice',role:'relay',supports:'商户需迁出'}
+  const other={...story,title:'白桥线获批'}
+  const submit=(a:object,b:object)=>call('publish',{...draft,stories:[
+    {...story,sources:[source,a]}, {...other,sources:[b]},
+  ]})
+  const interview={supports:'记者在北口看到施工人员'}
+  await assert.rejects(submit({...relay,upstream:'白鹭通讯社'},{...source,claims:[
+    interview,{supports:'明年开始试运',upstream:'https://user:secret@city.example/memo?key=private'},
+  ]}),(e:Error)=>{
+    assert.match(e.message,/stories\[0\]\.sources\[1\]\.upstream/)
+    assert.match(e.message,/stories\[1\]\.sources\[0\]\.claims\[1\]\.upstream/)
+    assert.match(e.message,/HTTP\(S\).*supports/)
+    assert.doesNotMatch(e.message,/secret|private|city\.example|白鹭通讯社/)
+    return true
+  })
+  assert.equal(issues.length,0)
+  const corrected={...relay,supports:'白鹭通讯社转述港务办通知，商户腾退期限另定。'}
+  const mixed={...source,claims:[interview,{supports:'交通局批准明年开始试运',upstream:'https://city.example/memo'}]}
+  const result=await submit(corrected,mixed)
+  assert.deepEqual(result,{status:'published',issueId:draft.runId})
+  assert.deepEqual(await submit(corrected,mixed),result)
+  assert.equal(issues.length,1)
+  const restored=publicationSchema.parse(JSON.parse(JSON.stringify(issues[0])))
+  assert.deepEqual(restored.stories.map(s=>s.sources),[[source,corrected],[mixed]])
+  const prompt=questionPrompt([restored],{issueId:restored.id,storyIds:[],question:'消息来自哪里？',after:2})
+  assert.ok(prompt.includes(corrected.supports))
+  assert.ok(prompt.includes(JSON.stringify(mixed.claims)))
+})
+
 test('逐项标注不绕过阅读范围、来源去重或网址检查',async()=>{
   const {call,issues}=setup()
   const submit=(sources:unknown[])=>call('publish',{...draft,stories:[{...story,sources}]})
