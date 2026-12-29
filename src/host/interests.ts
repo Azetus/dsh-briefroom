@@ -129,7 +129,7 @@ export function appendEvidence(data:Learning,entry:NonNullable<ReturnType<Catalo
   if(!label || excluded(blocked,[label,note?.observation,note?.shortInterest].join(' '))) return false
   if(data.signals.some(s=>note ? s.exchangeId===note.exchangeId : s.storyId===story.id && s.kind===kind)) return false
   const exposure=data.exposures?.find(e=>e.issueId===issueId)
-  const context=story.changeId || story.changeIds?.length ? 'tracked' :
+  const context=story.changeIds?.length ? 'tracked' :
     exposure?.savedStories.includes(story.id) ? 'saved_lead' : exposure && exposure.suggested!==false ? 'suggestions_seen' : undefined
   const {shortInterest,...detail}=note ?? {}
   const row:Evidence={id:randomUUID(),issueId,storyId:story.id,kind,topic:label,at,corrected:false,

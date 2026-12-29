@@ -119,8 +119,9 @@ test('跨会话零期刊追踪、首报、同一主编取页证明及事件与�
   await assert.rejects(room.checkEvent('editor',run,{eventId,results:[{...row,sources:[{href:'https://example.org/unread'}]}]},signal),/web_fetch/)
   const change=await room.checkEvent('editor',run,progress,signal)
   assert(change.changeId)
-  await assert.rejects(call('publish',{runId:run,stories:[{...story,eventId,changeId:'invented'}]}),/待刊/)
-  await call('publish',{runId:run,stories:[{...story,eventId,changeId:change.changeId}]})
+  await assert.rejects(call('publish',{runId:run,stories:[{...story,eventId,changeIds:['invented']}]}),/待刊/)
+  await call('publish',{runId:run,stories:[{...story,eventId,changeIds:[change.changeId]}]})
+  assert.deepEqual(room.getIssues()[0].stories[0].changeIds,[change.changeId])
   await assert.rejects(room.checkEvent('editor',run,progress,signal),/主编/)
   assert.equal(events.snapshot().events.find(e=>e.id===eventId)!.checks[0].reportedStoryId,run+'-1')
   const result=await call('search',{eventId,issueId:run,from:'2020-01-01',offset:0}) as {results:{eventId:string}[]}
@@ -176,7 +177,7 @@ test('真实注册的工具对每项结果核实当次取页；批次重放幂�
   assert.equal(state.events[0].checks.length,2)
   await assert.rejects(call('publish',{eventId,changeIds,stories:[story]}),/eventId/)
   for(const patch of [
-    {changeIds},{eventId,changeIds,changeId:changeIds[0]},{eventId,changeIds:[changeIds[0],changeIds[0]]},
+    {changeIds},{eventId,changeId:changeIds[0]},{eventId,changeIds:[changeIds[0],changeIds[0]]},
     {eventId,changeIds:[]},{eventId,changeIds:[changeIds[0],'invented']},
   ]) {
     await assert.rejects(call('publish',{stories:[{...story,...patch}]}),/changeId|eventId/)

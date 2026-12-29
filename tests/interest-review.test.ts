@@ -111,7 +111,7 @@ test('整期建议不证明单篇选题归属，明确的收藏或追踪展开�
     const f=fixture(3)
     for(const issue of f.days) {
       const story=issue.stories[0]
-      if(mode==='tracked') story.changeId='change'
+      if(mode==='tracked') story.changeIds=['change']
       if(mode==='suggestions_seen' || mode==='saved_lead') {
         const review=f.editor()
         review.offered(mode==='saved_lead'?[{eventId:story.eventId!}]:[])

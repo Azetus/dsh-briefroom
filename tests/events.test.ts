@@ -130,17 +130,18 @@ test('未报道 → 基线 → 转载 → 达成但版面已满 → 重启刊登
   const {pending,checks}=s.plan('next',undefined,defaults)
   assert.equal(checks.length,0)
   assert.equal(pending[0].previousId,undefined)
-  const initial=issue(story('first',{eventId,changeId}),db.now)
+  const initial=issue(story('first',{eventId,changeIds:[changeId]}),db.now)
   assert.doesNotThrow(()=>s.validate([story('independent',{eventId})]))
   await assert.rejects(s.transactPublication(initial,async()=>{throw new Error('未刊出')}),/未刊出/)
   assert.equal(s.plan('next',undefined,defaults).pending.length,1)
   await s.transactPublication(initial,async()=>{})
   assert.equal(s.plan('later',undefined,defaults).pending.length,0)
   assert.equal(s.eventFor('first'),eventId)
-  assert.throws(()=>s.validate([story('repeat',{eventId,changeId,link:{id:'first',label:'前情'}})]),/待刊/)
+  assert.throws(()=>s.validate([story('repeat',{eventId,changeIds:[changeId],link:{id:'first',label:'前情'}})]),/待刊/)
   db.advance(1)
   const correction=await verify('correction','correction','更正为十二月二十一日')
-  const report=story('new',{eventId,changeId:correction.changeId,link:{id:'first',label:'前情'}})
+  assert(correction.changeId)
+  const report=story('new',{eventId,changeIds:[correction.changeId],link:{id:'first',label:'前情'}})
   assert.throws(()=>s.validate([report]),/correction/)
   report.correction='前次公告日期有误'
   await s.transactPublication(issue(report,db.now),async()=>{})
@@ -235,7 +236,8 @@ test('并发时段和旧尝试不会重复记核查，陌生候选或失效条�
   assert.equal(s.plan('next',undefined,defaults).pending.length,1)
   await s.action({action:'pause',eventId})
   assert.equal(s.plan('paused',undefined,defaults).pending.length,0)
-  assert.throws(()=>s.validate([story('publish',{eventId,changeId:original.changeId})]),/暂停/)
+  const changeIds=[original.changeId!]
+  assert.throws(()=>s.validate([story('publish',{eventId,changeIds})]),/暂停/)
   await s.action({action:'resume',eventId})
   s.plan('stale',undefined,defaults)
   await s.action({action:'update',eventId,condition:'需确认新节点'})
@@ -267,7 +269,7 @@ test('表单回传空默认值不重置退避。时段限定的待刊变化不�
   db.advance(0.25)
   await s.action({action:'update',eventId,priority:'high',intervalDays:null,milestone:null})
   assert.equal(s.snapshot().events[0].follows[0].nextAt,follow.nextAt)
-  const draft=story('draft',{eventId,changeId})
+  const draft=story('draft',{eventId,changeIds:[changeId]})
   assert.throws(()=>s.validate([draft],'morning'),/时段/)
   assert.doesNotThrow(()=>s.validate([draft],['morning','weekly']))
   assert(!s.plan('other','morning',defaults).pending.length)
@@ -324,9 +326,9 @@ test('独立报道不认领无关待刊，可明确补刊有效进展，不能�
   assert((await s.check(draft.runId,{eventId,results:[{conditionIds:[follows[0].id],kind:'unchanged',summary:'上次公告仍有效',sources}]})).ok)
   await s.transactPublication(draft,async()=>{})
   assert.deepEqual(s.plan('defer',undefined,defaults).pending.map(c=>c.changeId),[changeId])
-  const next=issue(story('date',{eventId,title:'发售日确定',link:{id:'price',label:'前情'},changeId:'not-a-receipt'}),db.now+1)
+  const next=issue(story('date',{eventId,title:'发售日确定',link:{id:'price',label:'前情'},changeIds:['not-a-receipt']}),db.now+1)
   await assert.rejects(s.transactPublication(next,async()=>{}),/changeId/)
-  next.stories[0].changeId=changeId
+  next.stories[0].changeIds=[changeId]
   await s.transactPublication(next,async()=>{})
   assert.equal(s.plan('next',undefined,defaults).pending.length,0)
   assert.equal(s.snapshot().events[0].checks[1].reportedStoryId,'date')
@@ -352,7 +354,8 @@ test('发布后事件索引写入中断，重启按已刊事实幂等修复，�
   const {id:eventId,follows}=await add(s,'草案')
   s.plan('run',undefined,defaults)
   const {changeId}=await s.check('run',{eventId,results:[{conditionIds:[follows[0].id],kind:'met',summary:'已定稿',sources}]})
-  const pub=issue(story('published',{eventId,changeId}))
+  assert(changeId)
+  const pub=issue(story('published',{eventId,changeIds:[changeId]}))
   db.offline(true)
   let saved=false
   await s.transactPublication(pub,async()=>{saved=true})
@@ -490,7 +493,7 @@ test('同事件同期分稿逐篇认领进展，跨稿重复整批拒绝，重�
     conditionIds:[conditionId],kind:'met',summary:['公布售价','公布发售日','确认中文支持'][i],sources,
   }))})
   const [a,b,c]=changes.results!.map(r=>r.changeId!)
-  draft.stories[0].changeId=a
+  draft.stories[0].changeIds=[a]
   draft.stories.push(story('launch',{eventId,changeIds:[b,a]}))
   let writes=0
   const save=async()=>{writes++}
@@ -530,10 +533,9 @@ test('同一事件可只刊部分进展，其余保留；重启、再核与补�
   assert(changes.ok)
   const [a,b,c]=changes.results!.map(r=>r.changeId!)
   assert.deepEqual(s.plan('after',undefined,defaults).pending.map(c=>c.changeId),[a,b,c])
-  for(const changeIds of [[a,a],[a,'fake'],[]]) {
+  for(const changeIds of [[a,a],[a,'fake'],[],Array.from({length:9},(_,i)=>String(i))]) {
     assert.throws(()=>s.validate([story('bad',{eventId,changeIds})]),/changeId/)
   }
-  assert.throws(()=>s.validate([story('bad',{eventId,changeId:a,changeIds:[b]})]),/changeId/)
   const first=issue(story('price',{eventId,changeIds:[a]}),db.now)
   await assert.rejects(s.transactPublication(first,async()=>{throw new Error('存稿失败')}),/存稿失败/)
   assert.equal(s.plan('again',undefined,defaults).pending.length,3)

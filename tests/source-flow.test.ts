@@ -509,7 +509,7 @@ test('记忆关闭后主编仍能凭已分配的待刊变化回查历史证据�
   await assert.rejects(b.research({...request,changeId:'fake'}))
   assert.deepEqual(await b.research(request),{historical:true,sources:[href]})
   assert.deepEqual(await b.research(),{status:'unavailable'})
-  const extra={eventId,changeId:change.changeId}
+  const extra={eventId,changeIds:[change.changeId]}
   await assert.rejects(b.publish(extra),/web_fetch/)
   b.web()
   await b.publish(extra)
@@ -545,7 +545,7 @@ test('补核重放逐项去重，重试修订须重取页且只撤回对应核�
   await assert.rejects(b.research(historical),/pending/)
   assert.deepEqual(await b.research({...historical,changeId:batch.results![1].changeId}),{historical:true,sources:[href]})
   assert.deepEqual(f.view().channels[0].insights.map(i=>i.text),['Price table'])
-  await b.publish({eventId,changeId:batch.results![1].changeId,sources:[{href,title:'News',publisher:'Desk'}]})
+  await b.publish({eventId,changeIds:[batch.results![1].changeId],sources:[{href,title:'News',publisher:'Desk'}]})
   await b.finish()
   const view=f.view().channels[0]
   assert.equal(view.observations.length,2)
@@ -570,7 +570,7 @@ test('本地成员先后带回材料，主编可先报未核实，按新证据�
   a.memberFetch()
   const increased=await submit([{conditionIds:[price],kind:'progress',summary:'Offer increased',sources:[{href}]}])
   assert(increased.changeId)
-  await a.publish({eventId,changeId:increased.changeId})
+  await a.publish({eventId,changeIds:[increased.changeId]})
   await assert.rejects(submit([{...decision,replaces:approved.checkId}]),/主编/)
   await a.finish()
   assert.deepEqual(f.events.plan('next',undefined,fields).pending.map(c=>c.changeId),[approved.changeId])

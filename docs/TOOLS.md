@@ -159,7 +159,6 @@ type DraftStory = {
   previousId?: string
   correction?: string
   eventId?: string
-  changeId?: string
   changeIds?: string[]
 }
 ```
@@ -172,7 +171,7 @@ type DraftStory = {
 | `linkIn`、`note` | 可选的逐条阅读过渡语、展开附注，分别至多 100、300 字符。 |
 | `sources` | 每篇 1–4 个不同页面，`publisher` 为引用页发布者，`title` 为引用页标题，分别至多 100、300 字符。每项必须有 `href`。仅标题或被阻挡须标 `restricted: true`。每篇至少一个非受限来源，每个非受限地址都须有本次尝试中主编或本地成员成功取页的终址记录。 |
 | `previousId`、`correction` | 续报指向已刊报道。更正说明至多 300 字符，须提供前情。 |
-| `eventId`、`changeId`、`changeIds` | 已有事件 ID 和本篇实际报道的待刊进展。认领进展须给事件 ID，且和前情归属一致。单 ID 与 1–8 个不重复的 ID 列表互斥，整期不能重复认领。独立进展可只关联事件。 |
+| `eventId`、`changeIds` | 已有事件 ID 和本篇实际报道的待刊进展。认领进展须给事件 ID，且和前情归属一致。将分派或核查回执中的 1–8 个 `changeId` 填入同一个数组，整期不能重复认领。独立进展可只关联事件。 |
 
 **回执**
 

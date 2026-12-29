@@ -64,10 +64,6 @@ function index(state:EventSnapshot) {
   return {events,stories}
 }
 
-function changes(story:Story) {
-  return story.changeIds ?? (story.changeId ? [story.changeId] : [])
-}
-
 function append(state:EventSnapshot,issues:Published[]) {
   const {events,stories}=index(state)
   const modified=new Set<NewsEvent>()
@@ -87,7 +83,7 @@ function append(state:EventSnapshot,issues:Published[]) {
         publishedAt:issue.publishedAt,...(previousId && {previousId}),...(story.correction && {correction:story.correction})})
       stories.set(story.id,event)
       modified.add(event)
-      for (const changeId of changes(story)) {
+      for (const changeId of story.changeIds ?? []) {
         const check=event.checks.find(c=>c.id===changeId)
         if (!check?.pending) continue
         check.pending=false
@@ -218,11 +214,12 @@ export class EventService {
       }
       if (event?.stories.length && !previous) throw new Error('此事件有已刊报道，请提供真实的 previousId。')
       if (story.correction && !previous) throw new Error('更正需要回链原报道。')
-      const ids=changes(story)
-      if (story.changeIds && (story.changeId!==undefined || !ids.length || ids.length>maxStoryChanges || new Set(ids).size!==ids.length)) {
-        throw new Error('请使用 changeId 或不重复的 changeIds，不能同时填写。')
+      const ids=story.changeIds
+      if (!ids) continue
+      if (!ids.length || ids.length>maxStoryChanges || new Set(ids).size!==ids.length) {
+        throw new Error('changeIds 必须包含 1–'+maxStoryChanges+' 个不重复的待刊进展 ID。')
       }
-      if (ids.length && !story.eventId) throw new Error('关联待刊进展时必须提供 eventId。')
+      if (!story.eventId) throw new Error('关联待刊进展时必须提供 eventId。')
       for (const changeId of ids) {
         if (claimed.has(changeId)) throw new Error('同一 changeId 只能关联本期的一篇报道，请核对待刊进展。')
         const change=event?.checks.find(c=>c.id===changeId)

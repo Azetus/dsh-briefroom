@@ -313,7 +313,7 @@ export class Newsroom {
       }
     }
     const save=()=>this.storage.issues.put(runId,record)
-    if (!this.events && record.stories.some(s=>s.changeId || s.changeIds || (s.eventId && s.eventId!==s.id && !s.link))) {
+    if (!this.events && record.stories.some(s=>s.changeIds || (s.eventId && s.eventId!==s.id && !s.link))) {
       throw new Error('事件索引暂不可用，无法确认关联。')
     }
     const attempt=this.sourceAttempt

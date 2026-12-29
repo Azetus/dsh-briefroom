@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Exchange, Job, Published } from '../shared.ts'
 import { settingsFieldsSchema } from './settings.ts'
 import { citation } from './source-notes.ts'
+import { maxStoryChanges } from '../events.ts'
 
 const str = z.string()
 const environment = z.object({
@@ -26,7 +27,8 @@ const job = z.object({
 })
 const strings = z.array(str)
 const story = z.object({
-  id: str, eventId: str.optional(), changeId:str.optional(), changeIds:strings.optional(), title: str, intro: str, label: str, topic: str,
+  id: str, eventId: str.optional(), title: str, intro: str, label: str, topic: str,
+  changeIds:strings.min(1).max(maxStoryChanges).refine(ids=>new Set(ids).size===ids.length).optional(),
   chat: z.object({ linkIn: str.optional(), opener: str, follow: str, details: strings }),
   paragraphs: strings, note: str.optional(), cover: z.enum(['moon','chip','marsh','city','books','peaks']),
   questions: z.tuple([str,str]),

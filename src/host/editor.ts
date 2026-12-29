@@ -63,9 +63,8 @@ const storySchema = object({
   previousId:{...string,description:'Link the actual earlier story for a continuation or correction. Omit for first coverage.'},
   correction: { ...bounded(prose.correction), description: 'Identify the earlier error and the evidence for the corrected fact. Omit any unsupported explanation of how the error arose.' },
   eventId:{...string,description:'Use the existing event ID even for an independent development outside the tracked conditions.'},
-  changeId:{...string,description:'If reporting a pending update, supply its changeId together with eventId. Omit for unrelated news.'},
-  changeIds:{type:'array',items:bounded(256,'Pending changeId for this event.'),minItems:1,maxItems:maxStoryChanges,uniqueItems:true,
-    description:'List only the pending updates covered here, each at most once across the issue. Use instead of changeId.'},
+  changeIds:{type:'array',items:bounded(256,'Pending changeId from briefroom_check or the assignment.'),minItems:1,maxItems:maxStoryChanges,uniqueItems:true,
+    description:'With eventId, list only the pending updates covered here. Claim each at most once per issue. Omit for independent news.'},
 }, ['topic', 'label', 'title', 'intro', 'details', 'questions', 'sources'])
 // Tool schemas are shared by all sessions. Execution applies the narrower
 // snapshot of this particular issue, even if its settings have since changed.
@@ -170,16 +169,15 @@ function issueFrom(draft: Record<string, unknown>, runId: string, history: Publi
     }
     if (entry.correction !== undefined && !previous) throw new Error(`${key}.correction 需提供前情 previousId。`)
     const eventId=optionalText(entry.eventId,key+'.eventId',256)
-    const changeId=optionalText(entry.changeId,key+'.changeId',256)
     const changeIds=entry.changeIds===undefined ? undefined : list(entry.changeIds,key+'.changeIds',1,maxStoryChanges)
       .map((value,index)=>text(value,key+'.changeIds['+index+']',256))
-    if (changeIds && (changeId || new Set(changeIds).size!==changeIds.length)) throw new Error('请选择 changeId 或不重复的 changeIds。')
-    if ((changeId || changeIds) && !eventId) throw new Error('关联待刊进展时必须提供 eventId。')
+    if (changeIds && new Set(changeIds).size!==changeIds.length) throw new Error(key+'.changeIds 不能重复。')
+    if (changeIds && !eventId) throw new Error(key+'.changeIds 关联待刊进展时必须提供 eventId。')
     if (eventId && !api.eventFor) throw new Error('事件服务不可用。')
     const prior=previous && (api.eventFor?.(previous.id) ?? previous.eventId ?? previous.id)
     if (prior && eventId && prior!==eventId) throw new Error('事件与前情不一致，请重新核对。')
     return {
-      id,eventId:eventId ?? prior ?? id,...(changeId?{changeId}:{}),...(changeIds && {changeIds}),title,intro,
+      id,eventId:eventId ?? prior ?? id,...(changeIds && {changeIds}),title,intro,
       topic: text(entry.topic, key + '.topic', prose.topic), label: text(entry.label, key + '.label', prose.label),
       chat: { ...(linkIn ? { linkIn } : {}), opener: title, follow: intro, details },
       paragraphs: details, ...(note ? { note } : {}), cover: 'city',
@@ -354,7 +352,7 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
   tools.register({
     host:'independent', name: 'briefroom_publish',
     output:toolOutput((_,value)=>'Published issue (issueId '+JSON.stringify(value.issueId)+').'+(value.notice?' '+value.notice:'')), parameters: publishSchema,
-    description: 'Lead editor only. Submit the complete issue once in the required language, scope, length and style. Each story needs 1–3 details, 2 questions and 1–4 sources. Include a supporting public page. Each unrestricted sources[].href needs a successful web_fetch receipt from this attempt. Put eventId, previousId and any changeId or changeIds inside the applicable stories[] item. Claim each pending update at most once.',
+    description: 'Lead editor only. Submit the complete issue once in the required language, scope, length and style. Each story needs 1–3 details, 2 questions and 1–4 sources. Include a supporting public page. Each unrestricted sources[].href needs a successful web_fetch receipt from this attempt. Put eventId, previousId and changeIds inside the applicable stories[] item. Claim each pending update at most once.',
     async execute(args, { signal, agent }) {
       signal.throwIfAborted()
       const sessionId = agent.session.id

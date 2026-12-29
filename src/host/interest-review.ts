@@ -121,7 +121,7 @@ export class InterestReview {
     }
     const all=new Map(context.data.signals.map(s=>[s.id,s]))
     const rowsOnPage=page.map(s=>{
-      const {eventId,changeId,changeIds,title,sources}=stories.get(s.storyId)!.story
+      const {eventId,changeIds,title,sources}=stories.get(s.storyId)!.story
       const links=sources.flatMap(v=>!v.restricted && v.href?[v.href.split('#')[0]]:[])
       const linked=used.get(s.id)
       const fresh=s.reviewedAt===undefined
@@ -141,7 +141,7 @@ export class InterestReview {
           i.refs.some(id=>all.get(id)?.storyId===s.storyId)).map(i=>i.id)}),
         ...(fresh && linked && {pending:true}),
         ...(eventId && tracked.includes(eventId) && {eventHasFollows:true}),
-        context:changeId || changeIds?.length?'tracked':s.context ?? 'unknown'}
+        context:changeIds?.length?'tracked':s.context ?? 'unknown'}
     })
     const evidence=rowsOnPage.filter((s,n)=>!s.interestId && page[n].reviewedAt===undefined)
     const history=rowsOnPage.filter((s,n)=>s.interestId || page[n].reviewedAt!==undefined)

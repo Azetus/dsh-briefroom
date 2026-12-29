@@ -128,7 +128,7 @@ test('失败、确定、补证再撤回按原始退避重算一次，保存完�
   assert.equal(event.follows[0].unchangedCount,2)
   assert.equal(event.follows[0].nextAt,clock.now+3*day)
   assert(!trackingPrompt(open().plan('r',undefined,defaults)).includes(first.summary))
-  const story={...issues[0].stories[0],eventId,changeId:b.changeId}
+  const story={...issues[0].stories[0],eventId,changeIds:[b.changeId]}
   assert.throws(()=>reloaded.validate([story]),/待刊/)
   const latest=(await reloaded.action({action:'get',eventId})).event!.follows[0]
   assert.equal(latest.latestCheck?.id,c.checkId)
