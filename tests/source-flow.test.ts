@@ -36,7 +36,7 @@ function table<T>():Table<T> {
 // Exercise the production session adapter and editorial tools. Only the host,
 // workspace allocation and storage media are simulated. A turn is held open
 // until the test has finished delivering its native tool events.
-async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
+async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo',listen=false) {
   const memory=new FixtureTable(),store=await memory.open()
   const storage:Storage={jobs:table(),issues:table(),exchanges:table()}
   const bus=new EventEmitter()
@@ -61,7 +61,9 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
   function claim(sessionId:string,text:string,source:object) {
     prompt=text
     rootId=sessionId
-    bus.emit('agent/inbox/claimed',{agent:agents.get(sessionId),message:{source,id:'wake'},turn})
+    const input={agent:agents.get(sessionId),message:{source,id:'wake'},turn}
+    bus.emit('agent/inbox/inserted',input)
+    bus.emit('agent/inbox/claimed',input)
     admitted()
   }
   const llm={
@@ -91,6 +93,8 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
     },
   } as unknown as Context
   const sessions=new BriefroomSessions(ctx)
+  if(listen) t.after(sessions.notices.listen(ctx))
+  const persistent=bus.eventNames()
   sessions.binding=async()=>'ready'
   sessions.ensure=async existing=>existing ?? create().id
   const room=new Newsroom(storage,sessions,editorPrompt,()=>({version:0,global:{...fields,team:delegation==='team'},slots:[]}))
@@ -151,7 +155,7 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo') {
       release()
       await setImmediate()
       assert.equal(room.snapshot().edition!.status,status,room.snapshot().edition!.error)
-      assert.deepEqual(bus.eventNames(),[])
+      assert.deepEqual(bus.eventNames(),persistent)
     }
     return {prompt,runId,attempt:job.attemptId,session:session.id,web,memberFetch,finish,
       publish:(extra:object={})=>call('publish',{runId,stories:[{...story,...extra}]},session.id),
@@ -388,6 +392,20 @@ test('本地成员和团队查得的线索对主编有效，同一报道多次�
     assert.equal(refs.length,1)
     assert.equal(refs[0].candidates.length,visits.length)
   }
+})
+
+test('重试连点中仅最先通过核对的请求可以占用原主编，后者不能改写准入 ID',async t=>{
+  const f=await setup(t,'team',true)
+  const a=await f.start()
+  await a.finish('failed')
+  const retry=f.start('retry')
+  await assert.rejects(f.room.retry(a.attempt!),/状态已更新/)
+  const b=await retry
+  assert.equal(b.session,a.session)
+  assert.equal(f.room.current(b.session),a.runId)
+  b.web()
+  await b.publish()
+  await b.finish()
 })
 
 test('委派完成后可沿用空闲主编，重试保留要求、单独授权和重新取页',async t=>{

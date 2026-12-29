@@ -158,6 +158,24 @@ test('采编观察拒绝重试前的会话历史、跨轮次或步骤、外部�
   assert.deepEqual(f.observations,[])
 })
 
+test('原会话同名工具的旧回执不能覆盖或消费新尝试的取页',async()=>{
+  const f=fixture()
+  f.root.session.seq=50
+  await f.run(()=>{
+    f.begin(f.root)
+    const current=pair(f,f.root,60,'same')
+    current.call()
+    pair(f,f.root,22,'same').result()
+    f.bus.emit('session/event',f.root.session,{type:'tool/result',seq:61,sourceEventSeqs:[22],
+      data:{turn:1,step:1,message:{toolCallId:'same'},meta:{url:'https://old.test/',statusCode:200}}})
+    assert.deepEqual(f.receipts(),[])
+    current.result()
+    f.end(f.root)
+  })
+  assert.deepEqual(f.receipts(),['https://source.test/story'])
+  assert.equal(f.observations.length,1)
+})
+
 test('来源观察失败或缺少采集锚点仍保留原有引用校验和进度',async()=>{
   const f=fixture()
   let calls=0

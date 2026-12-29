@@ -398,12 +398,14 @@ export class Newsroom {
       if(old?.checkpoint && prior.sessionId && prior.environment && valid() &&
         await this.sessions.canResume(prior.sessionId,old,prior.environment).catch(()=>false) && valid()) {
         control.resume={checkpoint:old.checkpoint,privateContextValid:valid}
-        old.retryRequest=control.attemptId
         sessionId=prior.sessionId
       }
     }
     if(this.closed || this.edition!==prior || this.newerDelivery?.(prior) || active(prior) || this.publishing.has(prior.id) ||
       this.issues.some(i=>i.runId===prior.id)) throw new Error('采编状态已更新，请查看最近一期。')
+    // Only the winner of concurrent admission checks can reserve the native
+    // request id. A losing click must not make the winner look like a takeover.
+    if(old && control.resume) old.retryRequest=control.attemptId
     const configuration=structuredClone(prior.configuration ?? this.configuration())
     if(prior.environment) {
       const {provider,model,effort}=prior.environment

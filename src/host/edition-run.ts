@@ -41,7 +41,7 @@ interface Host {
 class Participant {
   readonly agent:Agent | undefined
   readonly runId:string
-  readonly calls=new Map<string,{step:number;name:string;source?:SourceCall}>()
+  readonly calls=new Map<string,{step:number;name:string;seq?:number;source?:SourceCall}>()
   readonly approvals=new Set<string>()
   turn?:number
 
@@ -227,13 +227,17 @@ export async function runEdition(
             if (seq<(nextCall.get(session.id) ?? 0)) return
             nextCall.set(session.id,seq+1)
           }
-          member.calls.set(data.callId,{step:data.step,name:data.name,source:observe && sourceCall(event)})
+          member.calls.set(data.callId,{step:data.step,name:data.name,seq,source:observe && sourceCall(event)})
           break
         }
         case 'tool/result': {
           const key=data.message?.toolCallId
           const call=member.calls.get(key)
           if (!call || data.turn!==member.turn || data.step!==call.step) return
+          // A replayed result must neither satisfy a fresh citation nor
+          // consume the live call, even if DSH reused its tool call id.
+          if(call.seq!==undefined && ((event.seq!==undefined && event.seq<=call.seq) ||
+            (event.sourceEventSeqs?.length && !event.sourceEventSeqs.includes(call.seq)))) return
           member.calls.delete(key)
           if (observe && call.source) {
             const record=sourceResult(call.source,event,{
