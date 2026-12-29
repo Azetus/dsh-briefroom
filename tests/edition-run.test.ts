@@ -345,6 +345,23 @@ test('成员等待无响应也能停止，只中断本次仍在运行的成员',
 
 const minute=60_000
 
+test('已出刊后停止收尾，不取消接管会话的用户或已经重新激活的成员',async()=>{
+  const control=new EditionControl('issue','request')
+  const f=fixture(false,control)
+  await assert.rejects(f.run(()=>{
+    f.begin(f.root)
+    f.start()
+    f.start('still-working')
+    control.end('published')
+    f.end(f.root)
+    f.begin(f.root,2,{kind:'user',rpcId:'reader'})
+    f.start('writer','new')
+    f.stop.abort()
+  }),{name:'AbortError'})
+  assert.equal(control.outcome,'published')
+  assert.deepEqual(f.cancelled,['still-working'])
+})
+
 test('领取前不计时，主编等待成员也只提醒一次，仍可手动停止并清理未读提示',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout']})
   const control=new EditionControl('issue','request')

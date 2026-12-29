@@ -313,6 +313,31 @@ test('两期分配不同采编，按期续问，重启后可继续访问旧编�
   assert.equal(titles.length,4)
 })
 
+test('准备时取消，迟到的启动写入或写入失败不能接管下一期',async()=>{
+  for(const failed of [false,true]) {
+    const {room,store,sent,ready,finish}=fixture()
+    const gate=deferred<void>()
+    const original=store.jobs.put.bind(store.jobs)
+    store.jobs.put=async(key,job)=>{
+      if(job.id==='old' && job.status==='starting') return gate.promise
+      await original(key,job)
+    }
+    const first=room.generate('old')
+    await room.cancel('old')
+    await room.generate('new')
+    await ready
+    if(failed) {
+      gate.reject(new Error('write failed'))
+      await assert.rejects(first,/write failed/)
+    } else {gate.resolve();await first}
+    await new Promise<void>(resolve=>setImmediate(resolve))
+    assert.equal(sent.length,1)
+    assert.equal(room.current(sent[0]),'new')
+    finish('')
+    await room.close()
+  }
+})
+
 test('重启后无法验证旧主编，显式重试换会话和 DSH 请求号，重新核实后只刊出一份',async()=>{
   const store = storage()
   const id = randomUUID()

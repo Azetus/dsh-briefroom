@@ -59,6 +59,18 @@ test('取消时未打开步骤将已领提示退回 nextTurn，只移除本次�
   assert.deepEqual(removed,['ours'])
 })
 
+test('恢复准备期间权限变化使旧上下文失效，正式恢复请求不算接管',()=>{
+  const f=fixture()
+  f.control.end('failed')
+  f.control.retryRequest='new'
+  f.bus.emit('agent/inbox/inserted',{agent:f.agent,message:{id:'own',source:{kind:'user',rpcId:'new'}}})
+  assert.equal(f.control.takeover,false)
+  f.bus.emit('session/event',f.agent.session,{type:'approval/policy'})
+  assert.equal(f.control.changed,true)
+  f.bus.emit('agent/inbox/inserted',{agent:f.agent,message:{id:'other',source:{kind:'user',rpcId:'reader'}}})
+  assert.equal(f.control.takeover,true)
+})
+
 test('其他输入、宿主决策及后续步骤保留，已失败、已刊、已让位只附加本次状态',async()=>{
   for(const kind of ['user','retry','schedule','agent-message','extension']) {
     const f=fixture()

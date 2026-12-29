@@ -17,6 +17,7 @@ export interface Editor {
 }
 
 type Outcome='failed'|'stopped'|'published'|'replaced'
+export const routeEvents=new Set(['permission/preset','sandbox/mode','approval/policy','agent-preset/selected','model/selection'])
 
 // A publication can span several attempts. Native turns, model requests and
 // member activations can all change within one attempt.
@@ -39,6 +40,7 @@ export class EditionControl {
   remind?:()=>void
   withdraw?:()=>void
   resume?:{checkpoint:NonNullable<EditionControl['checkpoint']>;privateContextValid:()=>boolean}
+  retryRequest?:string
   recovery?:string
   memory?:number
   sources?:number
@@ -64,6 +66,7 @@ export function contextMessage(text:string) {
 type Decision={kind:'enter';messages:Input[]}|{kind:'reject'}
 interface Host {
   agents:{get(id:string):Editor|undefined}
+  on(name:'session/event',fn:(session:Editor['session'],event:{type:string})=>void):()=>void
   on(name:'agent/pre-step',fn:(step:{agent:Editor;messages:Input[];step:number},next:()=>Promise<Decision>)=>Promise<Decision>):()=>void
   on(name:'agent/inbox/inserted',fn:(item:{agent:Editor;message:Input})=>void):()=>void
   on(name:'subagent/start',fn:(item:{parentSessionId:string;id:string;runId:string})=>void):()=>void
@@ -92,6 +95,12 @@ export class EditionNotices {
   listen(ctx:Context) {
     const host=ctx as unknown as Host
     const off=[
+      host.on('session/event',(session,event)=>{
+        if(!routeEvents.has(event.type)) return
+        const root=host.agents.get(session.id)
+        const control=root?.session===session && this.roots.get(root)
+        if(control) control.changed=true
+      }),
       host.on('agent/inbox/inserted',({agent,message})=>{
         const control=this.roots.get(agent)
         // An abort between claim and step/start returns input to nextTurn.
@@ -99,8 +108,14 @@ export class EditionNotices {
           try {agent.inbox.remove(message.id)} catch { /* Detached during the return. */ }
           return
         }
-        if(control?.recognizes(message)) control.reports.add(message.id)
-        else if(control?.outcome && message.source.kind!=='briefroom-context') control.takeover=true
+        if(!control) return
+        if(control.recognizes(message)) {
+          control.reports.add(message.id)
+          if(message.source.kind==='subagent-settled') control.members.delete(message.source.senderSessionId!)
+        } else if(control.outcome && message.source.kind!=='briefroom-context' &&
+          !(control.retryRequest && message.source.kind==='user' && control.retryRequest===message.source.rpcId)) {
+          control.takeover=true
+        }
       }),
       host.on('subagent/start',({parentSessionId,id,runId})=>{
         const parent=host.agents.get(parentSessionId)
@@ -129,7 +144,7 @@ export class EditionNotices {
           void agent.whenIdle().then(()=>{
             if(host.agents.get(agent.id)!==agent || agent.status!=='idle') return
             if(agent.inbox.nextTurn.length || agent.inbox.nextStep?.some(m=>
-              ['user','retry','schedule','webhook','agent-message','subagent-settled'].includes(m.source.kind))) agent.wake?.()
+              ['user','user-question-reply','retry','schedule','webhook','agent-message','subagent-settled'].includes(m.source.kind))) agent.wake?.()
           }).catch(()=>{})
           return {kind:'reject'}
         }

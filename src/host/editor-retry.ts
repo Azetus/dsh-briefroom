@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Editor } from './edition-control.ts'
+import { routeEvents, type Editor } from './edition-control.ts'
 
 interface Request {
   agent:Editor
@@ -38,7 +38,7 @@ export function editorRetry(ctx:Context,root:Editor,stop:AbortSignal,authorized:
   let exhausted:string|undefined
   const events=host.on('session/event',(session,{type,data})=>{
     if(session!==root.session) return
-    if(['permission/preset','sandbox/mode','approval/policy','agent-preset/selected','model/selection'].includes(type)) lifetime.abort()
+    if(routeEvents.has(type)) lifetime.abort()
     if(type==='llm/retry' && data.retry>=5) exhausted=data.turn+'/'+data.step
   })
   const finish=host.on('agent/request-finish',async(request,next)=>{

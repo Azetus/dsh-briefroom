@@ -392,6 +392,7 @@ export class Newsroom {
       if(old?.checkpoint && prior.sessionId && prior.environment && valid() &&
         await this.sessions.canResume(prior.sessionId,old,prior.environment).catch(()=>false) && valid()) {
         control.resume={checkpoint:old.checkpoint,privateContextValid:valid}
+        old.retryRequest=control.attemptId
         sessionId=prior.sessionId
       }
     }
@@ -479,7 +480,11 @@ export class Newsroom {
     this.interestReview=this.library?.beginReview(attemptId)
     this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId,this.hasEvidence,id=>this.eventFor(id))
     try { await this.save(job) }
-    catch (error) { this.edition = previous; this.control=priorControl; throw error }
+    catch (error) {
+      if(this.edition===job && active(job)) {this.edition=previous;this.control=priorControl}
+      throw error
+    }
+    if(this.edition!==job || !active(job) || this.closed) return job.id
     const now = new Date(job.startedAt)
     const stamp=now.toLocaleString(writingLanguage(ui),{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
     this.launch(job, ['Briefroom',writing[writingLanguage(ui)]['plugin.editor'],configuration.slotName,stamp].filter(Boolean).join(' · '),

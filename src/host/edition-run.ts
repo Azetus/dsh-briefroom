@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { SessionProgress } from './sessions.ts'
-import type { Editor as Agent, Input, EditionControl, EditionNotices } from './edition-control.ts'
+import { routeEvents, type Editor as Agent, type Input, type EditionControl, type EditionNotices } from './edition-control.ts'
 import { editorRetry } from './editor-retry.ts'
 import { editorReminder } from './edition-reminder.ts'
 import {
@@ -134,9 +134,19 @@ export async function runEdition(
   }
 
   function checkInput(input:Input,turn?:number) {
-    if (stop.aborted || control?.outcome) return
+    if (stop.aborted) return
     const {kind,senderSessionId}=input.source
     const own=ownInput(input)
+    if(control?.outcome) {
+      if(!own && ['user','retry','schedule','webhook'].includes(kind)) control.takeover=true
+      return
+    }
+    if(own && control?.resume && (control.changed || !control.resume.privateContextValid())) {
+      retract()
+      if(turn!==undefined) editor.beginTurn(turn)
+      failure.abort(new Error('采编会话未就绪，请稍后重试。'))
+      return
+    }
     const report=kind==='agent-message' || kind==='subagent-settled'
     if (!own && !report && !['user','retry','schedule','webhook'].includes(kind)) return
     if (!own && !(report && claimed && senderSessionId && members.has(senderSessionId))) {
@@ -167,6 +177,7 @@ export async function runEdition(
       if (agent===root) checkInput(message,turn)
     }),
     host.on('subagent/start',({parentSessionId,id,runId,local})=>{
+      if(control?.outcome && id!==sessionId && participants.get(id)?.runId!==runId) participants.delete(id)
       if (!tree || stop.aborted || control?.outcome || !claimed || id===sessionId) return
       // A local descendant can resume without restoring its direct creator.
       if (!participants.has(parentSessionId) && !(local && members.has(parentSessionId))) return
@@ -191,12 +202,17 @@ export async function runEdition(
       reportActivity()
     }),
     host.on('session/event',(session,event)=>{
-      if(control && session===root.session && ['permission/preset','sandbox/mode','approval/policy',
-        'agent-preset/selected','model/selection'].includes(event.type)) control.changed=true
-      if (!claimed || stop.aborted || control?.outcome) return
+      if(control && session===root.session && routeEvents.has(event.type)) control.changed=true
+      if (!claimed || stop.aborted) return
       const member=participants.get(session.id)
       if (!member || member.agent?.session!==session) return
       const {type,data}=event
+      if(control?.outcome) {
+        // A published issue can still have members winding down. Never carry
+        // the old turn into an ordinary user conversation on the same root.
+        if(type==='turn/end' && member.turn===data.turn) member.endTurn()
+        return
+      }
       if (type==='turn/start') {
         // Only the matching inbox claim can open another editor turn.
         if (member!==editor) member.beginTurn(data.turn)
@@ -264,7 +280,7 @@ export async function runEdition(
     }
     // DSH's interrupt preserves unrelated turns. Draining the tree would
     // permanently disable delegation on this editor, even after a retry.
-    if (!foreign && editor.turn!==undefined && host.agents.get(sessionId)===root) {
+    if (!foreign && !control?.takeover && editor.turn!==undefined && host.agents.get(sessionId)===root) {
       try { host.sessionController.cancel({sessionId}) } catch { /* Detached during cancellation. */ }
       // An abort before pre-step commits can return the claim asynchronously.
       void root.whenIdle().then(retract).catch(()=>{})
