@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CalendarClock, ChevronLeft, ChevronRight, Play, Plus, Trash2 } from 'lucide-react'
-import { resolveSettings } from '../settings.ts'
+import { canDetach, resolveSettings } from '../settings.ts'
 import type { SettingsData, SettingsDocument, SettingsSlot } from '../settings.ts'
 import type { ScheduleAction } from './use-settings.ts'
 
@@ -55,7 +55,8 @@ function Progress({slot,service}:{slot:SettingsSlot;service:Scheduling}) {
   }
   return <div className="brs-progress">
     {service.available && (schedule.problem || schedule.missing
-      ? <p>{schedule.problem ? message(schedule.problem) : t('settings.missing')} {t('settings.detachHint')}</p>
+      ? <p>{schedule.problem ? message(schedule.problem) : t('settings.missing')}
+        {canDetach(schedule) && <> {!schedule.missing && t('settings.nativeRetained',{id:schedule.id})} {t('settings.detachHint')}</>}</p>
       : schedule.enabled && schedule.nextAt && <small>{t('settings.next',{time:when(schedule.nextAt)})}</small>)}
     {schedule.deliveryError && <p>{message(schedule.deliveryError)}</p>}
     {!delivery && schedule.lastAt && <small>{t('settings.last',{time:when(schedule.lastAt)})}</small>}
@@ -110,7 +111,7 @@ export function Slots({doc,homeZone,change,open,...service}:Props) {
       <p>{t('settings.emptyHint')}</p>
       {add}
     </div> : <>
-      {doc.slots.some(s=>s.schedule?.enabled) && <p className="brs-note">
+      {service.available && doc.slots.some(s=>s.schedule?.enabled && !s.schedule.problem) && <p className="brs-note">
         {t('settings.pauseHint')}
       </p>}
       {doc.slots.map(s=>{
@@ -141,8 +142,8 @@ export function Slots({doc,homeZone,change,open,...service}:Props) {
   }
   const back = () => {setEdit('');setDeleting(undefined)}
   const bound=current.schedule
-  const blocked=!!bound && (!service.available || service.locked)
   const detached=bound?.missing || bound?.problem
+  const blocked=!!bound && (!service.available || service.locked || (!!detached && !canDetach(bound)))
   function remove(action:'delete'|'unlink') {
     if (bound) {
       service.command(action,edit)

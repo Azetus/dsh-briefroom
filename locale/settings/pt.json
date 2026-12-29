@@ -151,6 +151,7 @@
   "settings.enabled": "Ativado",
   "settings.missing": "Esta tarefa não existe mais no DSH.",
   "settings.detachHint": "Desvincule em Editar horário para manter o rascunho.",
+  "settings.nativeRetained": "Confira a tarefa {id} que permanece no DSH.",
   "settings.next": "Próximo resumo: {time}",
   "settings.last": "Último envio: {time}. Sem confirmação. Confira a conversa no DSH.",
   "settings.unconfirmed": "Envio não confirmado",

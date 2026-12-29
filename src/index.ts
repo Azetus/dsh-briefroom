@@ -51,6 +51,7 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
   if (settings) ctx.effect(()=>{
     const off=registerScheduleGate(ctx,{
       identify:id=>settings.read().slots.find(s=>s.schedule?.id===id)?.id,
+      workspaceId:id=>settings.read().slots.find(s=>s.schedule?.id===id)?.schedule?.workspaceId,
       async accept(d,signal) { return (await startup)?.accept(d,signal) },
       isCurrent:d=>!!queue?.isCurrent(d),
       fail(d,reason) { void startup.then(queue=>queue?.fail(d,reason)) },

@@ -151,6 +151,7 @@
   "settings.enabled": "Aktiv",
   "settings.missing": "Aufgabe in DSH nicht mehr vorhanden.",
   "settings.detachHint": "Beim Bearbeiten die Verknüpfung lösen und den Entwurf behalten.",
+  "settings.nativeRetained": "Prüfe die verbleibende Aufgabe {id} in DSH.",
   "settings.next": "Nächstes Briefing: {time}",
   "settings.last": "Letzte Zustellung: {time}. Keine Bestätigung. DSH-Chat prüfen.",
   "settings.unconfirmed": "Zustellung unbestätigt",

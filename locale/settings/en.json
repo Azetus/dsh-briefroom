@@ -151,6 +151,7 @@
   "settings.enabled": "Enabled",
   "settings.missing": "This task no longer exists in DSH.",
   "settings.detachHint": "Unlink it under Edit schedule to keep a draft.",
+  "settings.nativeRetained": "Check the remaining task {id} in DSH.",
   "settings.next": "Next briefing: {time}",
   "settings.last": "Last delivery: {time}. No confirmation yet. Check the DSH chat.",
   "settings.unconfirmed": "Delivery unconfirmed",

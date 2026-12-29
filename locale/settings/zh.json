@@ -151,6 +151,7 @@
   "settings.enabled": "已启用",
   "settings.missing": "DSH 中已没有这个任务。",
   "settings.detachHint": "可在编辑时段中解除关联，保留草稿。",
+  "settings.nativeRetained": "请在 DSH 中单独核对保留的任务 {id}。",
   "settings.next": "下次采编 {time}",
   "settings.last": "上次投递 {time} · 暂无采编回执，请核对原生会话",
   "settings.unconfirmed": "投递待核实",

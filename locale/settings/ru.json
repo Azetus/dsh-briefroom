@@ -151,6 +151,7 @@
   "settings.enabled": "Включено",
   "settings.missing": "В DSH больше нет этой задачи.",
   "settings.detachHint": "Отвяжите задачу при правке расписания, чтобы сохранить черновик.",
+  "settings.nativeRetained": "Проверьте оставшуюся задачу {id} в DSH.",
   "settings.next": "Следующая сводка: {time}",
   "settings.last": "Последняя доставка: {time}. Нет подтверждения. Проверьте чат DSH.",
   "settings.unconfirmed": "Доставка не подтверждена",

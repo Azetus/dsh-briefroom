@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { resolveSettings } from '../settings.ts'
+import { canDetach, resolveSettings } from '../settings.ts'
 import type { SettingsCatalog, SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
 import { SettingsError, settingsFieldsSchema, settingsSlotSchema } from './settings.ts'
 import type { SettingsService } from './settings.ts'
@@ -46,17 +46,20 @@ export const settingsActionSchema = z.strictObject({
   }
 })
 
-function summary(doc: SettingsDocument, slot: SettingsSlot) {
+function summary(doc: SettingsDocument, slot: SettingsSlot, available:boolean) {
   const {id,name,time,timeZone,days,schedule} = slot
   const {regions,topics,scope} = resolveSettings(doc.global,slot.overrides)
+  const problem=schedule && !available ? '无法读取 DSH 定时任务，显示上次状态。' : schedule?.problem
   return {
     id,name,time,timeZone,days,regions,topics,scope,
-    state:!schedule ? 'draft' : schedule.missing ? 'missing' : schedule.problem ? 'problem' : schedule.enabled ? 'enabled' : 'paused',
+    state:!schedule ? 'draft' : !available ? 'unreadable' : schedule.failure ??
+      (schedule.missing ? 'missing' : problem ? 'problem' : schedule.enabled ? 'enabled' : 'paused'),
     // DSH validates lossless JSON, including the absence of undefined keys.
     ...(schedule ? {taskId:schedule.id,lastAt:schedule.lastAt ?? null} : {}),
-    ...(schedule?.problem ? {problem:schedule.problem} : {}),
+    ...(problem ? {problem} : {}),
+    ...(schedule?.workspaceId && {workspaceId:schedule.workspaceId}),
     ...(schedule?.deliveryError ? {deliveryError:schedule.deliveryError} : {}),
-    nextAt:schedule?.enabled ? schedule.nextAt ?? null : null,
+    nextAt:!problem && schedule?.enabled ? schedule.nextAt ?? null : null,
   }
 }
 
@@ -88,19 +91,19 @@ function activeFields<T extends Partial<SettingsFields>>(fields:T):T {
   return {...fields,persona:{preset:persona.preset,text:persona.text}}
 }
 
-function readback(doc:SettingsDocument, catalog:SettingsCatalog, slot?:SettingsSlot) {
+function readback(doc:SettingsDocument, catalog:SettingsCatalog, available:boolean, slot?:SettingsSlot) {
   return {
     version:doc.version, target:slot?.id ?? 'global', catalog,
-    ...(slot ? {slot:summary(doc,slot)} : {}),
+    ...(slot ? {slot:summary(doc,slot,available)} : {}),
     fields:activeFields(slot?.overrides ?? doc.global),
     effective:activeFields(resolveSettings(doc.global,slot?.overrides)),
   }
 }
 
-function conflict(doc:SettingsDocument, catalog:SettingsCatalog, target?:string):Result {
+function conflict(doc:SettingsDocument, catalog:SettingsCatalog, available:boolean, target?:string):Result {
   const matches = target && target!=='global' ? find(doc,target) : []
   const current = target && (target==='global' || matches.length===1)
-    ? readback(doc,catalog,matches[0]) : {slots:doc.slots.map(s=>summary(doc,s))}
+    ? readback(doc,catalog,available,matches[0]) : {slots:doc.slots.map(s=>summary(doc,s,available))}
   return {...current,ok:false,status:'conflict',version:doc.version,
     message:'其他位置已更新设置，本次未保存。请核对最新值，涉及同一字段的改动需向读者确认。'}
 }
@@ -142,21 +145,22 @@ export async function settingsAction(
     return {ok:false,status:'invalid',version,message}
   }
   const {action,target,fields,slot,reset} = parsed.data
+  const available=service.available
   const global = target===undefined || target==='global'
   const matches = global ? [] : find(doc,target)
   if (action==='list') return {ok:true,status:'ok',version,
-    slots:(global ? doc.slots : matches).map(s=>summary(doc,s)),catalog}
-  if (action!=='get' && version!==parsed.data.version) return conflict(doc,catalog,target)
+    slots:(global ? doc.slots : matches).map(s=>summary(doc,s,available)),catalog}
+  if (action!=='get' && version!==parsed.data.version) return conflict(doc,catalog,available,target)
   if (!global && !matches.length) return {ok:false,status:'not_found',version,
-    slots:doc.slots.map(s=>summary(doc,s)),message:'未找到此时段，请查询并确认目标。'}
+    slots:doc.slots.map(s=>summary(doc,s,available)),message:'未找到此时段，请查询并确认目标。'}
   if (matches.length>1) return {ok:false,status:'ambiguous',version,
-    matches:matches.map(s=>summary(doc,s)),message:'有重名时段，请向读者核对时间和范围后按 id 操作。'}
+    matches:matches.map(s=>summary(doc,s,available)),message:'有重名时段，请向读者核对时间和范围后按 id 操作。'}
   const current = matches[0]
-  if (action==='get') return {ok:true,status:'ok',...readback(doc,catalog,current)}
+  if (action==='get') return {ok:true,status:'ok',...readback(doc,catalog,available,current)}
   const manage=action==='enable'||action==='pause'||action==='resume'||action==='run'||action==='unlink'||
     (action==='delete' && !!current?.schedule)
   if (!service.available && (manage || (current?.schedule && slot))) {
-    return {ok:false,status:'unavailable',...readback(doc,catalog,current),
+    return {ok:false,status:'unavailable',...readback(doc,catalog,available,current),
       message:'DSH 定时服务不可用。本次未修改出刊时间、启停状态或任务。'}
   }
 
@@ -181,23 +185,25 @@ export async function settingsAction(
   const check = fields && ('model' in fields || 'effort' in fields) ? modelCheck(next,id,catalog) : {}
   if (check.error) return {ok:false,status:'invalid',version,message:check.error,catalog}
   if (!manage && isDeepStrictEqual(doc,next)) {
-    return {ok:true,status:'unchanged',...readback(doc,catalog,current),...(check.warning ? {message:check.warning} : {})}
+    return {ok:true,status:'unchanged',...readback(doc,catalog,available,current),...(check.warning ? {message:check.warning} : {})}
   }
 
   signal.throwIfAborted()
   try {
     const saved = manage ? await service.manage({action,slotId:id,version},signal) : await service.update(next,signal)
+    const prior=current?.schedule
+    const retained=prior && canDetach(prior) && !prior.missing ? '原生任务 '+prior.id+' 仍在 DSH 中，请单独核对。' : ''
     if (action==='delete') return {ok:true,status:'deleted',version:saved.version,target:id,
-      slots:saved.slots.map(s=>summary(saved,s)),message:current?.schedule?.problem ? '已移除本地时段。' : '已删除时段。'}
+      slots:saved.slots.map(s=>summary(saved,s,service.available)),message:prior?.problem ? '已移除本地时段。'+retained : '已删除时段。'}
     const updated = saved.slots.find(s=>s.id===id)
     const message = action==='run' ? '已请求 DSH 立即投递，出刊结果请在简报室查看。'
-      : updated && !updated.schedule ? '已保存时段草稿，可按此时段手动生成，不会自动出刊。'
-      : '设置已保存，从下一次新建采编任务起使用。'
-    return {ok:true,status:'saved',...readback(saved,catalog,updated),message:message+(check.warning ?? '')}
+      : updated && !updated.schedule ? '已保存时段草稿，可按此时段手动生成，不会自动出刊。'+retained
+      : updated?.schedule?.problem ?? '设置已保存，从下一次新建采编任务起使用。'
+    return {ok:true,status:'saved',...readback(saved,catalog,service.available,updated),message:message+(check.warning ?? '')}
   } catch (error) {
     signal.throwIfAborted()
     if (error instanceof SettingsError) {
-      if (error.status===409) return conflict(await service.sync(),catalog,target)
+      if (error.status===409) return conflict(await service.sync(),catalog,service.available,target)
       return {ok:false,status:'invalid',version,message:error.message}
     }
     return {ok:false,status:'failed',version,message:'未能确认保存结果，请先重新查询。'}

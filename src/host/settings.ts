@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
-import { normalizePersona, resolveSettings } from '../settings.ts'
+import { canDetach, normalizePersona, resolveSettings, scheduleFailures } from '../settings.ts'
 import type { SettingsCatalog, SettingsDocument, SettingsFields, SettingsUpdate } from '../settings.ts'
 import type { ScheduleBridge } from './schedule-bridge.ts'
 import type { DeliveryState, SettingsSlot } from '../settings.ts'
@@ -42,6 +42,7 @@ const slot = z.strictObject({
   overrides: fields,
   schedule: z.strictObject({
     id: identifier, enabled: z.boolean(), nextAt: z.iso.datetime({ offset: true }).optional(),
+    workspaceId:identifier.optional(), failure:z.enum(scheduleFailures).optional(),
     updatedAt: z.string().optional(), lastAt: z.string().optional(), lastOccurrence:z.string().optional(), problem: z.string().optional(),
     missing: z.boolean().optional(), deliveryError: z.string().optional(),
   }).optional(),
@@ -183,7 +184,17 @@ export class SettingsService {
       const action=command.action
       if (!prior || !!prior.schedule===(action==='enable')) throw new SettingsError(400,'请核对时段是否已关联原生任务。')
       signal.throwIfAborted()
-      const saved=await bridge.apply(prior,action==='unlink'?'delete':action,signal)
+      // For an intact schedule, keeping the draft also cancels native runs.
+      // A lost or repurposed target is never ours to edit. Transient read
+      // failures do not authorize either kind of removal.
+      let saved:SettingsSlot
+      if (prior.schedule?.problem) {
+        if (!canDetach(prior.schedule) || (action!=='unlink' && action!=='delete')) {
+          throw new SettingsError(400,prior.schedule.problem)
+        }
+        const {schedule:_,...draft}=prior
+        saved=draft
+      } else saved=await bridge.apply(prior,action==='unlink'?'delete':action,signal)
       if (action==='delete') doc.slots.splice(index,1)
       else doc.slots[index]=saved
       doc.version++

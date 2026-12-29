@@ -151,6 +151,7 @@
   "settings.enabled": "有効",
   "settings.missing": "DSH にこのタスクはありません。",
   "settings.detachHint": "配信を編集して連携を解除し、下書きを残せます。",
+  "settings.nativeRetained": "DSH に残っているタスク {id} を確認してください。",
   "settings.next": "次回の作成 {time}",
   "settings.last": "前回の配信 {time}。応答がないため DSH の会話を確認してください。",
   "settings.unconfirmed": "配信未確認",

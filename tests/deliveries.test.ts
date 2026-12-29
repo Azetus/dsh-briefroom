@@ -93,6 +93,44 @@ test('一次投递只使用已有主编会话，发布与阅读分别持久化�
   await restored.close()
 })
 
+test('失联工作区显式重绑后，原回执可查且同一时段按原先的覆盖终点继续采编',async()=>{
+  const store=persistence()
+  const f=await fixture(store)
+  const old=delivery('a',5)
+  await f.accept(old)
+  const first=await f.publish()
+  await f.idle()
+  const disconnect=f.settings.connect({
+    available:true,
+    async inspect(slot) {
+      if (slot.schedule?.id!==old.taskId) return slot
+      return {...slot,schedule:{...slot.schedule,enabled:false,failure:'workspace_missing',problem:'工作区已移除'}}
+    },
+    async apply(slot,action) {
+      assert.equal(action,'enable')
+      return {...slot,schedule:{id:'replacement',enabled:true}}
+    },
+  },f.queue.summary)
+  const lost=await f.settings.sync()
+  assert.equal(f.queue.summary().a.runId,first)
+  const draft=await f.settings.manage({action:'unlink',slotId:'a',version:lost.version})
+  assert.equal(f.queue.identify(old.taskId),undefined)
+  await f.settings.manage({action:'enable',slotId:'a',version:draft.version})
+  assert.equal(f.queue.summary().a,undefined)
+  assert.equal(await f.accept(old),undefined)
+  const next={...delivery('a'),taskId:'replacement'}
+  await f.accept(next)
+  const window=f.room.snapshot().edition?.configuration?.coverage?.[0]
+  assert.equal(window?.taskId,next.taskId)
+  assert.equal(window?.from,old.scheduledAt)
+  const second=await f.publish()
+  await f.idle()
+  disconnect()
+  await f.close()
+  const receipts=Array.from(store.receipts.entries(),([,row])=>[row.taskId,row.runId,row.status])
+  assert.deepEqual(receipts,[[old.taskId,first,'published'],[next.taskId,second,'published']])
+})
+
 test('并发时段排队，按进场时最新设置分别选择，前次取消与迟到交稿不污染下一期',async()=>{
   const f=await fixture()
   const d=delivery('a'), other=delivery('b')

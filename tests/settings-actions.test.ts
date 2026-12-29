@@ -163,7 +163,8 @@ test('未接入调度时明确拒绝启停和变更原生任务，仍可调整�
   }
   assert.equal(service.version,0)
   const edited = await run({action:'update',target:'b',version:0,fields:{team:false}})
-  assert.equal(edited.slot?.state,'paused')
+  assert.equal(edited.slot?.state,'unreadable')
+  assert.equal(edited.slot?.nextAt,null)
   assert.equal(edited.effective?.team,false)
   assert.deepEqual(service.read().slots[1].schedule,bound.schedule)
 })

@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SettingsSlot } from '../settings.ts'
 import { SettingsError } from './settings.ts'
-import { workDirectory } from './sessions.ts'
+import { directoryStatus, unavailableDirectory, type WorkspaceRegistry } from './work-directory.ts'
 
 // Narrow host contract. Keep the optional Schedule plugin out of the browser
 // bundle and allow its service to disappear or reappear with the profile.
@@ -37,9 +37,6 @@ interface Schedule {
   edit(request:Edit, actor:undefined, signal:AbortSignal):
     Promise<ScheduleEntry | Missing | {id:string; code:'schedule_conflict'} | {id:string; deleted:true}>
   run(request:{id:string}, signal:AbortSignal): Promise<ScheduleEntry | Missing | {id:string; code:'schedule_execution_pending'}>
-}
-interface Registry {
-  findByMainDirectory(path:string): Promise<readonly {id:string}[]>
 }
 export type ScheduleAction = 'enable' | 'pause' | 'resume' | 'delete' | 'run' | 'update'
 
@@ -86,7 +83,7 @@ function readback(slot:SettingsSlot, entry:ScheduleEntry): SettingsSlot {
     ...slot, name:entry.title, time:entry.time!.slice(0,5), timeZone:entry.timeZone!,
     days:entry.kind === 'daily' ? [...everyDay] : [...entry.weekdays!],
     schedule:{
-      id:entry.id, enabled,
+      id:entry.id, workspaceId:entry.target.create!.workspaceId!, enabled,
       ...(entry.updatedAt && {updatedAt:entry.updatedAt}),
       ...(enabled && {nextAt:entry.scheduledAt}),
       ...(entry.lastDelivery && {lastAt:entry.lastDelivery.deliveredAt,lastOccurrence:entry.lastDelivery.scheduledAt}),
@@ -97,8 +94,14 @@ function readback(slot:SettingsSlot, entry:ScheduleEntry): SettingsSlot {
 
 const unavailable = 'DSH 定时任务服务不可用，请检查当前配置。'
 const changed = 'DSH 定时任务已变更，请刷新并核对后再操作。'
-const detached = '原生任务的提示、目标或周期已变更，简报室已停止管理。'
-const missing = '原生任务已删除，简报室不会自动重建。'
+const problems={
+  missing:'原生任务已删除，简报室不会自动重建。',
+  detached:'原生任务的提示、目标或周期已变更，简报室已停止管理。',
+  workspace_missing:'原工作区已删除，DSH 中的定时任务仍在，不能自动迁移。',
+  directory_missing:'Briefroom 工作目录缺失。启动简报任务时会尝试恢复原目录。',
+  directory_unavailable:unavailableDirectory,
+  unreadable:'无法读取 DSH 定时任务，显示上次状态。',
+}
 
 export class ScheduleBridge {
   private readonly ctx: Context
@@ -110,10 +113,10 @@ export class ScheduleBridge {
 
   private get services() {
     const schedule: Schedule | undefined = this.ctx.get('schedule')
-    const registry: Registry | undefined = this.ctx.get('workspaceRegistry')
+    const registry: WorkspaceRegistry | undefined = this.ctx.get('workspaceRegistry')
     if (typeof schedule?.view === 'function' && typeof schedule.create === 'function'
       && typeof schedule.edit === 'function' && typeof schedule.run === 'function'
-      && typeof registry?.findByMainDirectory === 'function') {
+      && typeof registry?.get === 'function' && typeof registry.environments?.mainDirectory==='function') {
       return {schedule,registry}
     }
   }
@@ -124,25 +127,42 @@ export class ScheduleBridge {
     const services = this.services
     if (!services) throw new SettingsError(400,unavailable)
     const {schedule,registry} = services
-    const id = slot.schedule!.id
+    const {id,workspaceId} = slot.schedule!
     const entry = await schedule.view({id})
     if (entry.id !== id) throw new SettingsError(409,changed)
-    if ('code' in entry) return {problem:missing}
-    const spaces = await registry.findByMainDirectory(workDirectory())
-    if (!spaces.some(space=>matchesSchedule(entry,slot.id,space.id))) return {problem:detached}
+    if ('code' in entry) return {failure:'missing'} as const
+    // Old bindings have just a task ID. Pin their actual workspace only
+    // after a successful lookup. A new registration at the same path never
+    // substitutes for a missing ID or takes over the original assignment.
+    const target=entry.target.create?.workspaceId
+    if (!target || !matchesSchedule(entry,slot.id,workspaceId ?? target)) return {failure:'detached'} as const
+    const space=registry.get(target)
+    if (!space) return {failure:'workspace_missing'} as const
+    const path=registry.environments.mainDirectory(space.defaultEnvironmentId)
+    const status=await directoryStatus(path)
+    const current=registry.get(target)
+    if (!current) return {failure:'workspace_missing'} as const
+    if (registry.environments.mainDirectory(current.defaultEnvironmentId)!==path) throw new SettingsError(409,changed)
+    if (status==='changed') return {failure:'detached'} as const
+    if (status==='missing') return {failure:'directory_missing'} as const
+    if (status==='unavailable') return {failure:'directory_unavailable'} as const
     return {entry,schedule}
   }
 
   async inspect(slot:SettingsSlot): Promise<SettingsSlot> {
     if (!slot.schedule) return slot
     try {
-      const {entry,problem} = await this.lookup(slot)
-      if (entry) return readback(slot,entry)
-      const {id,lastAt} = slot.schedule
-      return {...slot,schedule:{id,enabled:false,problem,...(problem === missing && {missing:true}),...(lastAt && {lastAt})}}
+      const result=await this.lookup(slot)
+      if (result.entry) return readback(slot,result.entry)
+      const {failure}=result
+      const {id,workspaceId,lastAt,lastOccurrence}=slot.schedule
+      return {...slot,schedule:{id,enabled:false,failure,problem:problems[failure],
+        ...(workspaceId && {workspaceId}),...(failure==='missing' && {missing:true}),
+        ...(lastAt && {lastAt}),...(lastOccurrence && {lastOccurrence})}}
     } catch {
       // A transient read error gives no evidence that the task was deleted.
-      return {...slot,schedule:{...slot.schedule,problem:'无法读取 DSH 定时任务，显示上次状态。'}}
+      const {missing:_,...last}=slot.schedule
+      return {...slot,schedule:{...last,failure:'unreadable',problem:problems.unreadable}}
     }
   }
 
@@ -159,16 +179,16 @@ export class ScheduleBridge {
         title:slot.name, prompt:schedulePrompt(slot.id), timing:timing(slot),
         target:{kind:'new',create:{workspaceId,agentPreset:'standard'}},
       },undefined,signal)
-      return readback(slot,created)
+      // Keep the returned ID even if readback is temporarily unavailable.
+      // Retrying create after a successful native commit would duplicate it.
+      return this.inspect({...slot,schedule:{id:created.id,workspaceId,enabled:false}})
     }
 
-    const {entry,schedule,problem} = await this.lookup(slot)
+    if (action==='enable') throw new SettingsError(400,changed)
+    const lookup=await this.lookup(slot)
     signal.throwIfAborted()
-    if (!entry) {
-      // Never delete a task that now belongs to a different destination.
-      if (action === 'delete') return draft
-      throw new SettingsError(400,problem)
-    }
+    if (lookup.failure) throw new SettingsError(400,problems[lookup.failure])
+    const {entry,schedule}=lookup
     if (binding.problem) throw new SettingsError(409,changed)
     if (entry.updatedAt !== binding.updatedAt) throw new SettingsError(409,changed)
     const id = binding.id
@@ -184,6 +204,9 @@ export class ScheduleBridge {
       }
       throw new SettingsError(409,changed)
     }
-    return 'deleted' in result ? draft : readback(slot,result)
+    if (result.id!==id) throw new SettingsError(409,changed)
+    if ('deleted' in result) return draft
+    if (!matchesSchedule(result,slot.id,entry.target.create!.workspaceId!)) throw new SettingsError(409,changed)
+    return readback(slot,result)
   }
 }

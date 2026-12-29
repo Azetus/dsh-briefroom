@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { EditionEnvironment } from '../shared.ts'
 import { matchesSchedule, schedulePrompts, type ScheduleEntry } from './schedule-bridge.ts'
-import { workDirectory } from './sessions.ts'
+import { verifyLiveDirectory, type WorkspaceRegistry } from './work-directory.ts'
 
 export interface Delivery {
   taskId: string
@@ -17,6 +17,7 @@ interface Reminder { delivery: Delivery; taskPrompt: string; text: string }
 interface Instructions { prompt: string; environment: EditionEnvironment }
 export interface ScheduleCallbacks {
   identify(taskId: string): string | undefined
+  workspaceId?(taskId: string): string | undefined
   accept(delivery: Delivery, signal: AbortSignal): Promise<Instructions | undefined>
   fail(delivery: Delivery, reason: string): void
   isCurrent?(delivery:Delivery): boolean
@@ -49,10 +50,7 @@ interface Schedule {
 interface Host {
   get(service: 'schedule'): Schedule | undefined
   get(service: 'agentPresets'): { presetForSession(session: Agent['session']): string | null } | undefined
-  workspaceRegistry: {
-    findByMainDirectory(path: string): Promise<readonly { id: string; sessionIds: readonly string[] }[]>
-    archivedSessionIds: readonly string[]
-  }
+  workspaceRegistry: WorkspaceRegistry
   on(event: 'agent/inbox/inserted' | 'agent/inbox/discarded', fn: (event: { agent: Agent; message: Message }) => void): () => void
   on(event: 'agent/pre-step', fn: (step: Step, next: () => Promise<Decision>) => Promise<Decision>): () => void
 }
@@ -98,18 +96,26 @@ function manualReplay(task: ScheduleEntry, scheduledAt: string): boolean {
   return time !== task.time || (task.kind === 'weekly' && !task.weekdays?.includes(weekday))
 }
 
-async function verifyTarget(host: Host, agent: Agent, {delivery:d,taskPrompt}: Reminder, schedule: Schedule) {
+async function verifyTarget(host: Host, agent: Agent, {delivery:d,taskPrompt}: Reminder, schedule: Schedule,
+  callbacks:ScheduleCallbacks, mode:'pending'|'repair'|'verify', signal:AbortSignal) {
   const task = await schedule.view({ id: d.taskId })
+  signal.throwIfAborted()
   const registry = host.workspaceRegistry
-  const spaces = await registry.findByMainDirectory(workDirectory())
+  const id='code' in task ? undefined : task.target.create?.workspaceId
+  const workspaceId=()=>callbacks.workspaceId?.(d.taskId) ?? id
   const header = agent.session.header
-  const current = host.get('agentPresets')?.presetForSession(agent.session) ?? header.agentPreset
-  if ('code' in task || task.id !== d.taskId || task.prompt !== taskPrompt
-      || header.origin === 'subagent' || header.agentPreset !== 'standard'
-      || current !== 'standard'
-      || registry.archivedSessionIds.includes(agent.id)
-      || !spaces.some(space => space.sessionIds.includes(agent.id) && matchesSchedule(task, d.slotId, space.id))) {
-    throw new Error('原生任务、工作区或 standard 预设已变更，无法确认定时采编目标。')
+  const changed = '原生任务、工作区或 standard 预设已变更，无法确认定时采编目标。'
+  const valid=()=>id && workspaceId()===id && callbacks.identify(d.taskId)===d.slotId
+    && header.origin!=='subagent' && header.agentPreset==='standard'
+    && (host.get('agentPresets')?.presetForSession(agent.session) ?? header.agentPreset)==='standard'
+    && !registry.archivedSessionIds.includes(agent.id) && registry.get(id)?.sessionIds.includes(agent.id)
+  if (!id || 'code' in task || task.id!==d.taskId || task.prompt!==taskPrompt
+      || !matchesSchedule(task,d.slotId,id) || !valid()) throw new Error(changed)
+  // Do not touch the filesystem before the reminder has its matching receipt.
+  if (mode!=='pending') {
+    await verifyLiveDirectory(host,agent,id,mode==='repair')
+    signal.throwIfAborted()
+    if (!valid()) throw new Error(changed)
   }
   return task
 }
@@ -189,11 +195,13 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
         try {
           const schedule = host.get('schedule')
           if (!schedule) throw new Error('DSH 定时服务不可用。')
-          const before = await verifyTarget(host, agent, reminder, schedule)
+          const before = await verifyTarget(host, agent, reminder, schedule, callbacks, 'pending',signal)
           // The scheduler commits only after the Session flush. Waiting here
           // is safe for a new target: its transaction never waits for idle.
           await confirm(schedule, reminder, signal, true)
-          const after = await verifyTarget(host, agent, reminder, schedule)
+          signal.throwIfAborted()
+          if (!queued()) throw new Error('简报投递已取消或时段已解绑。')
+          const after = await verifyTarget(host, agent, reminder, schedule, callbacks, 'repair',signal)
           verified = true
           d.manual = before.lastDelivery?.messageId === d.messageId || after.lastDelivery?.messageId !== d.messageId
             ? manualReplay(after, d.scheduledAt) : before.scheduledAt === after.scheduledAt
@@ -231,9 +239,9 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
       const schedule = host.get('schedule')
       if (!schedule || !sameReminder(message,reminder) || callbacks.identify(d.taskId)!==d.slotId) return next()
       try {
-        await verifyTarget(host, agent, reminder, schedule)
+        await verifyTarget(host, agent, reminder, schedule, callbacks, 'pending',signal)
         await confirm(schedule, reminder, signal, true)
-        await verifyTarget(host, agent, reminder, schedule)
+        await verifyTarget(host, agent, reminder, schedule, callbacks, 'verify',signal)
       } catch { return next() }
       const decision=await next()
       if (callbacks.identify(d.taskId)!==d.slotId || !sameReminder(message,reminder)
@@ -249,7 +257,7 @@ export function registerScheduleGate(ctx: Context, callbacks: ScheduleCallbacks)
       const schedule = host.get('schedule')
       if (!schedule) throw new Error('DSH 定时服务不可用。')
       await confirm(schedule, reminder, signal, false)
-      await verifyTarget(host, agent, reminder, schedule)
+      await verifyTarget(host, agent, reminder, schedule, callbacks, 'verify',signal)
       signal.throwIfAborted()
       lifetime.signal.throwIfAborted()
       if (callbacks.isCurrent && !callbacks.isCurrent(d)) throw new Error('定时采编已失效。')

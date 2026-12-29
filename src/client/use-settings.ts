@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SettingsData, SettingsDocument, SettingsUpdate } from '../settings.ts'
+import { canDetach } from '../settings.ts'
 import { mergeDraft, same, validateDraft } from './settings-draft.ts'
 import { useLocale } from './i18n.tsx'
 import type { Draft } from './settings-draft.ts'
@@ -35,6 +36,7 @@ export function useSettings(entry: 'reader' | 'plugin') {
   const [error, setError] = useState('')
   const [offline, setOffline] = useState('')
   const [saved, setSaved] = useState('')
+  const [retained, setRetained] = useState('')
   const [saving, setSaving] = useState(false)
   const reading = useRef<AbortController | null>(null)
   const busy = useRef(false)
@@ -115,6 +117,7 @@ export function useSettings(entry: 'reader' | 'plugin') {
     busy.current = true
     reading.current?.abort()
     setSaving(true)
+    setRetained('')
     setError('')
     setSaved('')
     try {
@@ -124,7 +127,14 @@ export function useSettings(entry: 'reader' | 'plugin') {
       if (!mounted.current) return
       receive(next)
       setDraft(undefined)
-      setSaved('action' in update ? receipts[update.action] : 'settings.saved')
+      if ('action' in update) {
+        const old=data?.document.slots.find(s=>s.id===update.slotId)?.schedule
+        const current=next.document.slots.find(s=>s.id===update.slotId)?.schedule
+        if ((update.action==='delete'||update.action==='unlink') && old && canDetach(old) && !old.missing) {
+          setRetained(old.id)
+        }
+        setSaved(current?.problem ? 'settings.reviewTask' : receipts[update.action])
+      } else setSaved('settings.saved')
     } catch (e) {
       if (!mounted.current) return
       if (e instanceof TypeError || e instanceof DOMException) {
@@ -150,6 +160,8 @@ export function useSettings(entry: 'reader' | 'plugin') {
   }
   return { doc, catalog:data?.catalog, dirty:!!draft, change, issue, conflict,
     scheduleAvailable:!!data?.scheduleAvailable, deliveries:data?.deliveries, command,
-    merge:()=>change(conflict?.result,latest), save, saving, saved:saved && t(saved), offline:offline && localize(offline), error:error && localize(error), refresh,
+    merge:()=>change(conflict?.result,latest), save, saving,
+    saved:saved && (retained ? t(saved)+' '+t('settings.nativeRetained',{id:retained}) : t(saved)),
+    offline:offline && localize(offline), error:error && localize(error), refresh,
     reload:()=>{setError('');return refresh()} }
 }

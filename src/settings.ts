@@ -24,6 +24,10 @@ export interface SettingsFields {
   instructions: string
   persona: {preset: Preset; text: string; customText?:string}
 }
+export const scheduleFailures=['missing','workspace_missing','detached','directory_missing','directory_unavailable','unreadable'] as const
+export function canDetach(schedule:SettingsSlot['schedule']) {
+  return schedule?.failure==='missing' || schedule?.failure==='workspace_missing' || schedule?.failure==='detached'
+}
 export interface SettingsSlot {
   id: string
   name: string
@@ -32,7 +36,8 @@ export interface SettingsSlot {
   days: number[]
   overrides: Partial<SettingsFields>
   schedule?: {
-    id:string; enabled:boolean; nextAt?:string; updatedAt?:string
+    id:string; workspaceId?:string; enabled:boolean; nextAt?:string; updatedAt?:string
+    failure?:typeof scheduleFailures[number]
     problem?:string; missing?:boolean; lastAt?:string; lastOccurrence?:string; deliveryError?:string
   }
 }

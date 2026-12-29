@@ -5,6 +5,8 @@ import type { SettingsDocument, SettingsSlot } from '../src/settings.ts'
 import { ScheduleBridge, type ScheduleEntry } from '../src/host/schedule-bridge.ts'
 import { SettingsService } from '../src/host/settings.ts'
 import { settingsAction } from '../src/host/settings-actions.ts'
+import { directory, registryFixture } from './schedule-workspace.ts'
+import { existsSync, mkdirSync, rmdirSync } from 'node:fs'
 
 const morning:SettingsSlot = {
   id:'am',name:'晨报',time:'08:00',timeZone:'Asia/Shanghai',days:[1,2,3,4,5],overrides:{topics:['游戏']},
@@ -60,16 +62,16 @@ function fixture() {
       return save({...tasks.get(id)!,lastDelivery:{messageId:'msg',targetSessionId:'editor',scheduledAt:deliveredAt,deliveredAt}})
     },
   }
-  const registry = {async findByMainDirectory(){return [{id:'briefroom'}]}}
+  const registry = registryFixture('briefroom')
   const ctx = {get:(name:string)=>name==='schedule'?schedule:registry} as unknown as Context
-  const bridge = new ScheduleBridge(ctx,async ()=>'briefroom')
+  const bridge = new ScheduleBridge(ctx,async ()=>registry.spaces[0].id)
   const service = new SettingsService({
     global:{get:()=>doc,async set(value){if (faults.write) throw new Error('write failed'); doc=value}},
     async close(){},
   })
   const disconnect = service.connect(bridge,()=>({'task-1':{status:'published',scheduledAt:deliveredAt,read:false}}))
   const tool = (input:unknown)=>settingsAction(service,input,{timeZone:'UTC',models:[]},new AbortController().signal)
-  return {service,tool,disconnect,tasks,save,edits,faults}
+  return {service,tool,disconnect,tasks,save,edits,faults,registry}
 }
 
 test('工具和设置页共用多时段任务，改选题不动调度，改时间只影响对应任务', async () => {
@@ -180,6 +182,74 @@ test('绑定失败回滚刚创建的原生任务，清理也失败时返回需�
   await assert.rejects(service.manage(request),/task-2/)
   assert.equal(tasks.size,1)
   assert.deepEqual(service.read().slots[0],morning)
+})
+
+test('工作区移除后同路径重建不接管旧任务，显式解除只保留本地草稿，再次启用回读新任务',async()=>{
+  const {service,tool,tasks,registry,edits,save}=fixture()
+  await service.manage({action:'enable',slotId:'am',version:0})
+  const paused=save({...tasks.get('task-1')!,status:'paused',
+    lastDelivery:{messageId:'msg',targetSessionId:'editor',scheduledAt:deliveredAt,deliveredAt}})
+  await service.sync()
+  registry.spaces[0].id='replacement'
+  const broken=await tool({action:'get',target:'am'})
+  assert.equal(broken.slot?.state,'workspace_missing')
+  assert.equal(broken.slot?.nextAt,null)
+  assert.equal(broken.slot?.taskId,paused.id)
+  assert.equal(broken.slot?.lastAt,deliveredAt)
+  assert.equal((await service.sync()).slots[0].schedule?.lastOccurrence,deliveredAt)
+  assert.equal((await tool({action:'enable',target:'am',version:broken.version})).ok,false)
+  assert.equal(tasks.size,1)
+  const detached=await tool({action:'unlink',target:'am',version:broken.version})
+  assert.equal(detached.slot?.state,'draft')
+  assert.match(detached.message!,/task-1/)
+  assert.deepEqual(service.read().slots[0],morning)
+  const again=await tool({action:'enable',target:'am',version:detached.version})
+  assert.equal(again.slot?.taskId,'task-2')
+  assert.equal(again.slot?.nextAt,nextAt)
+  assert.equal(tasks.get('task-2')?.target.create?.workspaceId,'replacement')
+  assert.deepEqual(tasks.get('task-1'),paused)
+  assert.deepEqual(edits,[])
+  assert.equal(tasks.size,2)
+})
+
+test('暂时无法读取或仅目录故障时不得声称已启用、删除任务或静默改为草稿',async()=>{
+  const {service,tool,tasks,registry,edits,disconnect}=fixture()
+  await service.manage({action:'enable',slotId:'am',version:0})
+  const original=structuredClone(tasks.get('task-1'))
+  const broken=async(state:string)=>{
+    const {slots,version}=await tool({action:'list'})
+    assert.equal(slots?.[0].state,state)
+    assert.equal(slots?.[0].nextAt,null)
+    for(const action of ['delete','unlink','enable']) assert(!(await tool({action,target:'am',version})).ok)
+    assert.deepEqual(tasks.get('task-1'),original)
+    assert.deepEqual(edits,[])
+    assert.equal(service.read().slots[0].schedule?.id,'task-1')
+  }
+  registry.environments.mainDirectory=()=>{throw new Error('temporary')}
+  await broken('unreadable')
+  registry.environments.mainDirectory=()=>directory
+  rmdirSync(directory)
+  try {
+    await broken('directory_missing')
+    assert(!existsSync(directory))
+  } finally { mkdirSync(directory,{recursive:true}) }
+  assert.equal((await tool({action:'get',target:'am'})).slot?.state,'enabled')
+  disconnect()
+  await broken('unreadable')
+})
+
+test('原生任务改用后不能按原绑定删除，解除关联不动任何原生任务',async()=>{
+  const {service,tool,tasks,edits,save}=fixture()
+  const enabled=await service.manage({action:'enable',slotId:'am',version:0})
+  const changed=save({...tasks.get('task-1')!,prompt:'Other use'})
+  await assert.rejects(service.manage({action:'unlink',slotId:'am',version:enabled.version}),{status:409})
+  const current=await tool({action:'list'})
+  assert.equal(current.slots?.[0].state,'detached')
+  const result=await tool({action:'delete',target:'am',version:current.version})
+  assert.equal(result.status,'deleted')
+  assert.match(result.message!,/task-1/)
+  assert.deepEqual(tasks.get('task-1'),changed)
+  assert.deepEqual(edits,[])
 })
 
 test('并发启用只建一份，绑定后页面不能伪造元数据或绕过原生删除，断开调度仍可改选题', async () => {

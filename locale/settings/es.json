@@ -151,6 +151,7 @@
   "settings.enabled": "Activo",
   "settings.missing": "Esta tarea ya no existe en DSH.",
   "settings.detachHint": "Desvincula la tarea al editar el horario para guardar el borrador.",
+  "settings.nativeRetained": "Revisa la tarea {id} que sigue en DSH.",
   "settings.next": "Próximo resumen: {time}",
   "settings.last": "Último envío: {time}. Sin confirmar. Revisa el chat de DSH.",
   "settings.unconfirmed": "Envío sin confirmar",

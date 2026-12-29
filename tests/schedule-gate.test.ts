@@ -3,6 +3,8 @@ import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { schedulePrompt, type ScheduleEntry } from '../src/host/schedule-bridge.ts'
 import { registerScheduleGate, type Delivery, type ScheduleCallbacks } from '../src/host/schedule-gate.ts'
+import { directory, registryFixture } from './schedule-workspace.ts'
+import { existsSync, mkdirSync, rmdirSync } from 'node:fs'
 
 const planned = '2026-12-28T00:00:00.000Z' // Monday 08:00 in Shanghai
 const nextDay = '2026-12-29T00:00:00.000Z'
@@ -37,7 +39,9 @@ function fixture(at = planned) {
     accept: async d => { calls.push(d); return instructions },
     fail: (_, error) => errors.push(error),
   }
-  const spaces = [{ id: 'room', sessionIds: ['editor'] }]
+  const registry=registryFixture('room')
+  const {spaces}=registry
+  const working={get:()=>directory,host:():unknown=>undefined}
   const schedule = {
     view: async () => structuredClone(task),
     history: async ({ id, before }: { id: string; before?: string }): Promise<{
@@ -60,8 +64,9 @@ function fixture(at = planned) {
   const events = new Map<string, (arg: unknown, next?: () => Promise<Decision>) => Promise<Decision>>()
   const presets = { presetForSession: () => 'standard' }
   const host = {
-    get: (key: string) => key === 'schedule' ? schedule : key === 'agentPresets' ? presets : undefined,
-    workspaceRegistry: { archivedSessionIds: [] as string[], findByMainDirectory: async () => spaces },
+    get: (key: string) => key === 'schedule' ? schedule : key === 'agentPresets' ? presets :
+      key === 'workingDirectory' ? working : undefined,
+    workspaceRegistry: registry,
     on(name: string, fn: Parameters<typeof events.set>[1]) {
       events.set(name, fn)
       return () => events.delete(name)
@@ -75,8 +80,60 @@ function fixture(at = planned) {
   }
   const step = (messages = nextTurn, modelSelection = model, decision: Decision = { kind: 'enter', messages }) =>
     events.get('agent/pre-step')!({ agent, modelSelection, messages, signal: abort.signal }, async () => decision)
-  return { task, record, schedule, calls, errors, callbacks, spaces, agent, presets, abort, nextTurn, nextStep, insert, step, dispose, events }
+  return { task, record, schedule, calls, errors, callbacks, spaces, agent, registry, working, presets, abort, nextTurn, nextStep, insert, step, dispose, events }
 }
+
+test('only the confirmed original delivery can repair a missing local directory',async()=>{
+  rmdirSync(directory)
+  try {
+    for(const mode of ['receipt','remote','registry','member','redirected','moved','unbound','cancelled']) {
+      const f=fixture()
+      if(mode==='receipt') f.record.targetSessionId='other'
+      if(mode==='remote') f.working.host=()=>({id:'remote',cwd:directory})
+      if(mode==='registry') f.spaces.splice(0)
+      if(mode==='member') f.spaces[0].sessionIds=[]
+      if(mode==='redirected') f.registry.environments.mainDirectory=()=>process.cwd()
+      if(mode==='moved') f.working.get=()=>process.cwd()
+      if(mode==='unbound'||mode==='cancelled') f.schedule.history=async({id})=>{
+        if(mode==='unbound') f.callbacks.identify=()=>undefined
+        else f.abort.abort()
+        return {id,records:[f.record]}
+      }
+      await f.insert()
+      assert(!existsSync(directory),mode)
+      assert.equal(f.calls.length,0,mode)
+      assert.deepEqual(f.nextTurn,[reminder()],mode)
+      assert.deepEqual(await f.step(),{kind:'enter',messages:[reminder()]},mode)
+      f.dispose()
+    }
+    const f=fixture()
+    await f.insert()
+    assert(existsSync(directory))
+    assert.equal(f.calls.length,1)
+    const step=await f.step()
+    assert.equal(step.kind,'enter')
+    assert.equal(step.messages.length,2)
+  } finally { mkdirSync(directory,{recursive:true}) }
+})
+
+test('pre-step checks actual host, directory and original workspace again before attaching context',async()=>{
+  for(const mode of ['remote','redirect','agent','samePath','readFailure']){
+    const f=fixture()
+    f.callbacks.workspaceId=()=> 'room'
+    await f.insert()
+    assert.equal(f.calls.length,1)
+    if(mode==='remote') f.working.host=()=>({id:'remote',cwd:directory})
+    if(mode==='redirect') f.registry.environments.mainDirectory=()=>process.cwd()
+    if(mode==='agent') f.working.get=()=>process.cwd()
+    if(mode==='samePath') {
+      f.spaces[0].id='replacement'
+      f.task.target.create!.workspaceId='replacement'
+    }
+    if(mode==='readFailure') f.working.get=()=>{throw new Error('missing service')}
+    assert.equal((await f.step()).kind,'reject',mode)
+    assert.equal(f.errors.length,1)
+  }
+})
 
 test('reserves maintenance synchronously, waits for a late receipt, and appends context once after other hooks', async () => {
   const f = fixture()

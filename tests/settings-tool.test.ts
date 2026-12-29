@@ -15,8 +15,8 @@ type Tool={
   execute:(args:unknown,exec:unknown)=>Promise<{status:string;version:number}>
 }
 
-function fixture(preference?:string) {
-  let doc:SettingsDocument={version:0,global:{},slots:[]}
+function fixture(preference?:string,slots:SettingsDocument['slots']=[]) {
+  let doc:SettingsDocument={version:0,global:{},slots}
   const service=new SettingsService({
     global:{get:()=>doc,async set(value){doc=value}},async close(){},
   })
@@ -47,6 +47,25 @@ function fixture(preference?:string) {
   const result=(name:string)=>handlers.get('tools/result')!({name,agent})
   return {agent,claim,call,event,result,tool,service,plan}
 }
+
+test('失联任务的解绑审批说明只保留草稿，健康任务明确取消原生定时',async()=>{
+  const slot={id:'am',name:'晨报',time:'08:00',timeZone:'UTC',days:[1],overrides:{}}
+  const reason=async (broken:boolean)=>{
+    const {claim,call}=fixture('zh',[{...slot,schedule:{id:'native',enabled:!broken,
+      ...(broken && {failure:'workspace_missing',problem:'原工作区已删除'})}}])
+    claim()
+    const approval=await call({action:'unlink',target:slot.id,version:0,quote}).gate()
+    assert.equal(approval.kind,'ask')
+    assert.equal(Object.keys(approval.displayReason!).length,8)
+    return approval.displayReason!
+  }
+  const broken=await reason(true)
+  assert.match(broken.zh,/解除.*晨报.*保留草稿.*任务不会更改/)
+  assert.match(broken.en,/Unlink.*晨报.*unchanged/)
+  const healthy=await reason(false)
+  assert.match(healthy.zh,/取消定时/)
+  assert.match(healthy.en,/Remove the schedule/)
+})
 
 test('普通会话可查询自身设置并按版本写入，批准只限这次调用',async()=>{
   const {claim,call,tool,service,result}=fixture()

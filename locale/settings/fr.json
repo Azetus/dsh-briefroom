@@ -151,6 +151,7 @@
   "settings.enabled": "Activé",
   "settings.missing": "Cette tâche n’existe plus dans DSH.",
   "settings.detachHint": "Dissociez la tâche dans Modifier le créneau pour garder le brouillon.",
+  "settings.nativeRetained": "Vérifiez la tâche {id} conservée dans DSH.",
   "settings.next": "Prochain briefing : {time}",
   "settings.last": "Dernier envoi : {time}. En attente de confirmation. Consultez la conversation DSH.",
   "settings.unconfirmed": "Envoi à confirmer",
