@@ -154,7 +154,7 @@ export async function settingsAction(
   if (!global && !matches.length) return {ok:false,status:'not_found',version,
     slots:doc.slots.map(s=>summary(doc,s,available)),message:'未找到此时段，请查询并确认目标。'}
   if (matches.length>1) return {ok:false,status:'ambiguous',version,
-    matches:matches.map(s=>summary(doc,s,available)),message:'有重名时段，请向读者核对时间和范围后按 id 操作。'}
+    matches:matches.map(s=>summary(doc,s,available)),message:'有重名时段，请向读者核对时间和范围，再将匹配的 slotId 传给 target。'}
   const current = matches[0]
   if (action==='get') return {ok:true,status:'ok',...readback(doc,catalog,available,current)}
   const manage=action==='enable'||action==='pause'||action==='resume'||action==='run'||action==='unlink'||

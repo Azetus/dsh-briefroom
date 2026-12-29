@@ -272,6 +272,8 @@ type SettingsResult = {
 
 `list` 返回 `slots` 和模型目录 `catalog`。`get`、`saved`、`unchanged` 通常返回目标 ID 或 `global`、目录、显式覆盖项 `fields` 和继承后的 `effective`，时段目标另有 `slot`。内置风格的 `text` 为空字符串，未启用的自定义草稿不会返回。`deleted` 返回已删除的目标 ID 及剩余时段。
 
+给模型的 JSON 在有 `effective` 时将 `fields` 换为 `explicitFields: (keyof SettingsFields)[]`，只列本目标显式设置的键。`slot` 省略 `regions`、`topics` 和 `scope`。完整生效值统一读 `effective`。重名时从 `matches[].slotId` 选定 `target`。
+
 `SlotSummary.slotId` 是插件时段 ID，`taskId`、`workspaceId` 属于 DSH。`lastAt` 和 `nextAt` 表示上次及下次调度时间，未知或无下次投递时可为 `null`。`problem` 描述绑定或读取问题，`deliveryError` 反映投递异常。
 
 `not_found` 携带时段列表，`ambiguous` 携带 `matches`。`conflict` 回传当前目标配置或列表，`unavailable` 可带上次可读状态。`invalid` 可附模型目录，`failed` 表示无法确认保存结果。写入失败或冲突时先重新查询。

@@ -71,14 +71,19 @@ test('同一条路径只解释一次，区分同名字段、嵌套证据、异�
 
 test('设置回执区分拒绝、版本冲突、时段和模型的同名属性，读者原文只在数据中',()=>{
   const {render}=registered().get('briefroom_settings')!.output
-  const value={ok:false,status:'conflict',version:4,slot:{slotId:'s',name:'morning',lastAt:null},
+  const fields={instructions:'reader\ntext',persona:{preset:'custom',text:'original style'},topics:['popular topics']}
+  const slot={slotId:'s',name:'morning',lastAt:null}
+  const value={ok:false,status:'conflict',version:4,slot:{...slot,topics:fields.topics},
     catalog:{models:[{name:'model-name',provider:'p',model:'m',efforts:[]}]},
-    fields:{instructions:'reader\ntext'},effective:{model:null}}
+    fields,effective:{...fields,model:null}}
   const [{text}]=render({},value)
   assert.match(text,/slot\.name .*Slot display/)
   assert.match(text,/catalog\.models\[\]\.name .*Model display/)
   assert.equal(text.match(/reader\\ntext/g)?.length,1)
-  assert.deepEqual(JSON.parse(text.split('\n').at(-1)!),value)
+  for(const raw of ['original style','popular topics']) assert.equal(text.split(raw).length,2)
+  const {fields:_,...rest}=value
+  assert.deepEqual(JSON.parse(text.split('\n').at(-1)!),{...rest,slot,explicitFields:Object.keys(fields)})
+  assert.deepEqual(value.fields,fields)
   const error=render({},{ok:false,status:'failed',version:1,message:'Read again'})[0].text
   assert.match(error,/failed.*version 1.*Read again/)
   assert.doesNotMatch(error,/\{/)

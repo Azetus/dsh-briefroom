@@ -37,7 +37,15 @@ export function registerSettingsTool(ctx:Context, settings:SettingsService, room
       if(!value.ok && !value.catalog && !value.slots && !value.matches && !value.effective) {
         return 'Settings request '+value.status+' (settings version '+value.version+'). '+JSON.stringify(value.message)
       }
-      return receipt(value,{
+      // An explicit value is already present in effective. Send its key once
+      // instead of duplicating long reader instructions and custom style text.
+      const {fields,slot,...rest}=value
+      const projected=fields ? {...rest,explicitFields:Object.keys(fields)} : rest
+      if(slot){
+        const {regions,topics,scope,...timing}=slot
+        projected.slot=value.effective ? timing : slot
+      }
+      return receipt(projected,{
         ok:'Request succeeded.', status:'Read or write outcome. On conflict recheck current values before retrying.',
         version:'Current settings version required for writes.', target:'global or slot ID.', message:'Outcome or required next step.',
         catalog:'Host choices at query time.', models:'Available editorial models.', current:'Host default selection.',
@@ -49,8 +57,8 @@ export function registerSettingsTool(ctx:Context, settings:SettingsService, room
         state:'Native schedule binding or problem. A draft has no automatic deliveries.',
         taskId:'DSH schedule ID.', workspaceId:'DSH workspace ID.', problem:'Binding or lookup problem.',
         lastAt:'Last scheduled delivery time if known.', nextAt:'Next scheduled delivery time if known and active.',
-        deliveryError:'Last delivery problem.', fields:'Explicit overrides. Missing keys inherit.',
-        effective:'Resolved values for new assignments.', 'fields.model':'Selected model. null uses the host default.',
+        deliveryError:'Last delivery problem.', explicitFields:'Keys overridden on this target. Values are in effective. Other keys inherit.',
+        effective:'Resolved values for new assignments.',
         'effective.model':'Editorial model. null uses the host default.', team:'Agent Teams permitted.',
         language:'Briefing language. auto follows DSH.', minStories:'Target minimum story count.', maxStories:'Maximum story count.',
         regions:'Regions, empty means all.', topics:'Subjects, empty means all.', scope:'Prioritize (prefer) or restrict (only).',
