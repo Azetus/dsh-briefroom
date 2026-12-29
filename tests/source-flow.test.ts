@@ -234,6 +234,30 @@ test('手动交稿积累有据经验，普通会话委托和定时入箱按本�
   assert.equal(f.view().channels[0].observations.length,5)
 })
 
+test('转载的证据归属须有实际渠道主页，未确认时保留报道但不认领渠道',async t=>{
+  const f=await setup(t,'member')
+  const relay={publisher:'Original Wire',title:'Release date',href,role:'relay',supports:'Date announced'}
+  for(const hint of [undefined,{name:'Wire'}, {name:'Wire',canonicalUrl:'https://original.example/'}]) {
+    const edition=await f.start()
+    assert.match(edition.prompt,/channel\.canonicalUrl/)
+    edition.memberFetch()
+    await edition.publish({sources:[hint ? {...relay,channel:hint} : relay]})
+    await edition.finish()
+    assert.equal(f.storage.issues.get(edition.runId)?.stories[0].sources[0].role,'relay')
+    assert.equal(f.view().channels.length,0)
+  }
+  const confirmed=await f.start()
+  confirmed.memberFetch()
+  await confirmed.publish({sources:[{...relay,channel}]})
+  await confirmed.finish()
+  const view=f.view()
+  assert.equal(view.channels.length,1)
+  assert.deepEqual(view.channels[0].identifiers,[channel.canonicalUrl])
+  assert.equal(view.channels[0].observations.length,1)
+  assert.equal(view.unassigned,3)
+  assert.equal(view.methods.length,0)
+})
+
 test('清空或关闭后重新启用，旧采编可以迟到交稿但不能重建记忆，引用独立保留',async t=>{
   const f=await setup(t)
   const first=await f.start()
@@ -294,6 +318,7 @@ test('个性化提示与来源学习独立开关，四种组合都能核实、�
     const review=()=>f.room.personalize(next.session,{runId:next.runId,action:'review'})
     assert.deepEqual(review(),{status:personalized?'discover_first':'unavailable'})
     assert.equal(next.prompt.includes('Past investigation techniques'),enabled)
+    assert.equal(next.prompt.includes('channel.canonicalUrl'),enabled)
     next.web()
     assert.deepEqual(review(),{status:personalized?'discover_first':'unavailable'})
     next.web(true)
