@@ -88,3 +88,43 @@ test('搜索可识别未刊线索但无法证明正文，方法无法携带网�
   assert.equal(view.methods.length,0)
   assert.equal(annotated.safeParse({...note,method:'Visit a specific site'}).success,false)
 })
+
+test('同一页的多项核查在重试修订后分别撤回旁注，保留访问和独立依据',async()=>{
+  const table=new FixtureTable(),store=await table.open()
+  const live=new Set(['a','b','c'])
+  const exists=({checkId}:{checkId?:string})=>!checkId || live.has(checkId)
+  const a=new SourceAttempt(store,'edition','attempt',exists)
+  a.observe(sample())
+  const checked={...note,eventId:'event'}
+  a.note([
+    {...checked,checkId:'a',title:'First'},
+    {...checked,checkId:'b',title:'Second',insight:'Inspect the language table.'},
+    {...checked,checkId:'c',title:'Third',method:undefined,insight:'Use the release log.'},
+    {href:note.href,channel:note.channel,insight:'Use the release log.'},
+  ])
+  await a.finish()
+  assert.deepEqual(store.state.channels[0].visits[0].refs.map(r=>r.checkId),['a','b','c'])
+  live.delete('a')
+  let view=sourceView(await table.open(),exists)
+  assert.equal(view.channels[0].observations[0].title,'Second')
+  assert.deepEqual(view.channels[0].insights.map(i=>i.text).sort(),['Inspect the language table.','Use the release log.'])
+  assert.equal(view.methods.length,1)
+  live.clear()
+  view=sourceView(store,exists)
+  assert.equal(view.methods.length,0)
+  assert.deepEqual(view.channels[0].insights.map(i=>i.text),['Use the release log.'])
+  assert.equal(view.channels[0].observations.length,1)
+  assert.equal(view.channels[0].observations[0].title,undefined)
+})
+
+test('同次调查在结算前撤回核查时不采纳其身份与经验，仍记下取页事实',async()=>{
+  const store=await new FixtureTable().open()
+  const a=new SourceAttempt(store,'edition','attempt',()=>false)
+  a.observe(sample())
+  a.note([{...note,eventId:'event',checkId:'withdrawn',title:'Withdrawn'}])
+  await a.finish()
+  assert.equal(store.state.unassigned.length,1)
+  assert.deepEqual(store.state.unassigned[0].refs,[])
+  assert.deepEqual(store.state.channels,[])
+  assert.deepEqual(store.state.methods,[])
+})

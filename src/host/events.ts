@@ -6,7 +6,7 @@ import { appliesTo, maxStoryChanges, type EventSnapshot, type EventResult, type 
 import type { SettingsFields } from '../settings.ts'
 import type { Published } from '../shared.ts'
 import { act, normalized } from './event-actions.ts'
-import { EventPlanner, publishable, type Slots } from './event-plan.ts'
+import { EventPlanner, publishable, type EventState, type Slots } from './event-plan.ts'
 import { citationNote } from './source-notes.ts'
 
 export { eventActionSchema } from './event-actions.ts'
@@ -23,6 +23,7 @@ const check=z.strictObject({
   id:str,runId:str,checkedAt:time,conditionIds:z.array(str),conditionLabels:z.array(str).optional(),
   kind:z.enum(['baseline','unchanged','repost','progress','met','correction','failed']),
   summary:str,sources:z.array(str),pending:z.boolean(),pendingFor:z.array(str).optional(),reportedStoryId:str.optional(),
+  replaces:str.optional(),noteDigest:str.optional(),
   notes:z.array(citationNote).optional(),delta:str.optional(),unresolved:str.optional(),
 })
 const story=z.strictObject({
@@ -30,10 +31,13 @@ const story=z.strictObject({
 })
 const schema=z.strictObject({
   version:z.number().int().nonnegative(),
+  assignment:z.strictObject({
+    runId:str,events:z.array(z.strictObject({eventId:str,conditions:z.array(follow)})),
+  }).optional(),
   events:z.array(z.strictObject({
     id:str,name:str,aliases:z.array(str),follows:z.array(follow),checks:z.array(check),stories:z.array(story),
   })),
-}) satisfies z.ZodType<EventSnapshot>
+}) satisfies z.ZodType<EventState>
 
 // Tracking conditions, checks and edits to story membership share one revision.
 // Full articles and their immutable receipts remain in the issues domain.
@@ -42,7 +46,7 @@ const spec={
   global:{initial:{version:0,events:[]},schema},
 }
 interface Domain {
-  global:{ get():EventSnapshot;set(next:EventSnapshot):Promise<void> }
+  global:{ get():EventState;set(next:EventState):Promise<void> }
   close():Promise<void>
 }
 export async function openEvents(ctx:Context) {
@@ -104,7 +108,7 @@ function append(state:EventSnapshot,issues:Published[]) {
 export class EventService {
   private readonly domain:Domain
   private readonly now:()=>number
-  private state:EventSnapshot
+  private state:EventState
   private catalog:ReturnType<typeof index>
   private pending=Promise.resolve()
   private readonly planner=new EventPlanner()
@@ -117,14 +121,15 @@ export class EventService {
     this.catalog=index(this.state)
   }
 
-  snapshot():EventSnapshot { return structuredClone(this.state) }
+  snapshot():EventSnapshot { return {version:this.version,events:structuredClone(this.state.events)} }
   get version() { return this.state.version }
   eventFor(storyId:string) { return this.catalog.stories.get(storyId)?.id }
   // Saved stories must not bypass explicit pauses, stops, scope or backoff.
   followedIds() { return this.state.events.filter(e=>e.follows.length).map(e=>e.id) }
   has(eventId:string) { return this.catalog.events.has(eventId) }
-  hasCheck(eventId:string,runId:string) {
-    return !!this.catalog.events.get(eventId)?.checks.some(c=>c.runId===runId)
+  hasCheck(eventId:string,runId:string,checkId?:string) {
+    return !!this.catalog.events.get(eventId)?.checks.some(c=>c.runId===runId &&
+      (!checkId || (c.id===checkId && (c.pendingFor ?? c.conditionIds).length>0)))
   }
   hasPending(eventId:string,changeId:string,slots:Slots) {
     const event=this.catalog.events.get(eventId)
@@ -137,7 +142,7 @@ export class EventService {
     return work
   }
 
-  private async commit(draft:EventSnapshot,published=false) {
+  private async commit(draft:EventState,published=false) {
     draft.version=this.version+1
     try {
       await this.domain.global.set(draft)
@@ -156,7 +161,7 @@ export class EventService {
     return this.serial(async()=>{
       signal?.throwIfAborted()
       verify?.()
-      const draft=this.snapshot()
+      const draft=structuredClone(this.state)
       const result=act(draft,input,this.now())
       if (result.status==='saved') {
         if (isDeepStrictEqual(this.state,draft)) result.status='unchanged'
@@ -171,10 +176,24 @@ export class EventService {
     return this.planner.choose(this.state,runId,slotId,fields,now)
   }
 
-  check(runId:string,input:unknown,signal?:AbortSignal) {
+  // Only the current edition can be retried. Capture its original assignments
+  // before dispatch, without changing the reader-visible revision or schedule.
+  reserve(runId:string,slotId:Slots,fields:SettingsFields) {
+    return this.serial(async()=>{
+      if (this.state.assignment?.runId===runId) return
+      this.plan(runId,slotId,fields)
+      const assignment=this.planner.assignment(runId)
+      const draft={...this.state,assignment}
+      await this.domain.global.set(draft)
+      this.state=draft
+    })
+  }
+
+  check(runId:string,input:unknown,signal?:AbortSignal,verify?:()=>void) {
     return this.serial(async()=>{
       signal?.throwIfAborted()
-      const draft=this.snapshot()
+      verify?.()
+      const draft=structuredClone(this.state)
       const result=this.planner.record(draft,runId,input,this.now())
       // A duplicate is already durable. The check kind 'unchanged' is also
       // used for a genuine negative lookup, so compare the records themselves.
@@ -218,7 +237,7 @@ export class EventService {
 
   reconcile(issues:Published[]) {
     return this.serial(async()=>{
-      const draft=this.snapshot()
+      const draft=structuredClone(this.state)
       if (append(draft,issues)) await this.commit(draft,true)
       else if (this.dirty) {
         await this.domain.global.set(draft)
@@ -230,7 +249,7 @@ export class EventService {
   transactPublication(issue:Published,save:()=>Promise<void>) {
     return this.serial(async()=>{
       this.validate(issue.stories,issue.coverage?.map(c=>c.slotId) ?? issue.slotId)
-      const draft=this.snapshot()
+      const draft=structuredClone(this.state)
       const changed=append(draft,[issue])
       await save()
       if (changed) await this.commit(draft,true)

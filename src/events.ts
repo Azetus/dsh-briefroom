@@ -22,6 +22,10 @@ export interface EventCheck {
   conditionIds:string[]
   /** Snapshot in the same order as conditionIds. Older checks had no labels. */
   conditionLabels?:string[]
+  /** Earlier assessment revised for these conditions in the same edition. */
+  replaces?:string
+  /** Compare submitted channel notes without copying source memory into the timeline. */
+  noteDigest?:string
   kind:CheckKind
   summary:string
   delta?:string
@@ -107,8 +111,14 @@ export interface EventCandidate {
     latest?:string;delta?:string;unresolved?:string
     reported?:{storyId:string;summary:string}
   }[]
+  /** Already checked in this edition. Returned separately on retry. */
+  recorded?:{
+    checkId:string;conditionIds:string[];conditionLabels:string[];kind:CheckKind
+    summary:string;changeId?:string
+  }[]
   /** A shared legacy result cannot be attributed to a specific condition. */
   latest?:string
+  latestConditionIds?:string[]
   lastStoryId?:string
   lastTitle?:string
 }

@@ -49,14 +49,16 @@ function preview(check:EventCheck):CheckPreview {
 }
 
 function compact(event:NewsEvent,count:number):EventPreview {
-  // Keep all outcomes from a single submission together, including list's
-  // one-round preview. Never infer one condition's status from another.
+  // Show the effective results together. Superseded versions remain in the
+  // reader's full timeline without crowding out other rounds in tool replies.
+  const revised=new Set(event.checks.flatMap(c=>c.replaces ?? []))
+  const effective=event.checks.filter(c=>!revised.has(c.id) || c.pendingFor?.length)
   let end=count
-  while (end<event.checks.length && event.checks[end].runId===event.checks[end-1].runId) end++
+  while (end<effective.length && effective[end].runId===effective[end-1].runId) end++
   // A frequently checked condition must not hide another's latest result
   // or an older deferred update. Keep at most two short summaries per follow.
   const summaries=new Map<string,{latest:EventCheck;pendingCount:number;pending?:EventCheck}>()
-  for(const check of event.checks) {
+  for(const check of effective) {
     for(const id of check.pendingFor ?? check.conditionIds) {
       const item=summaries.get(id) ?? {latest:check,pendingCount:0}
       if(check.pending) {
@@ -73,7 +75,8 @@ function compact(event:NewsEvent,count:number):EventPreview {
       ...(info?.pending && info.pending!==info.latest && {latestPending:preview(info.pending)}),
     }
   })
-  return {...event,follows,stories:event.stories.slice(0,count),checks:event.checks.slice(0,end)}
+  const checks=effective.slice(0,end).map(({noteDigest:_,...check})=>check)
+  return {...event,follows,stories:event.stories.slice(0,count),checks}
 }
 
 function lookup(state:EventSnapshot,command:EventAction) {

@@ -8,7 +8,8 @@ const str=z.string()
 const int=z.number().int().nonnegative()
 const day=86_400_000
 export const limits={channels:120,visits:24,unassigned:180,methods:36,insights:12,bytes:1_500_000}
-const ref=z.object({runId:str,storyId:str.optional(),eventId:str.optional(),title:str.optional(),candidates:z.array(str)})
+const ref=z.object({runId:str,storyId:str.optional(),eventId:str.optional(),checkId:str.optional(),
+  title:str.optional(),candidates:z.array(str)})
 const visitSchema=z.object({
   id:str,runId:str,at:int,tool:z.enum(['web_search','web_fetch']),
   outcome:z.enum(['success','empty','http_error','tool_error']),
@@ -21,6 +22,8 @@ const visitSchema=z.object({
 const insightSchema=z.object({id:str,text:str,visits:z.array(str),
   revision:int.optional(),reason:str.optional(),technique:technique.optional(),
   groups:z.array(z.array(str)).optional(),
+  // Singleton evidence derived solely from check annotations, keyed by visit.
+  checks:z.record(str,z.array(str)).optional(),
   method:z.object({when:str,compare:str,against:str}).optional()})
 const channelSchema=z.object({
   id:str,name:str,publisher:str.optional(),kind:str.optional(),inactive:z.boolean(),at:int,
@@ -118,8 +121,15 @@ export function supported(items:Insight[],evidence:Map<string,Visit>,max:number)
   return items.flatMap(item=>{
     const newest=(a:string,b:string)=>evidence.get(b)!.at-evidence.get(a)!.at
     const seen=new Set<string>()
+    const checks:Record<string,string[]>={}
     const groups=evidenceGroups(item).filter(ids=>{
       if(!ids.length || !ids.every(id=>evidence.has(id))) return false
+      const id=ids[0]
+      if(ids.length===1 && item.checks?.[id]) {
+        const active=item.checks[id].filter(checkId=>evidence.get(id)!.refs.some(r=>r.checkId===checkId))
+        if(!active.length) return false
+        checks[id]=active
+      }
       const key=JSON.stringify(ids.toSorted())
       if(seen.has(key)) return false
       seen.add(key)
@@ -127,6 +137,11 @@ export function supported(items:Insight[],evidence:Map<string,Visit>,max:number)
     }).map(ids=>ids.toSorted(newest)).sort((a,b)=>newest(a[0],b[0])).slice(0,12)
     if(!groups.length) return []
     const kept={...item,visits:[...new Set(groups.flat())].sort(newest)}
+    if(item.checks) {
+      for(const id of Object.keys(checks)) if(!groups.some(g=>g.length===1 && g[0]===id)) delete checks[id]
+      if(Object.keys(checks).length) kept.checks=checks
+      else delete kept.checks
+    }
     if(groups.some(ids=>ids.length>1)) kept.groups=groups
     else delete kept.groups
     return [kept]

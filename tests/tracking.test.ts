@@ -110,6 +110,7 @@ test('真实注册的工具对每项结果核实当次取页；批次重放幂�
   assert.deepEqual(change,JSON.parse(JSON.stringify(change)))
   const changeIds=change.results.map(r=>r.changeId)
   assert.equal(new Set(changeIds).size,2)
+  await assert.rejects(call('check',{eventId,results:[results[0]],replaces:changeIds[0]}),/put replaces.*inside each item/)
   const replay=await call('check',{eventId,results}) as {duplicate:boolean}
   assert(replay.duplicate)
   assert.equal(state.events[0].checks.length,2)

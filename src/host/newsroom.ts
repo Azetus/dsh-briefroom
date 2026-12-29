@@ -119,7 +119,7 @@ export class Newsroom {
   }
   hasEvidence=(ref:Reference)=>{
     if(ref.storyId) return !!this.issues.find(i=>i.runId===ref.runId)?.stories.some(s=>s.id===ref.storyId)
-    return !!ref.eventId && !!this.events?.hasCheck(ref.eventId,ref.runId)
+    return !!ref.eventId && !!this.events?.hasCheck(ref.eventId,ref.runId,ref.checkId)
   }
 
   attachLibrary(library:LibraryService) {this.library=library}
@@ -183,21 +183,28 @@ export class Newsroom {
   eventFor(storyId:string) { return this.events?.eventFor(storyId) }
 
   async checkEvent(sessionId:string,runId:string,input:unknown,signal:AbortSignal) {
-    signal.throwIfAborted()
-    if (!this.events || this.current(sessionId)!==runId || this.publishing.has(runId) ||
-        this.issues.some(i=>i.runId===runId)) throw new Error('仅允许本期主编在交稿前记录查证。')
+    // A retry can reuse both the session and the run ID while a write is queued.
+    const edition=this.edition
+    const verify=()=>{
+      signal.throwIfAborted()
+      if (!this.events || this.edition!==edition || this.current(sessionId)!==runId || this.publishing.has(runId) ||
+          this.issues.some(i=>i.runId===runId)) throw new Error('仅允许本期主编在交稿前记录查证。')
+      return this.events
+    }
+    const events=verify()
     const check=eventCheckSchema.parse(input)
     const outcomes=checkOutcomes(check)
     if (outcomes.some(row=>row.sources?.some(href=>!this.fetched.has(evidenceKey(href))))) {
       throw new Error('查证只接受本期主编或成员用 web_fetch 成功读取的公开终址。')
     }
     const attempt=this.sourceAttempt
-    const result=await this.events.check(runId,check,signal)
+    const result=await events.check(runId,check,signal,verify)
     if(result.ok && !result.duplicate) {
-      for (const row of outcomes) {
-        if (row.kind==='failed') continue
+      for (const [index,row] of outcomes.entries()) {
+        const recorded=result.results?.[index]
+        if (!recorded || recorded.duplicate || row.kind==='failed') continue
         attempt?.note((row.sources ?? []).map(href=>({
-          ...row.notes?.find(n=>n.href===href),href,eventId:check.eventId,title:row.summary,
+          ...row.notes?.find(n=>n.href===href),href,eventId:check.eventId,checkId:recorded.checkId,title:row.summary,
         })))
       }
     }
@@ -454,6 +461,11 @@ export class Newsroom {
     try {
       if (!incoming || !task.sessionId) task.sessionId = await this.sessions.ensure(task.sessionId, title)
       if (!active(task) || this.closed) return
+      if (!isQuestion(task) && task.configuration && this.events) {
+        const {coverage,slotId,fields}=task.configuration
+        await this.events.reserve(task.id,coverage?.map(c=>c.slotId) ?? slotId,fields)
+        if (!active(task) || this.closed) return
+      }
       task.status = 'running'
       await this.save(task)
       this.notify()

@@ -40,7 +40,7 @@ export function registerTracking(ctx:Context,events:EventService,room:Newsroom,s
   const tools:{register(definition:unknown):void}=ctx.get('tools')
   tools.register({
     name:'briefroom_check',host:'independent',parameters,
-    description:'Lead editor only. Submit once per due event with runId, eventId and results for the conditions actually checked. Each needs conditionId, kind, summary and final source URLs in sources unless failed. A shared outcome can instead use top-level kind, summary, sources and optional conditionIds. Each material result returns a changeId for this or a later edition.',
+    description:'Current lead before publication. Submit assigned conditions in one or more batches with runId, eventId and results. Each needs conditionId, kind, summary and fetched final URLs in sources unless failed. Each returns checkId, plus changeId if pending. To revise, set results[].replaces to that condition’s current checkId and resubmit the complete assessment. For a shared outcome omit results and use top-level fields with conditionIds.',
     output:{schema:{type:'object',additionalProperties:true},render:(_:unknown,value:unknown)=>[{type:'text',text:JSON.stringify(value)}]},
     execute(input:unknown,{agent,signal}:CheckCall){
       if (agent.session.header.origin==='subagent') throw new Error('仅允许当期主编提交查证。')

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { appliesTo, type EventCheck, type EventPending, type EventPlan, type EventSnapshot, type Follow, type NewsEvent } from '../events.ts'
@@ -14,6 +14,7 @@ const conditionLimit=4
 const pendingLimit=4
 const reference=z.string().trim().min(1).max(256)
 const outcome=z.strictObject({
+  replaces:reference.optional().describe('To amend this edition’s current assessment, supply its checkId and a complete replacement including all applicable evidence.'),
   notes:z.array(annotated).max(4).optional().describe('Optional channel and evidence notes for the same URLs as sources.'),
   kind:z.enum(['baseline','unchanged','repost','progress','met','correction','failed'])
     .describe('Only progress, met (condition satisfied) and correction qualify as pending news. Distinguish a first baseline from unchanged facts, reposts or failed verification.'),
@@ -33,11 +34,11 @@ export const eventCheckSchema=z.strictObject({
   ...shared.partial().shape,
   eventId:reference,
   results:z.array(outcome.extend({conditionId:reference})).min(1).max(conditionLimit).optional()
-    .describe('One result per investigated condition. Use instead of all top-level outcome fields. Omit unchecked conditions.'),
+    .describe('One result per investigated condition. Put replaces inside each revised result. Omit all top-level outcome fields and unchecked conditions.'),
 }).refine(data=>data.results
   ? !Object.keys(shared.shape).some(key=>Object.hasOwn(data,key))
   : !!data.kind && !!data.summary,
-{message:'Submit either results or a shared kind and summary, never both.'})
+{message:'Submit either results or a shared top-level outcome, never both. When using results, put replaces and all other assessment fields inside each item.'})
 
 export function checkOutcomes(input:z.infer<typeof eventCheckSchema>):z.infer<typeof shared>[] {
   if (input.results) return input.results.map(({conditionId,...result})=>({...result,conditionIds:[conditionId]}))
@@ -107,20 +108,67 @@ function advance(follow:Follow,check:EventCheck) {
 
 type Choice={event:NewsEvent;conditions:Follow[];score:number}
 type Pending={event:NewsEvent;check:EventCheck;rank:number}
-export interface CheckResult {
-  ok:boolean;status:string;message:string;changeId?:string;duplicate?:boolean
-  results?:{conditionIds:string[];kind:EventCheck['kind'];changeId?:string}[]
+export interface EventState extends EventSnapshot {
+  /** One retryable edition, at most three events with four conditions each. */
+  assignment?:{runId:string;events:{eventId:string;conditions:Follow[]}[]}
 }
 
-function receipt(checks:EventCheck[],duplicate=false):CheckResult {
+// Recompute from the pre-investigation baseline, including on the third or
+// later revision. A reader edit or a check from another edition invalidates it.
+function stillAssigned(event:NewsEvent,runId:string,before:Follow,now:number,slots:Slots) {
+  const follow=event.follows.find(f=>f.id===before.id)
+  if (!follow || !active(follow,now,slots)) return false
+  const last=event.checks.find(c=>c.runId===runId && appliesTo(c,follow.id))
+  const expected={...before}
+  if (last) advance(expected,last)
+  return isDeepStrictEqual(follow,expected)
+}
+
+type Outcome=z.infer<typeof shared>
+
+function submission(row:Outcome) {
+  const notes=row.notes?.map(n=>citationNote.parse(n))
+  // Only the extra learning fields need a digest. Older citation-only
+  // assessments can still be compared without knowing these fields.
+  const extra=notes?.length && !isDeepStrictEqual(row.notes,notes)
+  return {
+    kind:row.kind,summary:row.summary,
+    ...(row.replaces && {replaces:row.replaces}),
+    ...(row.delta && {delta:row.delta}),...(row.unresolved && {unresolved:row.unresolved}),
+    sources:[...new Set(row.sources ?? [])],
+    ...(notes?.length && {notes}),
+    ...(extra && {noteDigest:createHash('sha256').update(JSON.stringify(row.notes!.toSorted(byHref))).digest('hex')}),
+  }
+}
+
+function byHref(a:{href:string},b:{href:string}) {
+  return a.href<b.href ? -1 : a.href>b.href ? 1 : 0
+}
+
+function identical(check:EventCheck,ids:string[],data:ReturnType<typeof submission>) {
+  return check.kind===data.kind && check.summary===data.summary && check.replaces===data.replaces &&
+    check.delta===data.delta && check.unresolved===data.unresolved &&
+    isDeepStrictEqual(check.conditionIds.toSorted(),ids.toSorted()) &&
+    isDeepStrictEqual(check.sources.toSorted(),data.sources.toSorted()) &&
+    check.noteDigest===data.noteDigest && isDeepStrictEqual(check.notes?.toSorted(byHref),data.notes?.toSorted(byHref))
+}
+
+export interface CheckResult {
+  ok:boolean;status:string;message:string;checkId?:string;changeId?:string;duplicate?:boolean
+  results?:{conditionIds:string[];checkId:string;kind:EventCheck['kind'];changeId?:string;duplicate?:boolean}[]
+}
+
+function receipt(checks:EventCheck[],replayed:Set<EventCheck>):CheckResult {
+  const duplicate=checks.length>0 && replayed.size===checks.length
   const results=checks.map(c=>({
-    conditionIds:[...c.conditionIds],kind:c.kind,...(c.pending && {changeId:c.id}),
+    conditionIds:[...c.pendingFor ?? c.conditionIds],checkId:c.id,kind:c.kind,...(c.pending && {changeId:c.id}),
+    ...(!duplicate && replayed.has(c) && {duplicate:true}),
   }))
   const only=results.length===1 ? results[0] : undefined
   return {
     ok:true,status:only?.kind ?? 'recorded',results,
-    ...(only?.changeId && {changeId:only.changeId}),...(duplicate && {duplicate:true}),
-    message:duplicate?'本期已记录该事件，不重复提交。':results.some(r=>r.changeId)
+    ...(only && {checkId:only.checkId}),...(only?.changeId && {changeId:only.changeId}),...(duplicate && {duplicate:true}),
+    message:duplicate?'这些结果已保存，未重复记录。':results.some(r=>r.changeId)
       ? '已记录待刊变化。交稿时按实际报道内容提供 eventId 和对应的 changeIds。'
       : '已记录核查结果，未新增待刊变化。',
   }
@@ -128,10 +176,15 @@ function receipt(checks:EventCheck[],duplicate=false):CheckResult {
 
 export class EventPlanner {
   private readonly recent=new Map<string,number>()
-  private readonly selections=new Map<string,{key:string;plan:EventPlan;conditions:Map<string,Follow[]>}>()
+  private readonly selections=new Map<string,{key:string;plan:EventPlan;slots:Slots;conditions:Map<string,Follow[]>}>()
   private readonly queue=new Map<string,{turn:number;shown:boolean}>()
   private round=0
   private order=0
+
+  assignment(runId:string) {
+    const {conditions}=this.selections.get(runId)!
+    return {runId,events:Array.from(conditions,([eventId,conditions])=>({eventId,conditions}))}
+  }
 
   // An offer affects rotation only, never the stored pending or reported state.
   // Keep valid offers on retries. Across editions favour different events,
@@ -169,10 +222,13 @@ export class EventPlanner {
     return selected
   }
 
-  choose(state:EventSnapshot,runId:string,slotId:Slots,fields:SettingsFields,now:number):EventPlan {
+  choose(state:EventState,runId:string,slotId:Slots,fields:SettingsFields,now:number):EventPlan {
     const key=JSON.stringify([state.version,now,slotId,fields.scope,fields.topics,fields.regions])
     const prior=this.selections.get(runId)
     if (prior?.key===key) return structuredClone(prior.plan)
+    const original=state.assignment?.runId===runId
+      ? new Map(state.assignment.events.map(e=>[e.eventId,e.conditions]))
+      : undefined
     const candidates:Choice[]=[]
     const pending:Pending[]=[]
     const live=new Set<string>()
@@ -192,30 +248,44 @@ export class EventPlanner {
           pending.push({event,check,rank:check.kind==='correction'?2:check.kind==='met'?1:0})
         }
       }
-      if (done) continue
+      if (original) {
+        const conditions=original.get(event.id)?.filter(f=>stillAssigned(event,runId,f,now,slotId))
+        if (conditions?.length) candidates.push({event,conditions,score:0})
+        continue
+      }
+      if (done) continue // legacy edition without a pre-check scheduling snapshot
       const conditions=enabled.filter(f=>f.nextAt<=now)
         .sort((a,b)=>urgency(b,now)-urgency(a,now) || a.nextAt-b.nextAt).slice(0,conditionLimit)
       if (!conditions.length) continue
       candidates.push({event,conditions,score:urgency(conditions[0],now)+(related?1:0)})
     }
     for(const id of this.queue.keys()) if(!live.has(id)) this.queue.delete(id)
-    const pinned=new Map(prior?.plan.checks.map((check,index)=>[check.eventId,index]))
+    const order=original ? Array.from(original.keys()) : prior?.plan.checks.map(c=>c.eventId) ?? []
+    const pinned=new Map(order.map((id,index)=>[id,index]))
     const slots=candidates.sort((a,b)=>(pinned.get(a.event.id) ?? checkLimit)-(pinned.get(b.event.id) ?? checkLimit) ||
       b.score-a.score ||
       (this.recent.get(a.event.id) ?? 0)-(this.recent.get(b.event.id) ?? 0) ||
       a.conditions[0].nextAt-b.conditions[0].nextAt || a.event.id.localeCompare(b.event.id))
-      .slice(0,Math.max(0,checkLimit-spent))
-    const selected=new Map<string,Follow[]>()
+      .slice(0,original ? checkLimit : Math.max(0,checkLimit-spent))
+    const selected=original ?? new Map<string,Follow[]>()
     const checks=slots.map(({event,conditions})=>{
       if(!pinned.has(event.id)) this.recent.set(event.id,++this.order)
-      selected.set(event.id,structuredClone(conditions))
-      const latest=event.checks.find(c=>c.conditionIds.length>1 && conditions.some(f=>appliesTo(c,f.id))
+      if (!original) selected.set(event.id,structuredClone(conditions))
+      const recorded=event.checks.filter(c=>c.runId===runId).flatMap(c=>{
+        const applicable=conditions.filter(f=>appliesTo(c,f.id))
+        return applicable.length ? [{checkId:c.id,kind:c.kind,summary:c.summary,
+          conditionIds:applicable.map(f=>f.id),conditionLabels:applicable.map(f=>f.condition),
+          ...(c.pending && {changeId:c.id})}] : []
+      })
+      const remaining=conditions.filter(f=>!recorded.some(c=>c.conditionIds.includes(f.id)))
+      const latest=event.checks.find(c=>c.conditionIds.length>1 && remaining.some(f=>appliesTo(c,f.id))
         && ['baseline','progress','met','correction'].includes(c.kind))
       const last=event.stories[0]
       return {
         eventId:event.id,name:event.name,
-        conditions:conditions.map(f=>context(event,f)),
-        ...(latest && {latest:latest.summary}),
+        conditions:remaining.map(f=>context(event,f)),
+        ...(recorded.length && {recorded}),
+        ...(latest && {latest:latest.summary,latestConditionIds:remaining.filter(f=>appliesTo(latest,f.id)).map(f=>f.id)}),
         ...(last && {lastStoryId:last.storyId,lastTitle:last.title}),
       }
     })
@@ -229,31 +299,35 @@ export class EventPlanner {
           ...(event.stories.length && {previousId:event.stories[0].storyId}),
         }
       })}
-    this.selections.set(runId,{key,plan,conditions:selected})
+    this.selections.set(runId,{key,plan,conditions:selected,slots:slotId})
     if (this.selections.size>16) this.selections.delete(this.selections.keys().next().value!)
     return structuredClone(plan)
   }
 
-  record(state:EventSnapshot,runId:string,input:unknown,now:number):CheckResult {
+  record(state:EventState,runId:string,input:unknown,now:number):CheckResult {
     const invalid=(message:string)=>({ok:false,status:'invalid',message})
     const data=eventCheckSchema.safeParse(input).data
     if (!data || !runId) return invalid('请核对事件 ID、核实结果与公开链接格式。')
     const event=state.events.find(e=>e.id===data.eventId)
     if (!event) return invalid('未找到对应的追踪事件。')
+    const selection=this.selections.get(runId)
     const prior=event.checks.filter(c=>c.runId===runId)
-    if (prior.length) return receipt(prior,true)
-    const proposed=this.selections.get(runId)?.conditions.get(event.id)
-    if (!proposed) return invalid('此事件不在本期核查清单内。')
+    const proposed=selection?.conditions.get(event.id)
+    const reserved=state.assignment?.runId===runId
+      ? state.assignment.events.find(e=>e.eventId===event.id)?.conditions : undefined
+    const assigned=proposed ?? reserved
+    if (!proposed && !prior.length) return invalid('此事件不在本期核查清单内。')
     const checks:EventCheck[]=[]
-    const checked=new Map<Follow,EventCheck>()
+    const replayed=new Set<EventCheck>()
+    const checked=new Set<string>()
     let similar=false
     for (const row of checkOutcomes(data)) {
-      const ids=row.conditionIds ?? proposed.map(f=>f.id)
+      // On restart an identical replay may arrive before the next plan is
+      // rendered. A new write still requires the live assignment below.
+      const ids=row.conditionIds ?? assigned?.map(f=>f.id) ?? prior.flatMap(c=>c.pendingFor ?? c.conditionIds)
       const conditions=event.follows.filter(f=>ids.includes(f.id))
-      if (conditions.length!==ids.length || conditions.some(f=>checked.has(f) ||
-          !isDeepStrictEqual(f,proposed.find(p=>p.id===f.id)) || !active(f,now,f.slotId))) {
-        return invalid('追踪条件重复、已变化、过期或不在本期核查清单内，请重新核对。')
-      }
+      if (!ids.length || conditions.length!==ids.length || ids.some(id=>checked.has(id))) return invalid('追踪条件重复或不存在。')
+      for (const id of ids) checked.add(id)
       if (row.kind!=='failed' && !row.sources?.length) return invalid('核实结果需要公开来源。无法核实时请提交 failed。')
       if (row.notes && new Set(row.notes.map(n=>n.href)).size!==row.notes.length) {
         return invalid('同一条件的同一来源请合并标注。')
@@ -262,12 +336,35 @@ export class EventPlanner {
         return invalid('只标注本次已核实的正文来源。')
       }
       if (row.kind==='correction' && !event.stories.length) return invalid('此事件尚无可回链的旧报道。')
+      const current=prior.filter(c=>ids.some(id=>appliesTo(c,id)))
+      const old=current.length===1 ? current[0] : undefined
+      const facts=submission(row)
+      const replay=old && identical(old,ids,facts) && ids.every(id=>appliesTo(old,id))
+      const offered=selection?.plan.checks.some(c=>c.eventId===event.id)
+      const eligible=conditions.every(f=>{
+        // Older editions have no saved baseline. Never infer one for a write.
+        if (!assigned) return replay && active(f,now,selection?.slots)
+        const before=assigned.find(p=>p.id===f.id)
+        return before && stillAssigned(event,runId,before,now,selection?.slots)
+      })
+      if (!eligible || (!replay && (!proposed || !offered))) {
+        return invalid('追踪条件已变化、过期或不在本期核查清单内，请重新核对。')
+      }
+      if (replay) {
+        replayed.add(old)
+        checks.push(old)
+        continue
+      }
+      if (row.replaces || current.length) {
+        if (!old || old.reportedStoryId || old.id!==row.replaces || !ids.every(id=>appliesTo(old,id))) {
+          return {...receipt(current,new Set()),ok:false,status:'conflict',
+            message:'本批未保存。请核对当前结果，修订时按条件提供 replaces 和对应的最新 checkId，未查项单独提交。'}
+        }
+      }
       const check:EventCheck={
-        id:randomUUID(),runId,checkedAt:now,kind:row.kind,summary:row.summary,
+        id:randomUUID(),runId,checkedAt:now,...facts,
         conditionIds:conditions.map(f=>f.id),conditionLabels:conditions.map(f=>f.condition),
-        sources:[...new Set(row.sources ?? [])],pending:['progress','met','correction'].includes(row.kind),
-        ...(row.delta && {delta:row.delta}),...(row.unresolved && {unresolved:row.unresolved}),
-        ...(row.notes?.length && {notes:row.notes.map(n=>citationNote.parse(n))}),
+        pending:['progress','met','correction'].includes(row.kind),
       }
       // A return to a previous state may use the same words. A text match
       // warrants review, but does not overrule the verified editorial judgment.
@@ -276,11 +373,25 @@ export class EventPlanner {
         similar=event.checks.some(c=>c.kind!=='failed' && ids.some(id=>appliesTo(c,id)) && evidenceKey(c.summary)===summary)
       }
       checks.push(check)
-      for (const f of conditions) checked.set(f,check)
     }
-    for (const [follow,check] of checked) advance(follow,check)
-    event.checks.unshift(...checks)
-    const result=receipt(checks)
+    const result=receipt(checks,replayed)
+    if (result.duplicate) return result
+    // Validate the entire batch before changing any shared result or interval.
+    const updates=checks.filter(c=>!replayed.has(c))
+    for (const check of updates) {
+      if (check.replaces) {
+        const old=prior.find(c=>c.id===check.replaces)!
+        old.pendingFor=(old.pendingFor ?? old.conditionIds).filter(id=>!check.conditionIds.includes(id))
+        if (!old.pendingFor.length) old.pending=false
+      }
+      for (const id of check.conditionIds) {
+        const follow=event.follows.find(f=>f.id===id)!
+        follow.unchangedCount=proposed!.find(f=>f.id===id)!.unchangedCount
+        advance(follow,check)
+      }
+    }
+    event.checks.unshift(...updates)
+    if (state.assignment?.runId!==runId) state.assignment=this.assignment(runId)
     if (similar) result.message+=' 同一条件曾出现相同摘要，刊登前请确认事实差异。'
     return result
   }

@@ -166,7 +166,10 @@ export function manageSources(state:SourceState,op:SourceCommand) {
   channel.visits=[...new Map([...channel.visits,...other.visits].map(v=>[v.id,v])).values()]
   for(const item of other.insights) {
     const existing=channel.insights.find(i=>i.text===item.text)
-    if(existing) addEvidence(existing,evidenceGroups(item))
+    if(existing) {
+      addEvidence(existing,evidenceGroups(item))
+      if(item.checks) existing.checks={...existing.checks,...item.checks}
+    }
     else channel.insights.push(item)
   }
   state.channels=state.channels.filter(c=>c!==other)

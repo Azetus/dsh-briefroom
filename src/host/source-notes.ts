@@ -37,7 +37,7 @@ export const note=z.object({
 })
 export const annotated=note.extend({href:publicUrl})
 export type Annotation=z.infer<typeof annotated>
-export type Contribution=Annotation & {topic?:string;storyId?:string;eventId?:string;title?:string}
+export type Contribution=Annotation & {topic?:string;storyId?:string;eventId?:string;checkId?:string;title?:string}
 export const citationNote=citation.extend({href:publicUrl})
 export const noteProperties=z.toJSONSchema(note,{io:'input',target:'draft-7'}).properties!
 

@@ -91,7 +91,12 @@ export class SourceAttempt {
     if(!learn || this.generation===undefined) return
     await this.store.learn(this.generation,fingerprint(this.runId,this.attemptId),draft=>{
       cleanSources(draft,this.exists,this.store.now())
-      learnBatch(draft,[...this.entries.values()],this.contributions,this.suggested,this.review)
+      // A later check may have replaced a conclusion since its note arrived.
+      // Keep the actual visits, but don't let the old note assign their owner.
+      const live=this.contributions.filter(n=>!n.checkId || this.exists({
+        runId:this.runId,eventId:n.eventId,checkId:n.checkId,
+      }))
+      learnBatch(draft,[...this.entries.values()],live,this.suggested,this.review)
       for(const channel of draft.channels) if(this.suggested.has(channel.id)) channel.lastSuggested=this.store.now()
     })
   }

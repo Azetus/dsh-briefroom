@@ -405,3 +405,72 @@ test('记忆关闭后主编仍能凭已分配的待刊变化回查历史证据�
   assert.equal(f.view().channels[0].observations.length,1)
   assert.equal(f.events.snapshot().events[0].checks[0].reportedStoryId,b.runId+'-1')
 })
+
+test('补核重放逐项去重，重试修订须重取页且只撤回对应核查的旁注',async t=>{
+  const f=await setup(t)
+  for(const condition of ['Release date','Price'])
+    await f.events.action({action:'add',name:'Release',condition})
+  const {id:eventId,follows}=f.events.snapshot().events[0]
+  const [date,price]=follows.map(({id},i)=>({
+    conditionId:id,kind:'progress',summary:i?'Price announced':'Date announced',sources:[href],
+    notes:[{href,channel,insight:i?'Price table':'Release date table'}],
+  }))
+  const a=await f.start()
+  a.web()
+  const first=await f.room.checkEvent(a.session,a.runId,{eventId,results:[date]},signal)
+  const batch=await f.room.checkEvent(a.session,a.runId,{eventId,results:[date,price]},signal)
+  assert.equal(batch.results?.length,2)
+  await a.finish('failed')
+  assert.equal(f.store.state.channels[0].visits[0].refs.length,2)
+  const b=await f.start('retry')
+  const historical={action:'pending',eventId,changeId:first.changeId}
+  assert.deepEqual(await b.research(historical),{historical:true,sources:[href]})
+  const update={eventId,results:[{...date,replaces:first.changeId,kind:'unchanged',summary:'Not confirmed',
+    notes:[{href,channel,insight:'The date is a placeholder.'}]}]}
+  await assert.rejects(f.room.checkEvent(b.session,b.runId,update,signal),/web_fetch/)
+  b.web()
+  assert.ok((await f.room.checkEvent(b.session,b.runId,update,signal)).ok)
+  await assert.rejects(b.research(historical),/pending/)
+  assert.deepEqual(await b.research({...historical,changeId:batch.results![1].changeId}),{historical:true,sources:[href]})
+  assert.deepEqual(f.view().channels[0].insights.map(i=>i.text),['Price table'])
+  await b.publish({eventId,changeId:batch.results![1].changeId,sources:[{href,title:'News',publisher:'Desk'}]})
+  await b.finish()
+  const view=f.view().channels[0]
+  assert.equal(view.observations.length,2)
+  assert.deepEqual(view.insights.map(i=>i.text).sort(),['Price table','The date is a placeholder.'])
+})
+
+test('本地成员先后带回材料，主编可先报未核实，按新证据修订再补查另一条件',async t=>{
+  const f=await setup(t,'member')
+  for(const condition of ['Approval','Consideration'])
+    await f.events.action({action:'add',name:'Acquisition',condition})
+  const {id:eventId,follows}=f.events.snapshot().events[0]
+  const [approval,price]=follows.map(f=>f.id)
+  const a=await f.start()
+  const submit=(results:object[])=>f.room.checkEvent(a.session,a.runId,{eventId,results},signal)
+  const initial=await submit([{conditionId:approval,kind:'failed',summary:'No official statement yet'}])
+  assert(initial.checkId && !initial.changeId)
+  const decision={conditionId:approval,replaces:initial.checkId,kind:'met',summary:'Approved',sources:[href]}
+  await assert.rejects(submit([decision]),/web_fetch/)
+  a.memberFetch()
+  const approved=await submit([decision])
+  assert(approved.changeId)
+  a.memberFetch()
+  const increased=await submit([{conditionId:price,kind:'progress',summary:'Offer increased',sources:[href]}])
+  assert(increased.changeId)
+  await a.publish({eventId,changeId:increased.changeId})
+  await assert.rejects(submit([{...decision,replaces:approved.checkId}]),/主编/)
+  await a.finish()
+  assert.deepEqual(f.events.plan('next',undefined,fields).pending.map(c=>c.changeId),[approved.changeId])
+})
+
+test('已排队的核查在实际写入前取消采编，不得记录结果',async t=>{
+  const f=await setup(t)
+  const eventId=(await f.events.action({action:'add',name:'Release',condition:'Price'})).event!.id
+  const a=await f.start()
+  a.web()
+  const queued=f.room.checkEvent(a.session,a.runId,{eventId,kind:'met',summary:'Available',sources:[href]},signal)
+  await Promise.all([assert.rejects(queued,/主编/), f.room.cancel(a.attempt!)])
+  await a.finish('cancelled')
+  assert.deepEqual(f.events.snapshot().events[0].checks,[])
+})
