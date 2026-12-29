@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { activeEvidence,assignedTo,canonical,excluded,focus,supportsInterest,
+import { supports,assignedTo,canonical,excluded,focus,supportsInterest,
   type Catalog,type Evidence,type Inference,type Learning } from './interests.ts'
 
 const id=z.string().min(1).max(200)
@@ -57,7 +57,6 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
     return row
   }
   const mark=(row:Evidence)=>{row.reviewedAt=now}
-  const supports=(s:Evidence)=>activeEvidence(s) || (s.kind==='more' && !s.context && !s.id.startsWith('legacy-'))
   const acknowledge=(item:Inference)=>{
     item.reviewedAt=now
     item.version++
@@ -131,6 +130,7 @@ export function applyChanges({data,stories,blocked,now}:ReviewContext,offered:Of
       acknowledge(item)
     }
     for(const row of rows) {
+      if(row.kind==='more' && row.context==='suggestions_seen' && item.refs.includes(row.id)) row.acceptedExpansion=true
       mark(row)
       if(!reduction) delete row.related
     }

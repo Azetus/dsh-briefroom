@@ -24,6 +24,7 @@ const evidence=legacy.extend({
   origin:z.enum(['manual','edited','suggestion','unknown']).optional(),
   reviewedAt:z.number().optional(),related:id.optional(),
   context:z.enum(['tracked','saved_lead','suggestions_seen']).optional(),
+  acceptedExpansion:z.literal(true).optional(),
 })
 const inference=z.strictObject({
   id,version:z.number().int().positive(),topic,refs:z.array(id),against:z.array(id),
@@ -186,9 +187,17 @@ function previouslyEligible(signals:Evidence[],stories:Catalog) {
 export function activeEvidence(s:Evidence) {
   return s.kind==='question' && !!s.observation && (s.origin==='manual' || s.origin==='edited')
 }
+function independentExpansion(s:Evidence) {
+  if(s.kind!=='more' || s.id.startsWith('legacy-')) return false
+  // Past reviews could include these rows as context only. An upgrade must
+  // not turn one of those old rows into a new renewal or promotion.
+  return !s.context || (s.context==='suggestions_seen' && (s.reviewedAt===undefined || s.acceptedExpansion===true))
+}
+export function supports(s:Evidence) {
+  return activeEvidence(s) || independentExpansion(s)
+}
 export function supportsRecord(item:Inference,s:Evidence) {
-  return item.stage==='observation' || item.corrected || s.corrected || activeEvidence(s) ||
-    (s.kind==='more' && !s.context && !s.id.startsWith('legacy-'))
+  return item.stage==='observation' || item.corrected || s.corrected || supports(s)
 }
 export function lastSupport(item:Inference,signals:Map<string,Evidence>) {
   return Math.max(item.archive?.at ?? -Infinity,...item.refs.map(id=>{
@@ -204,7 +213,7 @@ export function suppressedArchive(item:Inference,blocked:string[]) {
 
 export function supportsInterest(rows:Evidence[],stories:Catalog) {
   if(rows.some(activeEvidence)) return true
-  const expanded=rows.filter(s=>s.kind==='more' && !s.context && !s.id.startsWith('legacy-'))
+  const expanded=rows.filter(independentExpansion)
   const first=expanded[0]
   if(!first) return false
   const event=stories.get(first.storyId)?.story.eventId

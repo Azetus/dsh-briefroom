@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { defaults } from '../src/settings.ts'
 import { InterestReview,type Change } from '../src/host/interest-review.ts'
-import { day } from '../src/host/interests.ts'
+import { day,indexStories,readLearning } from '../src/host/interests.ts'
 import type { Published } from '../src/shared.ts'
 import { readerLibrary } from './personalization-fixtures.ts'
 import { issues } from './fixtures.ts'
@@ -94,7 +94,7 @@ test('同一事件或同稿下的明确追问可形成短期兴趣，原样建�
   }
 })
 
-test('原始候选相同，只有不同事件的自主展开能归纳，已提供建议的曝光和追踪进展不会自证',async()=>{
+test('整期建议不证明单篇选题归属，明确的收藏或追踪展开仍不能自证',async()=>{
   for(const mode of ['independent','tracked','suggestions_seen','saved_lead']) {
     const f=fixture(3)
     for(const issue of f.days) {
@@ -113,10 +113,58 @@ test('原始候选相同，只有不同事件的自主展开能归纳，已提�
     assert.equal(rows.length,3)
     assert(rows.every(r=>r.context===(mode==='independent'?'unknown':mode)))
     await f.create()
-    assert.equal(!!f.library.hints(defaults),mode==='independent')
+    assert.equal(!!f.library.hints(defaults),mode==='independent' || mode==='suggestions_seen',mode)
     await f.library.memory({action:'clear',version:0})
     assert.deepEqual(f.stored(),{items:[],signals:[]})
   }
+})
+
+test('仅提示其他收藏时跨事件展开能补证及归档，单篇重复操作不会产生新依据',async()=>{
+  const f=fixture()
+  const open=async(n:number,expand:boolean)=>{
+    const issue=f.days[n]
+    const review=f.editor()
+    review.offered([{eventId:'other'}])
+    await f.library.commitReview(review,issue)
+    const progress={place:{issueId:issue.id,index:0,view:'story' as const},thread:[
+      {kind:'story' as const,index:0},...(expand?[{kind:'more' as const,index:0}]:[]),
+    ]}
+    await f.library.action({action:'progress',version:0,progress})
+    await f.library.action({action:'progress',version:0,progress})
+  }
+  await open(0,false)
+  assert.equal(f.read(f.attempt()).evidence.length,0)
+  await open(1,true)
+  await open(2,true)
+  assert.equal(f.read(f.attempt()).evidence.length,2)
+  await f.create()
+  assert.equal(f.library.snapshot().interests[0].stage,'short')
+  for(const [n,action] of ['confirm','revise','promote'].entries()){
+    f.clock.at+=day
+    await open(n+3,true)
+    await f.submit(({interests:[a],evidence:[s]})=>[{
+      action:action as 'confirm'|'revise'|'promote',id:a.id,version:a.version,
+      ...(action==='revise' && {topic:'部署成本'}),evidence:[s.id],
+    }])
+    assert.equal(f.library.snapshot().interests[0].lastSupportedAt,f.clock.at)
+  }
+  const last=f.clock.at
+  f.clock.at+=31*day
+  const [item]=f.library.snapshot().interests
+  assert.equal(item.stage,'long')
+  assert.equal(item.lastSupportedAt,last)
+  assert.match(f.library.hints(defaults),/部署成本/)
+})
+
+test('旧版已核对的整期建议下的展开不在升级时自动给短期兴趣续期',()=>{
+  const f=fixture()
+  const now=f.clock.at
+  const data=readLearning({items:[{id:'old',version:1,stage:'short',topic,refs:['q','m'],against:[]}],
+    signals:[
+      {id:'q',kind:'question',origin:'manual',observation:topic,issueId:'day0',storyId:'s0',topic,corrected:false,at:now-8*day,reviewedAt:now},
+      {id:'m',kind:'more',context:'suggestions_seen',issueId:'day1',storyId:'s1',topic,corrected:false,at:now-day,reviewedAt:now},
+    ]},indexStories(f.days),now)
+  assert.equal(data.items.length,0)
 })
 
 test('较新的反例不能延长支持，最后一条正面依据失效时反例不会重新变成可用支持',async()=>{
