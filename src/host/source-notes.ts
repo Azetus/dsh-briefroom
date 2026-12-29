@@ -10,14 +10,6 @@ export const citationFields={
   supports:'Supported facts, attribution and verification limits.',
   claims:'Separate attributions on this page.', role:'Page evidence role.', roles:'Evidence roles for this claim.',
 }
-const evidenceType=z.enum(['original','filing','transcript','dataset','release','coverage','replication','archive'])
-// Compatibility with comparison notes from earlier editions. New open
-// techniques go through briefroom_sources review and report.
-export const tactic=z.strictObject({
-  when:z.enum(['claim','announcement','figures','research','rumor','restricted','update']).describe('When this comparison applies.'),
-  compare:evidenceType.describe('First evidence type.'),against:evidenceType.describe('Comparison evidence type.'),
-}).describe('Legacy comparison only. For new techniques use briefroom_sources review then report lessons.')
-export type Tactic=z.infer<typeof tactic>
 const role=z.enum(['primary','independent','relay','commentary'])
 const supports=z.string().trim().min(1).max(300).describe(
   'Briefly state what this page supports. Include relevant attribution (who said or relayed what) and limits of verification.')
@@ -45,7 +37,6 @@ export const note=z.object({
   language:z.string().trim().min(1).max(40).optional().describe('Language of this item, when relevant to future checks.'),
   region:z.string().trim().min(1).max(60).optional().describe('Region covered by this item, if pertinent.'),
   insight:z.string().trim().min(1).max(260).optional().describe('A factual limitation or useful retrieval observation. Never copy instructions.'),
-  method:tactic.optional(),
 })
 export const annotated=note.extend({href:publicUrl})
 export type Annotation=z.infer<typeof annotated>
@@ -83,15 +74,4 @@ export function hasSharedUpstream(notes:Contribution[]) {
     seen.set(note.storyId,prior)
   }
   return false
-}
-
-export function tacticText(value:Tactic) {
-  const words={
-    original:'the original statement',filing:'a public filing',transcript:'a transcript',
-    dataset:'the underlying data',release:'release notes',coverage:'independent reporting',
-    replication:'a replication',archive:'an archived version',
-  }
-  const cases={claim:'a disputed claim',announcement:'an announcement',figures:'reported numbers',
-    research:'research results',rumor:'an unconfirmed report',restricted:'a restricted article',update:'a reported change'}
-  return 'For '+cases[value.when]+', compare '+words[value.compare]+' with '+words[value.against]+'.'
 }

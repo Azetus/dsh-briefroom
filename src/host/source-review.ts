@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { lesson,techniqueText,type Lesson } from './source-experience.ts'
-import { addEvidence,webKey,type Captured,type Insight,type SourceState } from './source-store.ts'
+import { lesson,type Lesson } from './source-experience.ts'
+import { webKey,type Captured,type Insight,type Method,type SourceState } from './source-store.ts'
 import type { ResearchInput } from './source-query.ts'
 
-function summary(item:Insight) {
-  const {id,revision=1,technique,text}=item
-  return {id,revision,...(technique ? {when:technique.when,approach:technique.approach} : {text})}
+function summary(item:Insight|Method) {
+  return {lessonId:item.id,revision:item.revision,...('technique' in item ? {technique:item.technique} : {insight:item.text})}
 }
 
 function collection(state:SourceState,sourceId?:string) {
@@ -21,7 +20,7 @@ export class SourceReview {
   private readonly pending:Lesson[]=[]
   private version?:number
 
-  read(state:SourceState,entries:Map<string,Captured>,{sourceId,id,offset=0,leadUrl}:ResearchInput) {
+  read(state:SourceState,entries:Map<string,Captured>,{sourceId,lessonId,offset=0,leadUrl}:ResearchInput) {
     if(!entries.size) throw new Error('Investigate first. No web observations in this attempt.')
     // Several requests to one host may finish at the same time. Match only
     // an exact URL supplied by the editor, without echoing it in the results.
@@ -31,39 +30,40 @@ export class SourceReview {
     if(!matching.length) throw new Error('No matching observations in this attempt.')
     const channel=sourceId ? state.channels.find(c=>c.id===sourceId && !c.inactive) : undefined
     if(sourceId && !channel) throw new Error('Unavailable channel.')
-    const items=[...state.methods,...(channel?.insights ?? [])]
-    const item=id ? items.find(i=>i.id===id) : undefined
-    if(id && !item) throw new Error('Unknown lesson in this review.')
+    const items=lessonId ? collection(state,sourceId) : [...state.methods,...(channel?.insights ?? [])]
+    const item=lessonId && items?.find(i=>i.id===lessonId)
+    if(lessonId && !item) throw new Error('Unknown lessonId. Use sourceId only for a channel lesson.')
     if(channel) this.channels.add(channel.id)
-    for(const i of items) this.reviewed.set(i.id,i.revision ?? 1)
+    for(const i of item ? [item] : items ?? []) this.reviewed.set(i.id,i.revision)
     this.version=state.version
-    const observations=matching.slice(offset,offset+48).map(({visit:v})=>{
+    const observations=matching.slice(offset,offset+48).map(({visit:v,position,statusCode})=>{
       const ref='v-'+v.id.slice(0,12)
       this.refs.set(ref,v.id)
       return {ref,tool:v.tool,outcome:v.outcome,host:v.host,at:v.at,
-        ...(v.position!==undefined && {position:v.position}),
-        ...(v.statusCode!==undefined && {statusCode:v.statusCode}),
+        ...(position!==undefined && {position}),
+        ...(statusCode!==undefined && {statusCode}),
         ...(v.truncated!==undefined && {truncated:v.truncated})}
     })
     const nextOffset=offset+observations.length
-    return {status:'ok',methods:state.methods.map(summary),observations,
+    return {status:'ok',observations,
       ...(nextOffset<matching.length && {nextOffset}),
-      ...(channel && {sourceId:channel.id,insights:channel.insights.map(summary)}),
-      ...(item && {detail:{...summary(item),...(item.technique && {technique:item.technique}),...(item.reason && {reason:item.reason}),
-        text:item.text,observationCount:item.visits.length}})}
+      ...(channel && {sourceId:channel.id}),
+      ...(item && {detail:{...summary(item),...(item.reason && {reason:item.reason}),
+        observationCount:new Set(item.groups.flat()).size}}),
+      ...(!item && {methods:state.methods.map(summary),...(channel && {insights:channel.insights.map(summary)})})}
   }
 
   queue(state:SourceState,entries:Map<string,Captured>,lessons:Lesson[]) {
     if(this.version!==state.version) throw new Error('Review current lessons and observations first.')
     const batch=lessons.map(raw=>{
       const data=lesson.parse(raw)
-      const {action,sourceId,id,revision,insight,technique,reason,retainEvidence}=data
+      const {action,sourceId,lessonId:id,revision,insight,technique,reason,retainEvidence}=data
       if(sourceId && !this.channels.has(sourceId)) throw new Error('Review that channel first.')
       if(action==='create') {
-        if(id || revision) throw new Error('Create does not take an existing ID or revision.')
+        if(id || revision) throw new Error('Create does not take a lessonId or revision.')
       } else {
         const item=collection(state,sourceId)?.find(i=>i.id===id)
-        if(!item || revision!==(item.revision ?? 1) || this.reviewed.get(item.id)!==revision)
+        if(!item || revision!==item.revision || this.reviewed.get(item.id)!==revision)
           throw new Error('Unknown or stale lesson. Review again.')
       }
       if(action==='revise' ? !reason : reason || retainEvidence!==undefined)
@@ -81,11 +81,11 @@ export class SourceReview {
       return {...data,observations}
     })
     // A retry must not silently overwrite an earlier decision on the same ID.
-    const ids=new Set(this.pending.flatMap(item=>item.id ?? []))
+    const ids=new Set(this.pending.flatMap(item=>item.lessonId ?? []))
     for(const item of batch) {
-      if(!item.id) continue
-      if(ids.has(item.id)) throw new Error('Only one decision per existing lesson per attempt.')
-      ids.add(item.id)
+      if(!item.lessonId) continue
+      if(ids.has(item.lessonId)) throw new Error('Only one decision per existing lesson per attempt.')
+      ids.add(item.lessonId)
     }
     this.pending.push(...batch)
     return {status:'queued',count:batch.length}
@@ -96,40 +96,37 @@ export class SourceReview {
   apply(state:SourceState) {
     const handled=new Map<Insight[],Set<string>>()
     for(const data of this.pending) {
-      const {action,sourceId,observations,technique,id,revision}=data
-      const items=collection(state,sourceId)
-      if(!items) continue
-      if(sourceId) {
-        const own=state.channels.find(c=>c.id===sourceId)!.visits
-        if(!observations.every(key=>own.some(v=>v.id===key))) continue
+      const {action,sourceId,observations,technique,lessonId,revision,insight}=data
+      const channel=sourceId ? state.channels.find(c=>c.id===sourceId && !c.inactive) : undefined
+      if(sourceId && !channel) continue
+      if(channel && !observations.every(key=>channel.visits.some(v=>v.id===key))) continue
+      const items=channel?.insights ?? state.methods
+      const same=items.find(item=>'text' in item ? item.text===insight :
+        item.technique.when===technique?.when && item.technique.approach===technique.approach)
+      const reserved=channel && (handled.get(channel.insights) ?? new Set<string>())
+      if(channel && reserved) {
+        handled.set(channel.insights,reserved)
+        if(insight) reserved.add(insight)
       }
-      const text=technique ? techniqueText(technique) : data.insight
-      const reserved=handled.get(items) ?? new Set<string>()
-      handled.set(items,reserved)
-      if(text) reserved.add(text)
       if(action==='create') {
-        const found=items.find(i=>i.text===text)
-        if(found) addEvidence(found,[observations])
-        else items.unshift({id:randomUUID(),revision:1,text:text!,visits:observations,
-          groups:[observations],...(technique && {technique})})
+        const meta={id:randomUUID(),revision:1,groups:[observations]}
+        if(same) same.groups.unshift(observations)
+        else if(channel && insight) channel.insights.unshift({...meta,text:insight})
+        else if(technique) state.methods.unshift({...meta,technique})
         continue
       }
-      const target=items.find(i=>i.id===id)
-      if(!target || (target.revision ?? 1)!==revision) continue
-      reserved.add(target.text)
+      const target=items.find(i=>i.id===lessonId)
+      if(!target || target.revision!==revision) continue
+      if('text' in target) reserved?.add(target.text)
       if(action==='revise') {
-        if(items.some(i=>i!==target && i.text===text)) continue
-        if(!data.retainEvidence) {
-          target.visits=[]
-          delete target.groups
-        }
-        target.text=text!
+        if(same && same!==target) continue
+        if(!data.retainEvidence) target.groups=[]
         target.reason=data.reason
-        delete target.method
-        if(technique) target.technique=technique
+        if('technique' in target && technique) target.technique=technique
+        else if('text' in target && insight) target.text=insight
       }
-      target.revision=revision!+1
-      addEvidence(target,[observations])
+      target.revision++
+      target.groups.unshift(observations)
     }
     return handled
   }

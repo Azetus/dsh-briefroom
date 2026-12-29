@@ -433,7 +433,7 @@ type SourceState = {
   enabled: boolean
   channels: Channel[]
   unassigned: Visit[]
-  methods: Insight[]
+  methods: SourceMethod[]
   batches: string[]
 }
 type Channel = {
@@ -466,21 +466,12 @@ type Visit = {
   at: Millis
   tool: 'web_search' | 'web_fetch'
   outcome: 'success' | 'empty' | 'http_error' | 'tool_error'
-  url?: string
-  requested?: string
   host: string
-  position?: number
-  publishedAt?: string
-  elapsedMs?: number
-  statusCode?: number
   truncated?: boolean
-  textLength?: number
-  errorCode?: string
   refs: VisitRef[]
   language?: string
   region?: string
   reading?: string
-  revisited?: boolean
 }
 type VisitRef = {
   runId: string
@@ -492,34 +483,31 @@ type VisitRef = {
 }
 ```
 
-- 每个搜索命中可生成一条观察。`id` 由尝试、会话、激活、调用序号和命中位置生成指纹。`at` 是观察时间。`position` 为从 1 开始的搜索排名，`publishedAt` 为命中项提供的发布时间。`elapsedMs` 为毫秒耗时，`statusCode` 为 HTTP 状态码，`truncated` 表示工具输出截断，`textLength` 为文本长度，`errorCode` 为受限错误码。
-- `url` 和 `requested` 分别为访问目标和原始请求地址的精简值，移除查询串与片段，超长时只留地址源。`host` 在没有可识别 URL 时可以为空。`language`、`region` 和 `reading` 是本次材料的注释。`revisited` 表示推荐该渠道后出现了新的访问。
+- 每个搜索命中可生成一条观察。`id` 由尝试、会话、激活、调用序号和命中位置生成指纹。`at` 是观察时间。`truncated` 表示工具输出被截断，缺省表示未知。
+- `host` 在没有可识别 URL 时可以为空。`language`、`region` 和 `reading` 是本次材料的注释。访问观察不保存请求或目标 URL。精确链接匹配、搜索排名和 HTTP 状态码仅在本次采编尝试内使用。
 - `refs` 关联采用该材料的报道或事件核查，`title` 可保存引用标题。`candidates` 指向本次同一 URL 的候选访问 ID。一条采用记录只挂在一个代表访问上。没有充分身份依据的观察放入 `unassigned`。
 - 来源记忆不保存网页正文、搜索词、原始工具参数或 Search/Fetch 提供方。已刊引用和核查证据按各自结构保留实际链接。DSH 的原生工具调用历史由宿主管理。
 
 ### 渠道经验与通用调查方法
 
 ```ts
-type Insight = {
+type SourceLesson = {
   id: string
-  text: string
-  visits: string[]
-  revision?: number
+  revision: number
   reason?: string
-  technique?: {
-    when: string
-    approach: string
-    limitation?: string
-    tags?: string[]
-  }
-  groups?: string[][]
+  groups: string[][]
+}
+type Insight = SourceLesson & {
+  text: string
   checks?: Record<string, string[]>
-  method?: {when: string, compare: string, against: string}
+}
+type SourceMethod = SourceLesson & {
+  technique: { when: string; approach: string }
 }
 ```
 
-- `Channel.insights` 为该渠道的经验，`SourceState.methods` 为通用方法。`text` 保存经验正文或通用方法的组合文本。`technique` 分别保存适用情境、方法、局限和标签。`method` 是当前仍支持的旧式比较方法，字段表示情境及两种对照材料类型。`revision` 缺省按 1 处理，`reason` 为修订说明。
-- `visits` 为去重的观察 ID。`groups` 中一组所需的观察必须同时有效，不同组可以独立支持该经验。缺少 `groups` 时每个观察单独成组。`checks` 用观察 ID 映射到核查 ID 列表，防止仅由已被替代的核查支撑的经验继续生效。
+- `Channel.insights` 为该渠道的经验，`text` 保存渠道观察。`SourceState.methods` 为通用方法，`technique.when` 描述适用情境，`technique.approach` 描述调查方法及其限制。两类经验都有从 1 开始的 `revision` 和可选修订说明 `reason`。
+- `groups` 以观察 ID 分组，一组所需的观察必须同时有效，不同组可以独立支持该经验。单条旁注也单独成组。`checks` 用观察 ID 映射到核查 ID 列表，防止仅由已被替代的核查支撑的渠道经验继续生效。
 - 每个渠道最多保留 24 条访问和 12 条经验，未归属访问最多 180 条，通用方法最多 36 条，每项经验最多 12 组有效依据。成功访问的保留期为 90 天，其余为 14 天。整条状态以序列化 JSON 的 1,500,000 字节为上限，超限时先裁去较旧的未归属访问，再裁去较旧的渠道。清理时同步复查证据关联。
 
 ## 7. 浏览器保存的阅读状态

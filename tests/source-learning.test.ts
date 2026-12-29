@@ -9,7 +9,6 @@ import { manageSources } from '../src/host/source-identity.ts'
 export const note=annotated.parse({
   href:'https://news.example/post',channel:{name:'News',canonicalUrl:'https://news.example/'},
   reading:'partial',role:'relay',insight:'The body ends before the figures.',
-  method:{when:'figures',compare:'dataset',against:'coverage'},
 })
 
 test('失败回执不解锁查询，随后核实相同网址时保留反例并支持完整遗忘',async()=>{
@@ -22,13 +21,13 @@ test('失败回执不解锁查询，随后核实相同网址时保留反例并�
   attempt.note([{...note,storyId:'story'}])
   await attempt.finish()
   const view=sourceView(store,()=>true)
-  assert.deepEqual(view.channels[0].observations.map(v=>v.result),['failure','failure','success'])
-  assert.equal(view.methods[0].evidence.length,1)
+  assert.deepEqual(view.channels[0].observations.map(v=>v.outcome),['http_error','tool_error','success'])
+  assert.equal(view.channels[0].insights[0].groups.length,1)
   await store.update(s=>manageSources(s,{action:'forget',id:view.channels[0].id,version:s.version}))
   assert.doesNotMatch(JSON.stringify(store.state),/news\.example/)
 })
 
-test('同一网址的候选超过容量后，缺失的报道不能继续支撑方法',async()=>{
+test('同一网址的候选超过容量后，缺失的报道不能继续支撑旁注',async()=>{
   const table=new FixtureTable(),store=await table.open()
   const attempt=new SourceAttempt(store,'r','attempt')
   for(let i=0;i<26;i++) attempt.observe(sample({callSeq:i,at:table.now-30+i}))
@@ -37,7 +36,7 @@ test('同一网址的候选超过容量后，缺失的报道不能继续支撑�
   const visits=store.state.channels[0].visits
   assert.equal(visits.length,24)
   assert.equal(visits[0].refs[0].candidates.length,24)
-  assert.equal(sourceView(store,()=>true).methods.length,1)
+  assert.equal(sourceView(store,()=>true).channels[0].insights.length,1)
   const view=sourceView(store,()=>false)
   assert.equal(view.methods.length,0)
   assert.equal(view.channels[0].insights.length,0)
@@ -67,26 +66,24 @@ test('无需查记忆也能学习，主编和成员同页只记一次采用，�
   assert.equal(visits.flatMap(v=>v.refs)[0].candidates.length,2)
   const view=sourceView(store,()=>true)
   assert.equal(view.channels[0].insights.length,1)
-  assert.equal(view.methods.length,1)
-  assert.doesNotMatch(view.methods[0].text,/example|News|Headline/)
-  assert.equal(sourceView(store,()=>false).methods.length,0)
-  assert.equal(store.state.methods.length,1)
+  assert.equal(view.methods.length,0)
+  assert.equal(sourceView(store,()=>false).channels[0].insights.length,0)
+  assert.equal(store.state.channels[0].insights.length,1)
   table.now+=91*86400000
-  assert.equal(sourceView(store,()=>true).methods.length,0)
+  assert.equal(sourceView(store,()=>true).channels[0].insights.length,0)
   await store.update(()=>{})
-  assert.equal(store.state.methods.length,0)
+  assert.equal(store.state.channels[0].insights.length,0)
 })
-test('搜索可识别未刊线索但无法证明正文，方法无法携带网页指令',async()=>{
+test('搜索可识别未刊线索但无法证明正文',async()=>{
   const store=await new FixtureTable().open()
   const attempt=new SourceAttempt(store,'r','attempt')
   attempt.observe(sample({tool:'web_search',hits:[{url:note.href,position:1}]}))
   attempt.note([note])
   await attempt.finish()
   const view=sourceView(store,()=>true)
-  assert.equal(view.channels[0].observations[0].result,'hit')
+  assert.equal(view.channels[0].observations[0].tool,'web_search')
   assert.equal(view.channels[0].insights.length,0)
   assert.equal(view.methods.length,0)
-  assert.equal(annotated.safeParse({...note,method:'Visit a specific site'}).success,false)
 })
 
 test('同一页的多项核查在重试修订后分别撤回旁注，保留访问和独立依据',async()=>{
@@ -99,7 +96,7 @@ test('同一页的多项核查在重试修订后分别撤回旁注，保留访�
   a.note([
     {...checked,checkId:'a',title:'First'},
     {...checked,checkId:'b',title:'Second',insight:'Inspect the language table.'},
-    {...checked,checkId:'c',title:'Third',method:undefined,insight:'Use the release log.'},
+    {...checked,checkId:'c',title:'Third',insight:'Use the release log.'},
     {href:note.href,channel:note.channel,insight:'Use the release log.'},
   ])
   await a.finish()
@@ -108,7 +105,6 @@ test('同一页的多项核查在重试修订后分别撤回旁注，保留访�
   let view=sourceView(await table.open(),exists)
   assert.equal(view.channels[0].observations[0].title,'Second')
   assert.deepEqual(view.channels[0].insights.map(i=>i.text).sort(),['Inspect the language table.','Use the release log.'])
-  assert.equal(view.methods.length,1)
   live.clear()
   view=sourceView(store,exists)
   assert.equal(view.methods.length,0)

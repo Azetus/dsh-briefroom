@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ChevronDown, RefreshCw } from 'lucide-react'
-import type { SourceChannel, SourceCommand, SourceData, SourceEvidence, SourceInsight } from '../sources.ts'
+import type { SourceChannel, SourceCommand, SourceData, SourceEvidence, SourceInsight, SourceMethod } from '../sources.ts'
 import { useLocale } from './i18n.tsx'
 import { webLink } from './reader.ts'
 import { Select } from './SettingsFields.tsx'
@@ -30,7 +30,7 @@ function Evidence({items,label,groups}:{items:SourceEvidence[];label:string;grou
   const batches=groups?.length ? groups : [items]
   return <details className="brs-source-evidence">
     <summary>{label} · {items.length}</summary>
-    {items.some(i=>i.result==='success') && <p>{t('sources.toolHint')}</p>}
+    {items.some(i=>i.tool==='web_fetch' && i.outcome==='success') && <p>{t('sources.toolHint')}</p>}
     {batches.map((group,index)=><div key={index}>
       {batches.length>1 && <p>{t('sources.investigation',{n:index+1})}</p>}
       <ul>{group.map((item,i)=><li key={i}>
@@ -55,22 +55,21 @@ function Forget({channel,actions,id}:{channel?:SourceChannel;actions:Actions;id:
   </Button>
 }
 
-function Note({item,actions}:{item:SourceInsight;actions:Actions}) {
+function Note({item,actions}:{item:SourceInsight|SourceMethod;actions:Actions}) {
   const {t}=useLocale()
-  const {technique,reason}=item
+  const {reason}=item
+  const technique='technique' in item ? item.technique : undefined
   return <article className="brs-source-note">
-    {!technique && <p>{item.text}</p>}
+    {'text' in item && <p>{item.text}</p>}
     {(technique || reason) && <dl className="brs-source-method">
       {technique && <>
         <dt>{t('sources.when')}</dt><dd>{technique.when}</dd>
         <dt>{t('sources.approach')}</dt><dd>{technique.approach}</dd>
-        {technique.limitation && <><dt>{t('sources.limitation')}</dt><dd>{technique.limitation}</dd></>}
-        {!!technique.tags?.length && <><dt>{t('sources.tags')}</dt><dd>{technique.tags.join(' · ')}</dd></>}
       </>}
       {reason && <><dt>{t('sources.reason')}</dt><dd>{reason}</dd></>}
     </dl>}
     <div className="brs-between"><Reviewed at={item.at} revision={item.revision}/><Forget id={item.id} actions={actions}/></div>
-    <Evidence label={t('sources.evidence')} items={item.evidence} groups={item.groups}/>
+    <Evidence label={t('sources.evidence')} items={item.groups.flat()} groups={item.groups}/>
   </article>
 }
 
@@ -262,7 +261,7 @@ export function SourceSettings() {
   const rows=tab==='channels'
     ? channels.filter(c=>[c.name,c.publisher ?? '',...c.aliases,...c.identifiers,...c.insights.flatMap(i=>[i.text,i.reason ?? ''])].some(matches))
       .map(item=><Channel key={item.id} item={item} actions={actions}/>)
-    : visibleMethods(methods,query,t).map(item=><Note key={item.id} item={item} actions={actions}/>)
+    : visibleMethods(methods,query).map(item=><Note key={item.id} item={item} actions={actions}/>)
   return <div className="brs-sources">
     {warning}
     <fieldset disabled={busy || (!!error && error!=='sources.invalid')} onKeyDown={e=>{

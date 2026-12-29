@@ -13,18 +13,20 @@ const ref=z.object({runId:str,storyId:str.optional(),eventId:str.optional(),chec
 const visitSchema=z.object({
   id:str,runId:str,at:int,tool:z.enum(['web_search','web_fetch']),
   outcome:z.enum(['success','empty','http_error','tool_error']),
-  url:str.optional(),requested:str.optional(),host:str,position:int.optional(),publishedAt:str.optional(),
-  elapsedMs:int.optional(),statusCode:int.optional(),truncated:z.boolean().optional(),
-  textLength:int.optional(),errorCode:str.optional(),refs:z.array(ref),
+  host:str,truncated:z.boolean().optional(),refs:z.array(ref),
   language:str.optional(),region:str.optional(),reading:str.optional(),
-  revisited:z.boolean().optional(),
 })
-const insightSchema=z.object({id:str,text:str,visits:z.array(str),
-  revision:int.optional(),reason:str.optional(),technique:technique.optional(),
-  groups:z.array(z.array(str)).optional(),
+// Every observation in a group must survive. A repeated investigation
+// contributes a separate group, including single-page annotations.
+const lessonBase=z.object({
+  id:str,revision:z.number().int().positive(),reason:str.optional(),groups:z.array(z.array(str).min(1)).min(1),
+})
+const insightSchema=lessonBase.extend({
+  text:str,
   // Singleton evidence derived solely from check annotations, keyed by visit.
   checks:z.record(str,z.array(str)).optional(),
-  method:z.object({when:str,compare:str,against:str}).optional()})
+})
+const methodSchema=lessonBase.extend({technique})
 const channelSchema=z.object({
   id:str,name:str,publisher:str.optional(),kind:str.optional(),inactive:z.boolean(),at:int,
   aliases:z.array(str),identifiers:z.array(str),account:str.optional(),topics:z.array(str),
@@ -32,11 +34,12 @@ const channelSchema=z.object({
 })
 const stateSchema=z.object({
   version:int,generation:int,enabled:z.boolean(),channels:z.array(channelSchema),
-  unassigned:z.array(visitSchema),methods:z.array(insightSchema),batches:z.array(str),
+  unassigned:z.array(visitSchema),methods:z.array(methodSchema),batches:z.array(str),
 })
 export type Visit=z.infer<typeof visitSchema>
 export type Channel=z.infer<typeof channelSchema>
 export type SourceState=z.infer<typeof stateSchema>
+export type Method=z.infer<typeof methodSchema>
 export type Insight=z.infer<typeof insightSchema>
 export const emptyState=():SourceState=>({
   version:0,generation:0,enabled:true,channels:[],unassigned:[],methods:[],batches:[],
@@ -58,43 +61,25 @@ export function webKey(value:string) {
   return url.href
 }
 
-// Keep URL identity for matching only in the active attempt. Query values may
-// contain signatures or reader searches. Never turn a stripped URL into a lead.
-function page(value?:string) {
-  if(!value) return
-  const key=webKey(value)
-  if(!key) return
-  const url=new URL(key)
-  url.search=''
-  return url.href.length<=512 ? url.href : url.origin
-}
 export function fingerprint(...parts:(string|number)[]) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('base64url').slice(0,24)
 }
-export interface Captured {visit:Visit;lead?:string;failedUrl?:string}
+export interface Captured {visit:Visit;lead?:string;failedUrl?:string;position?:number;statusCode?:number}
 export function project(runId:string,o:SourceObservation):Captured[] {
   const items=o.tool==='web_search' && o.hits?.length ? o.hits : [undefined]
   return items.map(hit=>{
     const raw=hit?.url ?? o.url ?? o.requestUrl
-    const url=page(raw)
-    const requested=page(o.requestUrl)
-    const lead=hit || (o.tool==='web_fetch' && o.outcome==='success' && o.url) ? raw && webKey(raw) : undefined
+    const url=raw && webKey(raw)
+    const lead=hit || (o.tool==='web_fetch' && o.outcome==='success' && o.url) ? url : undefined
     const visit:Visit={
       id:fingerprint(o.attemptId,o.sessionId,o.activationId,o.callSeq,hit?.position ?? 0),
       runId,at:o.at,tool:o.tool,outcome:o.outcome,host:url ? new URL(url).host : '',refs:[],
-      ...(url && {url}),...(requested && {requested}),
-      ...(hit && {position:hit.position}),
-      ...(hit?.publishedAt && {publishedAt:hit.publishedAt.slice(0,50)}),
-      ...(o.elapsedMs!==undefined && {elapsedMs:Math.round(o.elapsedMs)}),
-      ...(o.statusCode!==undefined && {statusCode:o.statusCode}),
-      ...(o.textLength!==undefined && {textLength:o.textLength}),
       ...(o.truncated!==undefined && {truncated:o.truncated}),
-      ...(o.errorCode && /^[A-Z0-9_-]{1,64}$/.test(o.errorCode) && {errorCode:o.errorCode}),
     }
     // A failed fetch can be grouped with an independently identified article,
     // but it can never unlock research or count as a read.
-    const failedUrl=o.tool==='web_fetch' && !lead && raw ? webKey(raw) : undefined
-    return {visit,lead,failedUrl}
+    const failedUrl=o.tool==='web_fetch' && !lead ? url : undefined
+    return {visit,lead,failedUrl,position:hit?.position,statusCode:o.statusCode}
   })
 }
 
@@ -106,26 +91,15 @@ function recent(visits:Visit[],now:number,max:number) {
   return kept
 }
 
-// A legacy visit was sufficient on its own. In a comparison all observations
-// in one group are required. Independent repetitions are separate groups.
-export function evidenceGroups(item:Insight) {
-  return item.groups ?? item.visits.map(id=>[id])
-}
-
-export function addEvidence(item:Insight,groups:string[][]) {
-  item.groups=[...groups,...evidenceGroups(item)]
-  item.visits=[...new Set(item.groups.flat())]
-}
-
-export function supported(items:Insight[],evidence:Map<string,Visit>,max:number) {
+export function supported<T extends Insight|Method>(items:T[],evidence:Map<string,Visit>,max:number):T[] {
   return items.flatMap(item=>{
     const newest=(a:string,b:string)=>evidence.get(b)!.at-evidence.get(a)!.at
     const seen=new Set<string>()
     const checks:Record<string,string[]>={}
-    const groups=evidenceGroups(item).filter(ids=>{
+    const groups=item.groups.filter(ids=>{
       if(!ids.length || !ids.every(id=>evidence.has(id))) return false
       const id=ids[0]
-      if(ids.length===1 && item.checks?.[id]) {
+      if(ids.length===1 && 'checks' in item && item.checks?.[id]) {
         const active=item.checks[id].filter(checkId=>evidence.get(id)!.refs.some(r=>r.checkId===checkId))
         if(!active.length) return false
         checks[id]=active
@@ -136,16 +110,14 @@ export function supported(items:Insight[],evidence:Map<string,Visit>,max:number)
       return true
     }).map(ids=>ids.toSorted(newest)).sort((a,b)=>newest(a[0],b[0])).slice(0,12)
     if(!groups.length) return []
-    const kept={...item,visits:[...new Set(groups.flat())].sort(newest)}
-    if(item.checks) {
+    const kept={...item,groups}
+    if('checks' in kept) {
       for(const id of Object.keys(checks)) if(!groups.some(g=>g.length===1 && g[0]===id)) delete checks[id]
       if(Object.keys(checks).length) kept.checks=checks
       else delete kept.checks
     }
-    if(groups.some(ids=>ids.length>1)) kept.groups=groups
-    else delete kept.groups
     return [kept]
-  }).sort((a,b)=>evidence.get(b.visits[0])!.at-evidence.get(a.visits[0])!.at).slice(0,max)
+  }).sort((a,b)=>evidence.get(b.groups[0][0])!.at-evidence.get(a.groups[0][0])!.at).slice(0,max)
 }
 
 // Clean inside the same record update as the edit, including eviction and merges.

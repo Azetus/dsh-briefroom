@@ -17,19 +17,20 @@ export interface SourceEvidence {
   host:string
   title?:string
   tool:'web_search'|'web_fetch'
-  result:'hit'|'success'|'failure'
-  outcome?:'success'|'empty'|'http_error'|'tool_error'
+  outcome:'success'|'empty'|'http_error'|'tool_error'
 }
-export interface SourceInsight {
+interface SourceLesson {
   id:string
-  text:string
-  method?:{when:string;compare:string;against:string}
-  technique?:{when:string;approach:string;limitation?:string;tags?:string[]}
-  revision?:number
+  revision:number
   reason?:string
   at:number
-  evidence:SourceEvidence[]
-  groups?:SourceEvidence[][]
+  groups:SourceEvidence[][]
+}
+export interface SourceInsight extends SourceLesson {
+  text:string
+}
+export interface SourceMethod extends SourceLesson {
+  technique:{when:string;approach:string}
 }
 export interface SourceChannel {
   id:string
@@ -46,7 +47,7 @@ export interface SourceData {
   version:number
   enabled:boolean
   channels:SourceChannel[]
-  methods:SourceInsight[]
+  methods:SourceMethod[]
   unassigned:number
 }
 export type SourceCommand = {version:number} & (

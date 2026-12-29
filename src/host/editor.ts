@@ -125,12 +125,12 @@ function sources(items: unknown[], annotations: z.infer<typeof note>[], path: st
     if (source.restricted !== undefined && typeof source.restricted !== 'boolean') {
       throw new Error(`${key}.restricted 应为布尔值。`)
     }
-    const {channel,insight,method,language,region,...evidence}=annotations[index]
+    const {channel,insight,language,region,...evidence}=annotations[index]
     if(!source.restricted && (evidence.reading==='blocked' || evidence.reading==='title')) {
       throw new Error('仅标题或不可读的来源须标为 restricted，另附可核实的公开正文。')
     }
     if(!source.restricted) notes.push({href:url.href,storyId,topic,title:String(source.title),...evidence,
-      ...(channel && {channel}),...(insight && {insight}),...(method && {method}),
+      ...(channel && {channel}),...(insight && {insight}),
       ...(language && {language}),...(region && {region})})
     return {
       ...evidence,

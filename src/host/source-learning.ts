@@ -1,31 +1,31 @@
 import { randomUUID } from 'node:crypto'
 import { ChannelIndex } from './source-identity.ts'
-import { tacticText,type Contribution,type Tactic } from './source-notes.ts'
-import { addEvidence,evidenceGroups,prune,webKey,type Captured,type Insight,type SourceState,type Visit,type SourceStore } from './source-store.ts'
+import { type Contribution } from './source-notes.ts'
+import { prune,webKey,type Captured,type Insight,type Method,type SourceState,type Visit,type SourceStore } from './source-store.ts'
 import { researchText } from './source-experience.ts'
 import type { SourceReview } from './source-review.ts'
-import type { SourceData,SourceEvidence,SourceInsight } from '../sources.ts'
+import type { SourceData,SourceEvidence } from '../sources.ts'
 
-function support(items:Insight[],text:string,visit:string,checkId?:string,method?:Tactic) {
+function support(items:Insight[],text:string,visit:string,checkId?:string) {
   let item=items.find(i=>i.text===text)
   if(!item) {
-    item={id:randomUUID(),text,visits:[],...(method && {method})}
+    item={id:randomUUID(),text,revision:1,groups:[]}
     items.unshift(item)
   }
   // Only automatic notes from checks depend on a particular assessment.
   // A separate citation or unused lead can support the same lesson on its own.
-  const known=item.visits.includes(visit)
+  const known=item.groups.some(group=>group.length===1 && group[0]===visit)
   if(!checkId) delete item.checks?.[visit]
   else if(!known || item.checks?.[visit]) {
     const checks=item.checks ??= {}
     checks[visit] ??= []
     checks[visit].push(checkId)
   }
-  if(!known) addEvidence(item,[[visit]])
+  if(!known) item.groups.unshift([visit])
 }
 
 export function learnBatch(state:SourceState,captured:Captured[],contributions:Contribution[],
-  suggested:Map<string,Set<string>>,review:SourceReview) {
+  review:SourceReview) {
   const index=new ChannelIndex(state.channels)
   const annotations:Parameters<typeof support>[]=[]
   const byUrl=new Map<string,Visit[]>()
@@ -77,8 +77,6 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
     if(note.reading && pages.length) first.reading=note.reading
     for(const v of matches) {
       if(assigned.has(v.id)) continue
-      const previous=suggested.get(channel.id)
-      if(previous && !previous.has(v.id)) v.revisited=true
       channel.visits.push(v)
       assigned.add(v.id)
     }
@@ -86,10 +84,6 @@ export function learnBatch(state:SourceState,captured:Captured[],contributions:C
     // Search hits alone can teach where to find a lead, not how a page reads.
     if(note.insight && pages.length && researchText(260).safeParse(note.insight).success) {
       annotations.push([channel.insights,note.insight,first.id,note.checkId])
-    }
-    if(note.method && note.method.compare!==note.method.against && pages.length &&
-      note.reading!=='title' && note.reading!=='blocked') {
-      annotations.push([state.methods,tacticText(note.method),first.id,note.checkId,note.method])
     }
   }
   for(const {visit} of captured) if(!assigned.has(visit.id)) state.unassigned.push(visit)
@@ -131,22 +125,16 @@ export function sourceView(store:SourceStore,exists:CheckReference):SourceData {
   const state=currentSources(store,exists)
   const evidence=(v:Visit):SourceEvidence=>({
     at:v.at,host:v.host,tool:v.tool,outcome:v.outcome,...(v.refs[0]?.title && {title:v.refs[0].title}),
-    result:v.outcome!=='success'?'failure':v.tool==='web_search'?'hit':'success',
   })
   const records=new Map([...state.unassigned,...state.channels.flatMap(c=>c.visits)].map(v=>[v.id,evidence(v)]))
-  function insights(items:Insight[]):SourceInsight[] {
-    return items.map(item=>{
-      const {id,text,visits,method,technique,reason,revision=1}=item
-      const resolve=(key:string)=>records.get(key)!
-      const matches=visits.map(resolve)
-      return {id,text,revision,at:matches[0].at,evidence:matches,
-        groups:evidenceGroups(item).map(group=>group.map(resolve)),
-        ...(method && {method}),...(technique && {technique}),...(reason && {reason})}
-    })
+  function details(item:Insight|Method) {
+    const {id,reason,revision}=item
+    const groups=item.groups.map(group=>group.map(key=>records.get(key)!))
+    return {id,revision,at:groups[0][0].at,groups,...(reason && {reason})}
   }
   const channels=state.channels.map(c=>({
     id:c.id,name:c.name,identifiers:c.identifiers,aliases:c.aliases,inactive:c.inactive,
-    ...(c.publisher && {publisher:c.publisher}),at:c.at,observations:c.visits.map(evidence),insights:insights(c.insights),
+    ...(c.publisher && {publisher:c.publisher}),at:c.at,observations:c.visits.map(evidence),insights:c.insights.map(item=>({...details(item),text:item.text})),
   }))
-  return {enabled:state.enabled,version:state.version,channels,methods:insights(state.methods),unassigned:state.unassigned.length}
+  return {enabled:state.enabled,version:state.version,channels,methods:state.methods.map(item=>({...details(item),technique:item.technique})),unassigned:state.unassigned.length}
 }

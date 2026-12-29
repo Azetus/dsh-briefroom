@@ -20,8 +20,7 @@ import { workspace } from './workspace-fixture.ts'
 const href='https://news.example/release'
 const channel={name:'Release Desk',canonicalUrl:'https://news.example/desk'}
 const citation={title:'Release notes',publisher:'Studio',href,reading:'full',role:'primary',
-  supports:'Release date',channel,insight:'Release history is at the bottom.',
-  method:{when:'announcement',compare:'release',against:'coverage'}}
+  supports:'Release date',channel,insight:'Release history is at the bottom.'}
 const story={topic:'Games',label:'Studio',title:'Release',intro:'Released today.',
   questions:['What changed?','Which edition?'],details:['Details'],sources:[citation]}
 const lookup={action:'lookup',purpose:'Check date',event:'Release',leadUrl:href,sourceHint:channel}
@@ -174,7 +173,7 @@ test('主编在交稿前复核本地成员的观察，定时与委托入口补�
   await assert.rejects(first.research(review,'other'))
   await assert.rejects(first.research(review,first.session,'subagent'))
   const read=async(edition:typeof first)=>await edition.research(review) as {
-    observations:{ref:string}[];methods:{id:string;revision:number}[]
+    observations:{ref:string}[];methods:{lessonId:string;revision:number}[]
   }
   const [v]=(await read(first)).observations
   const lesson={action:'create',technique:{when:'ゲームの発売日',approach:'地域別に発表日と配信日を区別する'},observations:[v.ref]}
@@ -191,26 +190,29 @@ test('主编在交稿前复核本地成员的观察，定时与委托入口补�
     assert.ok(edition.prompt.includes(lesson.technique.approach))
     edition.web()
     const {methods:[current],observations:[obs]}=await read(edition)
-    assert.equal(current.id,method.id)
+    assert.equal(current.lessonId,method.id)
     await assert.rejects(edition.research(report))
     await edition.research({action:'report',lessons:[{
-      action:'confirm',id:current.id,revision:current.revision,observations:[obs.ref],
+      action:'confirm',lessonId:current.lessonId,revision:current.revision,observations:[obs.ref],
     }]})
     await edition.publish(plain)
     await edition.finish()
   }
-  assert.equal(f.view().methods[0].evidence.length,3)
+  assert.equal(f.view().methods[0].groups.length,3)
   const direct=await f.start()
   direct.web()
   await direct.publish(plain)
   await direct.finish()
-  assert.equal(f.view().methods[0].evidence.length,3)
+  assert.equal(f.view().methods[0].groups.length,3)
 })
 
 test('手动交稿积累有据经验，普通会话委托和定时入箱按本期线索查询，初始提示仅带通用方法',async t=>{
   const f=await setup(t)
   const first=await f.start()
   first.web()
+  const {observations}=await first.research({action:'review'}) as {observations:{ref:string}[]}
+  await first.research({action:'report',lessons:[{action:'create',observations:[observations[0].ref],
+    technique:{when:'Release',approach:'Compare announcements against independent coverage.'}}]})
   await first.publish()
   await first.publish()
   await assert.rejects(first.research())
@@ -223,7 +225,7 @@ test('手动交稿积累有据经验，普通会话委托和定时入箱按本�
     const next=await f.start(mode)
     assert.notEqual(next.session,first.session)
     assert.equal(next.prompt.includes('ONE_ISSUE_ONLY'),mode==='delegated')
-    assert.ok(next.prompt.includes(prior.methods[0].text))
+    assert.ok(next.prompt.includes(prior.methods[0].technique.approach))
     assert.doesNotMatch(next.prompt,/Release Desk|news\.example|Release history/)
     await assert.rejects(next.research())
     next.web(true)
@@ -341,7 +343,7 @@ test('个性化提示与来源学习独立开关，四种组合都能核实、�
     assert.equal(next.prompt.includes('purpose=suggest'),personalized)
     const review=()=>f.room.personalize(next.session,{runId:next.runId,action:'review',purpose:'suggest'})
     assert.deepEqual(review(),{status:personalized?'discover_first':'unavailable'})
-    assert.equal(next.prompt.includes('Past investigation techniques'),enabled)
+    assert.equal(next.prompt.includes('Source memory is enabled'),enabled)
     assert.equal(next.prompt.includes('channel.canonicalUrl'),enabled)
     next.web()
     assert.deepEqual(review(),{status:personalized?'discover_first':'unavailable'})

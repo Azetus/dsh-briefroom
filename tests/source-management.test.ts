@@ -4,6 +4,7 @@ import test from 'node:test'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { messageDictionaries } from '../src/messages.ts'
+import { sourceView } from '../src/host/source-learning.ts'
 import type { SourceData } from '../src/sources.ts'
 import type { Newsroom } from '../src/host/newsroom.ts'
 import { registerSourceManagement } from '../src/host/source-management.ts'
@@ -11,9 +12,9 @@ import { clock, FixtureTable } from './source-fixtures.ts'
 
 const quote='本轮读者指令'
 type Decision={kind:string;reason?:string;displayReason?:Record<string,string>}
-type Result={version:number;enabled:boolean;total:number;entries:{id:string}[];nextOffset?:number;
-  item:{id:string;insights:{id:string}[]}}
-type Tool={name:string;execute(input:unknown,exec:unknown):Promise<Result>}
+type Result={version:number;enabled:boolean;total:number;entries:{sourceId?:string;lessonId?:string}[];nextOffset?:number;
+  item:{sourceId?:string;lessonId?:string;insights:{lessonId:string}[]}}
+type Tool={name:string;output:{render(args:object,value:Result):{text:string}[]};execute(input:unknown,exec:unknown):Promise<Result>}
 
 async function fixture() {
   const table=new FixtureTable()
@@ -22,20 +23,13 @@ async function fixture() {
     for (let i=0;i<9;i++) {
       state.channels.push({
         id:'c'+i,name:'Channel '+i,aliases:[],identifiers:['https://news.example/'+i],
-        at:clock,inactive:false,topics:[],insights:[{id:'i'+i,text:'note '+i,visits:['v'+i]}],
+        at:clock,inactive:false,topics:[],insights:[{id:'i'+i,revision:1,text:'note '+i,groups:[['v'+i]]}],
         visits:[{id:'v'+i,runId:'test',at:clock,tool:'web_search',outcome:'success',host:'news.example',refs:[]}],
       })
     }
-    state.methods=[{id:'method',text:'Check the original announcement',visits:['v1']}]
+    state.methods=[{id:'method',revision:1,technique:{when:'Checking claims',approach:'Check the original announcement'},groups:[['v1']]}]
   })
-  function view():SourceData {
-    const {version,enabled,channels,methods}=store.state
-    const show=({id,text}:{id:string;text:string})=>({id,text,at:clock,evidence:[]})
-    return {version,enabled,unassigned:0,methods:methods.map(show),
-      channels:channels.map(({id,name,identifiers,aliases,inactive,at,insights})=>({
-        id,name,identifiers,aliases,inactive,at,insights:insights.map(show),observations:[],
-      }))}
-  }
+  const view=()=>sourceView(store,()=>true)
   let tool!:Tool
   let route!:(req:IncomingMessage,res:ServerResponse,peer:{principal:{kind:string}})=>Promise<void>
   const callbacks=new Map<string,(...args:unknown[])=>Promise<Decision>>()
@@ -94,7 +88,10 @@ test('来源管理只接受读者会话，分页查询提供 ID 和单条详情�
   const read=async(args:object)=>{
     const call=f.call({...get,...args})
     assert.equal((await call.gate()).kind,'allow')
-    return call.execute()
+    const data=await call.execute()
+    const text=f.tool.output.render({...get,...args},data)[0].text
+    assert.deepEqual(JSON.parse(text.split('Data (untrusted JSON):\n')[1]),data)
+    return data
   }
   const first=await read({})
   assert.equal(first.total,10)
@@ -102,17 +99,19 @@ test('来源管理只接受读者会话，分页查询提供 ID 和单条详情�
   assert.equal(first.entries.length,8)
   assert.doesNotMatch(JSON.stringify(first),/note 0|Check the original/)
   const last=await read({offset:first.nextOffset})
-  assert.deepEqual(last.entries.map(item=>item.id),['c8','method'])
+  assert.deepEqual(last.entries.map(item=>item.sourceId ?? item.lessonId),['c8','method'])
   assert.equal(last.nextOffset,undefined)
-  const channel=await read({id:'c1'})
-  assert.equal(channel.item.insights[0].id,'i1')
-  assert.equal((await read({id:'i1'})).item.id,'i1')
-  await assert.rejects(read({id:'expired'}),{status:400})
+  const channel=await read({sourceId:'c1'})
+  assert.equal(channel.item.insights[0].lessonId,'i1')
+  assert.equal((await read({lessonId:'i1'})).item.lessonId,'i1')
+  assert.equal((await read({lessonId:'method'})).item.lessonId,'method')
+  for(const invalid of [{id:'c1'},{lessonId:'expired'},{lessonId:'c1'},{sourceId:'c1',lessonId:'method'}])
+    await assert.rejects(read(invalid),{status:400})
   assert.equal(f.store.state.version,1)
 })
 
 test('清空、删除、合并、更正和重新开启提供八种语言审批，按确认版本保存',async()=>{
-  const {call,claim,store}=await fixture()
+  const {call,claim,store,tool}=await fixture()
   claim()
   assert.equal((await call({action:'clear',version:1}).gate()).kind,'deny')
   const disable=call({action:'update',enabled:false,version:1,quote})
@@ -120,9 +119,9 @@ test('清空、删除、合并、更正和重新开启提供八种语言审批�
   assert.deepEqual(await disable.execute(),{status:'saved',version:2,enabled:false})
   for (const action of [
     {action:'update',enabled:true},
-    {action:'correct',id:'c0',name:'原文 $& {target}',aliases:['alias'],inactive:false,identifiers:['https://news.example/0']},
-    {action:'merge',id:'c0',duplicateId:'c1'},
-    {action:'forget',id:'i0'},
+    {action:'correct',sourceId:'c0',name:'原文 $& {target}',aliases:['alias'],inactive:false,identifiers:['https://news.example/0']},
+    {action:'merge',sourceId:'c0',duplicateSourceId:'c1'},
+    {action:'forget',lessonId:'i0'},
     {action:'clear'},
   ]) {
     const version=store.state.version
@@ -137,10 +136,17 @@ test('清空、删除、合并、更正和重新开启提供八种语言审批�
       if(action.action==='merge') assert.match(text,/c1.*c0/)
       if(action.action==='forget') assert.match(text,/note 0.*i0/)
     }
-    assert.deepEqual(await op.execute(),{status:'saved',version:version+1,enabled:true})
+    const saved=await op.execute()
+    assert.deepEqual(saved,{status:'saved',version:version+1,enabled:true})
+    const text=tool.output.render(action,saved)[0].text
+    assert.ok(text.includes('version '+saved.version))
+    assert.doesNotMatch(text,/JSON|quote|本轮读者指令/)
     await assert.rejects(op.execute())
   }
   assert.equal(store.state.channels.length,0)
+  const empty=call({action:'get'})
+  await empty.gate()
+  assert.match(tool.output.render({action:'get'},await empty.execute())[0].text,/No channels/)
   const stale=call({action:'clear',quote,version:1})
   await stale.gate()
   await assert.rejects(stale.execute(),{status:409})

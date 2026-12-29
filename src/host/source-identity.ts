@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { SourceCommand } from '../sources.ts'
-import { addEvidence,evidenceGroups,webKey,type SourceState,type Channel } from './source-store.ts'
+import { webKey,type SourceState,type Channel } from './source-store.ts'
 import { SettingsError } from './settings.ts'
 
 const name=z.string().trim().min(1).max(100).regex(/^[^\p{Cc}\p{Cf}]+$/u)
@@ -94,11 +94,16 @@ export class ChannelIndex {
 }
 
 export const managementSchema=z.strictObject({
-  action:z.enum(['get','update','correct','merge','forget','clear']),
-  version:z.number().int().nonnegative().optional(),id:id.optional(),duplicateId:id.optional(),
-  enabled:z.boolean().optional(),name:name.optional(),publisher:z.string().trim().max(100).optional(),
-  identifiers:z.array(z.string().max(512)).max(8).optional(),aliases:z.array(name).max(12).optional(),
-  inactive:z.boolean().optional(),
+  action:z.enum(['get','update','correct','merge','forget','clear']).describe('Read, change enabled state, replace channel identity, merge channels, forget one entry or erase all.'),
+  version:z.number().int().nonnegative().optional().describe('Latest source memory version from get. Required for writes.'),
+  id:id.optional(),duplicateId:id.optional(),
+  enabled:z.boolean().optional().describe('Required for update. False stops learning and editor retrieval.'),
+  name:name.optional().describe('Full channel name for correct.'),
+  publisher:z.string().trim().max(100).optional().describe('Parent publisher for correct. Empty or omitted clears it.'),
+  identifiers:z.array(z.string().max(512).describe('Verified public channel URL, without fragment or private query.')).max(8)
+    .optional().describe('All identity URLs for correct. Empty clears them.'),
+  aliases:z.array(name.describe('One alternate channel name.')).max(12).optional().describe('All aliases for correct. Empty clears them.'),
+  inactive:z.boolean().optional().describe('Required for correct. True excludes this channel from retrieval and attribution.'),
 })
 export function invalid():never {throw new SettingsError(400,'请检查请求内容。')}
 export function sourceCommand(input:unknown):SourceCommand|{action:'get'} {
@@ -167,7 +172,7 @@ export function manageSources(state:SourceState,op:SourceCommand) {
   for(const item of other.insights) {
     const existing=channel.insights.find(i=>i.text===item.text)
     if(existing) {
-      addEvidence(existing,evidenceGroups(item))
+      existing.groups.unshift(...item.groups)
       if(item.checks) existing.checks={...existing.checks,...item.checks}
     }
     else channel.insights.push(item)

@@ -49,20 +49,12 @@ type ChannelHint = {
   accountId?: string
   aliases?: string[]
 }
-type EvidenceType = 'original' | 'filing' | 'transcript' | 'dataset'
-                  | 'release' | 'coverage' | 'replication' | 'archive'
-type Tactic = {
-  when: 'claim' | 'announcement' | 'figures' | 'research' | 'rumor' | 'restricted' | 'update'
-  compare: EvidenceType
-  against: EvidenceType
-}
 type AnnotatedLink = EvidenceNote & {
   href: string
   channel?: ChannelHint
   language?: string
   region?: string
   insight?: string
-  method?: Tactic
 }
 type PublishedSource = EvidenceNote & {
   publisher: string
@@ -81,7 +73,6 @@ type PublishedSource = EvidenceNote & {
 | `channel` | 具体发布渠道。`name` 为渠道名称，`publisher` 为所属发布主体，`kind` 区分站点、栏目、账号、社区、代码仓库和其他。`aliases` 至多 4 项。名称类字段最长 100 字符。 |
 | `channel.sourceId`、`canonicalUrl`、`accountId` | 分别为查询返回的渠道 ID、已核验的同主机公开主页（至多 512 字符）、平台稳定账号 ID。即使有候选 ID，渠道归属仍须满足主页和身份校验。 |
 | `language`、`region`、`insight` | 单项材料的语言、涉及地域与可复用的渠道观察，分别至多 40、60、260 字符。 |
-| `method` | 当前仍接受的旧式比较方法。新的通用经验通过 `briefroom_sources` 的 `lessons` 提交。 |
 
 `AnnotatedLink` 用于工具输入。交稿后可查的 `PublishedSource` 只保留页面身份与证据说明。核查历史的注释仅保留 `EvidenceNote` 与 `href`。来源学习字段单独处理。
 
@@ -466,23 +457,28 @@ type SourceQuery = {
   sourceHint?: ChannelHint
   region?: string
   language?: string
-  id?: string
+  lessonId?: string
   sourceId?: string
   offset?: number
-  note?: AnnotatedLink
+  note?: {
+    href: string
+    channel: ChannelHint & { canonicalUrl: string }
+    reading?: 'full' | 'partial' | 'title' | 'blocked'
+    language?: string
+    region?: string
+    insight?: string
+  }
   lessons?: Lesson[]
 }
 type Technique = {
   when: string
   approach: string
-  limitation?: string
-  tags?: string[]
 }
 type Lesson = {
   action: 'create' | 'confirm' | 'revise'
   observations: string[]
   sourceId?: string
-  id?: string
+  lessonId?: string
   revision?: number
   technique?: Technique
   insight?: string
@@ -496,12 +492,12 @@ type Lesson = {
 | 动作 | 约束 |
 | --- | --- |
 | `lookup` | 须有调查目的 `purpose`，另给事件描述 `event` 与本次观察到的 `leadUrl`，或本期分配的 `eventId`。`sourceHint` 用于识别渠道，`language` 和 `region` 只调整排序。 |
-| `review` | 可按 `leadUrl` 过滤本次观察，以非负整数 `offset` 翻页。传入本期查询过的 `sourceId` 可查渠道经验，用 `id` 展开一条通用或所选渠道的经验。 |
-| `report` | 用 `event` 和带 `channel` 的 `note` 提交未采用线索，`note.href` 必须在本次观察中出现。也可在 `review` 后单独提交 1–12 条 `lessons`。两种方式互斥。 |
+| `review` | 可按 `leadUrl` 过滤本次观察，以非负整数 `offset` 翻页。传入本期查询过的 `sourceId` 可查渠道经验，用 `lessonId` 展开一条经验。查通用方法时省略 `sourceId`，查渠道经验时必须给出所属渠道。 |
+| `report` | 用 `event` 和带 `channel` 的 `note` 提交未采用线索，`note.href` 必须是本次搜索命中或成功取页的链接。提供已核实的同主机 `channel.canonicalUrl`，附注只包含渠道和访问说明。也可在 `review` 后单独提交 1–12 条 `lessons`。两种方式互斥。 |
 | `pending` | 使用本期分配清单内仍待刊的 `eventId` 和 `changeId`。来源记忆关闭时仍可使用。 |
 
-- 每条经验的 `observations` 必须包含 1–8 个本次回顾提供的 `ref`。`create` 不传 `id`、`revision`。`confirm` 和 `revise` 需已有经验 ID 和当前正整数修订号。同一次尝试内同一条已有经验最多决策一次。
-- 新增或修订通用方法用 `technique`，渠道经验用已回顾的 `sourceId` 和 `insight`。`confirm` 只补证据。仅 `revise` 需 `reason`，可用 `retainEvidence` 声明是否保留旧依据。`when`、`approach`、`limitation` 分别限 160、360、240 字符，`tags` 最多 6 个，每项限 40 字符。`insight`、`reason` 分别限 260、240 字符。
+- 每条经验的 `observations` 必须包含 1–8 个本次回顾提供的 `ref`。`create` 不传 `lessonId`、`revision`。`confirm` 和 `revise` 需已有经验 ID 和当前正整数修订号。同一次尝试内同一条已有经验最多决策一次。
+- 新增或修订通用方法用 `technique`，渠道经验用已回顾的 `sourceId` 和 `insight`。`confirm` 只补证据。仅 `revise` 需 `reason`，可用 `retainEvidence` 声明是否保留旧依据。`when`、`approach` 分别限 160、360 字符，限制与例外写进 `approach`。`insight`、`reason` 分别限 260、240 字符。
 
 **回执**
 
@@ -525,14 +521,14 @@ type ChannelCandidate = {
     truncated?: boolean
   }[]
 }
-type LessonSummary = { id: string; revision: number } &
-  ({ when: string; approach: string } | { text: string })
+type LessonSummary = { lessonId: string; revision: number } &
+  ({ technique: Technique } | { insight: string })
 type SourceQueryResult =
   | { status: 'unavailable' }
   | { status: 'ok'; results: ChannelCandidate[] }
   | {
       status: 'ok'
-      methods: LessonSummary[]
+      methods?: LessonSummary[]
       observations: {
         ref: string
         tool: WebTool
@@ -547,8 +543,6 @@ type SourceQueryResult =
       sourceId?: string
       insights?: LessonSummary[]
       detail?: LessonSummary & {
-        text: string
-        technique?: Technique
         reason?: string
         observationCount: number
       }
@@ -557,9 +551,9 @@ type SourceQueryResult =
   | { historical: true; sources: string[] }
 ```
 
-`lookup` 最多返回 3 个候选。`reason` 为匹配缘由，每项最多给 2 个标识、4 条观察和 2 条渠道经验。`review` 的观察每页最多 48 条，`ref` 仅在本次采编尝试有效。`position` 是搜索结果位置，`statusCode` 是 HTTP 状态码，`truncated` 表示结果被截断。`detail.reason` 表示修订缘由。
+`lookup` 最多返回 3 个候选。`reason` 为匹配缘由，每项最多给 2 个标识、4 条观察和 2 条渠道经验。`review` 的观察每页最多 48 条，`ref` 仅在本次采编尝试有效。`position` 是搜索结果位置，`statusCode` 是 HTTP 状态码，`truncated` 表示结果被截断。默认给出通用方法目录 `methods`，指定渠道时另附 `insights`。按 ID 查询只返回 `detail` 和本次观察，省略上述目录。`detail.reason` 表示修订缘由，`observationCount` 是仍有效的不同观察数。
 
-`queued` 表示已入队，批量经验另带 `count`，最终归属与写入在本次尝试收尾时校验。`pending` 单独返回历史链接，不能充当本轮已取页的证明。来源服务或记忆不可用时，非 `pending` 分支可返回 `unavailable`。
+`queued` 表示已入队，批量经验另带 `count`，最终归属与写入在本次尝试收尾时校验。`pending` 单独返回历史链接，不能充当本轮已取页的证明。来源服务或记忆不可用时，非 `pending` 分支可返回 `unavailable`。模型收到的空候选、不可用和入队结果为简短文字，其他分支为字段说明与 JSON。无权访问、观察缺失和经验冲突走工具错误通道。
 
 ## `briefroom_source_memory`
 
@@ -571,8 +565,9 @@ type SourceQueryResult =
 type SourceMemoryInput = {
   action: 'get' | 'update' | 'correct' | 'merge' | 'forget' | 'clear'
   offset?: number
-  id?: string
-  duplicateId?: string
+  sourceId?: string
+  lessonId?: string
+  duplicateSourceId?: string
   version?: number
   quote?: string
   enabled?: boolean
@@ -584,14 +579,14 @@ type SourceMemoryInput = {
 }
 ```
 
-`get` 以非负整数 `offset` 读取目录，指定 `id` 时读取渠道、通用方法或渠道经验详情。写入均需当前来源记忆 `version` 和 `quote`，不能带 `offset`。除 `update` 关闭来源记忆外，写入均请求额外确认。
+`get` 以非负整数 `offset` 读取目录，指定 `sourceId` 读取渠道，指定 `lessonId` 读取通用方法或渠道经验。两种目标互斥。写入均需当前来源记忆 `version` 和 `quote`，不能带 `offset`。除 `update` 关闭来源记忆外，写入均请求额外确认。
 
 | 写操作 | 所需字段和效果 |
 | --- | --- |
 | `update` | `enabled` 设置来源记忆开关。 |
-| `correct` | 按渠道 `id` 全量提交 `name`、`inactive`、`identifiers` 和 `aliases`。省略或清空 `publisher` 会移除原发布方。标识最多 8 个，别名最多 12 个。 |
-| `merge` | 将 `duplicateId` 指向的渠道并入 `id`，两个 ID 必须不同。 |
-| `forget` | `id` 指定要删除的渠道、通用方法或渠道经验。 |
+| `correct` | 按渠道 `sourceId` 全量提交 `name`、`inactive`、`identifiers` 和 `aliases`。省略或清空 `publisher` 会移除原发布方。标识最多 8 个，别名最多 12 个。 |
+| `merge` | 将 `duplicateSourceId` 指向的渠道并入 `sourceId`，两个 ID 必须不同。 |
+| `forget` | `sourceId` 指定要删除的渠道，或 `lessonId` 指定通用方法或渠道经验。 |
 | `clear` | 清空全部渠道、未归属访问、方法与批次记录。 |
 
 **回执**
@@ -605,12 +600,11 @@ type SourceStats = {
   channelCount: number
   methodCount: number
 }
-type InsightIndex = { id: string; text: string; at: number; revision: number }
+type InsightIndex = { lessonId: string; insight: string; at: number; revision: number }
 type SourceEntry =
-  | ({ type: 'method' } & InsightIndex)
+  | { lessonId: string; technique: Technique; at: number; revision: number }
   | {
-      type: 'channel'
-      id: string
+      sourceId: string
       name: string
       at: number
       inactive: boolean
@@ -623,11 +617,10 @@ type SourceEvidence = {
   host: string
   title?: string
   tool: WebTool
-  result: 'hit' | 'success' | 'failure'
   outcome: WebOutcome
 }
 type ChannelDetail = {
-  id: string
+  sourceId: string
   name: string
   publisher?: string
   identifiers: string[]
@@ -638,11 +631,9 @@ type ChannelDetail = {
   observations: SourceEvidence[]
   insights: InsightIndex[]
 }
-type InsightDetail = InsightIndex & {
-  method?: Tactic
-  technique?: Technique
+type InsightDetail = LessonSummary & {
+  at: number
   reason?: string
-  evidence: SourceEvidence[]
   groups: SourceEvidence[][]
 }
 type SourceMemoryResult =
@@ -651,7 +642,7 @@ type SourceMemoryResult =
   | { status: 'saved'; version: number; enabled: boolean }
 ```
 
-目录先列渠道，再列通用方法，每页最多 8 条。`total` 是这两类记录之和，`unassigned` 单独统计未归属的访问。渠道详情仅附最近至多 3 条观察和渠道经验目录。经验详情的 `evidence` 列出关联依据，`groups` 保留共同支撑一次判断所需的证据组合。`result` 区分搜索命中、成功取页和失败，`outcome` 是工具实际结果类别。查询无 `status`。无效 ID 或写入版本冲突会抛错。
+目录先列渠道，再列通用方法，每页最多 8 条。`total` 是这两类记录之和，`unassigned` 单独统计未归属的访问。渠道详情仅附最近至多 3 条观察和渠道经验目录。经验详情的 `groups` 保留共同支撑一次判断所需的证据组合。结合 `tool` 与 `outcome` 区分搜索命中、成功取页和失败。查询无 `status`。空目录和保存成功以简短文字告知模型当前版本及开关状态，非空查询返回字段说明与 JSON。无效 ID 或写入版本冲突会抛错。
 
 ## `briefroom_personalization`
 

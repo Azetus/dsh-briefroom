@@ -33,13 +33,12 @@ function registeredTools() {
   return (name: string) => tools.get('briefroom_' + name)!
 }
 
-test('交稿、共享核查、分项核查和来源报告都注明可选原链及文字归属', () => {
+test('交稿、共享核查、分项核查都注明可选原链及文字归属', () => {
   const tool = registeredTools()
   const publish = tool('publish')
   const citation = publish.parameters.properties.stories.items.properties.sources.items
   const check = tool('check').parameters.properties
-  const report = tool('sources').parameters.properties.note
-  for (const schema of [citation, check.notes.items, check.results.items.properties.notes.items, report]) {
+  for (const schema of [citation, check.notes.items, check.results.items.properties.notes.items]) {
     assert(!schema.required?.includes('claims'))
     assert(!schema.required?.includes('supports'))
     for (const entry of [schema, schema.properties.claims.items]) {
@@ -61,7 +60,7 @@ test('交稿、共享核查、分项核查和来源报告都注明可选原链�
   }
 })
 
-test('核查和来源报告指出原链的完整位置，纠错提示不回显输入', async () => {
+test('核查指出原链的完整位置，纠错提示不回显输入', async () => {
   const tool = registeredTools()
   const exec = { signal: new AbortController().signal, agent: { session: { id: 'editor', header: {} } } }
   const href = 'https://city.example/report'
@@ -73,7 +72,6 @@ test('核查和来源报告指出原链的完整位置，纠错提示不回显�
     const inputs = [
       ['check', { ...event, ...row }, 'notes[0]'],
       ['check', { ...event, results: [{ ...row, conditionId: 'c1' }] }, 'results[0].notes[0]'],
-      ['sources', { action: 'report', event: '搬迁', note }, 'note'],
     ] as const
     for (const [name, args, path] of inputs) {
       await assert.rejects(async () => tool(name).execute({ runId: 'run', ...args }, exec), (e: Error) => {

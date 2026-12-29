@@ -6,8 +6,8 @@ import { researchSchema } from '../src/host/source-query.ts'
 import { sourceView } from '../src/host/source-learning.ts'
 import { FixtureTable,sample } from './source-fixtures.ts'
 
-const technique={when:'美国上市公司宣布收购',approach:'对照 SEC 披露与公司公告',tags:['交易']}
-const corrected={...technique,limitation:'签约日不一定是交割日'}
+const technique={when:'美国上市公司宣布收购',approach:'对照 SEC 披露与公司公告'}
+const corrected={...technique,approach:technique.approach+'，签约日不一定是交割日'}
 const href='https://news.example/post'
 const channel={name:'News',canonicalUrl:'https://news.example/'}
 
@@ -41,24 +41,27 @@ test('无需发布渠道，搜索失败和跨渠道观察支持新建、复核�
   await a.attempt.finish()
   const [item]=store.state.methods
   assert.equal(store.state.methods.length,1)
-  assert.equal(item.visits.length,3)
+  assert.equal(item.groups.flat().length,3)
   assert.equal(store.state.channels.length,0)
   const b=editor(await table.open(),'second')
   assert.match(b.attempt.prompt(),/SEC/)
   b.fetch()
   assert.throws(()=>b.report(create))
-  const second=b.review({id:item.id})
-  assert.deepEqual(second.detail?.technique,technique)
+  const second=b.review({lessonId:item.id})
+  assert(second.detail && 'technique' in second.detail)
+  assert.deepEqual(second.detail.technique,technique)
+  assert.equal(second.methods,undefined)
+  assert.equal(JSON.stringify(second).split(technique.when).length,2)
   assert.throws(()=>b.report(create))
-  const confirm={action:'confirm',id:item.id,revision:1,observations:[second.observations![0].ref]}
+  const confirm={action:'confirm',lessonId:item.id,revision:1,observations:[second.observations![0].ref]}
   assert.throws(()=>b.report({...confirm,revision:3}))
   b.report(confirm)
   await b.attempt.finish()
   assert.equal(store.state.methods[0].revision,2)
-  assert.equal(store.state.methods[0].visits.length,4)
+  assert.equal(store.state.methods[0].groups.flat().length,4)
   const c=editor(store,'third')
   c.fetch()
-  const revision={action:'revise',observations:[c.review().observations![0].ref],id:item.id,
+  const revision={action:'revise',observations:[c.review().observations![0].ref],lessonId:item.id,
     revision:2,technique:corrected}
   assert.throws(()=>c.report(revision))
   c.report({...revision,reason:'区分两个日期'})
@@ -66,30 +69,30 @@ test('无需发布渠道，搜索失败和跨渠道观察支持新建、复核�
   const [newer]=sourceView(store,()=>true).methods
   assert.equal(newer.id,item.id)
   assert.equal(newer.revision,3)
-  assert.equal(newer.evidence.length,1)
+  assert.equal(newer.groups.length,1)
   assert.deepEqual(newer.technique,corrected)
   assert.equal(newer.reason,'区分两个日期')
 })
 
-test('完整目录包含未注入的同义经验，旧版方法可按 ID 修订，不继承无效版本',async()=>{
+test('完整目录包含未注入的同义经验，按 ID 修订不覆盖并发提交的较新版本',async()=>{
   const store=await new FixtureTable().open()
   const seed=editor(store,'seed')
   seed.fetch()
-  seed.attempt.note([{channel,href,method:{when:'claim',compare:'original',against:'coverage'}}])
+  seed.report({action:'create',observations:[seed.review().observations![0].ref],technique:corrected})
   await seed.attempt.finish()
-  const [legacy]=store.state.methods
+  const [prior]=store.state.methods
   await store.update(s=>{
-    for(let i=0;i<35;i++) s.methods.unshift({id:'m'+i,text:'research-'+i+'!',visits:legacy.visits})
+    for(let i=0;i<35;i++) s.methods.unshift({id:'m'+i,revision:1,technique:{when:'research-'+i+'!',approach:'Search'},groups:prior.groups})
   })
   const a=editor(store,'a')
   const prompt=a.attempt.prompt()
   assert.equal(prompt.match(/research-\d+!/g)?.length,3)
-  assert.ok(!prompt.includes(legacy.text))
+  assert.ok(!prompt.includes(prior.technique.approach))
   a.fetch()
   const review=a.review()
   assert.equal(review.methods?.length,36)
-  assert.equal(review.methods?.at(-1)?.id,legacy.id)
-  const update={action:'revise',id:legacy.id,observations:[review.observations![0].ref],revision:1,
+  assert.equal(review.methods?.at(-1)?.lessonId,prior.id)
+  const update={action:'revise',lessonId:prior.id,observations:[review.observations![0].ref],revision:1,
     reason:'Clarify applicability',technique,retainEvidence:true}
   a.report(update)
   const b=editor(store,'b')
@@ -97,11 +100,11 @@ test('完整目录包含未注入的同义经验，旧版方法可按 ID 修订�
   b.report({...update,observations:[b.review().observations![0].ref],technique:corrected})
   await a.attempt.finish()
   await b.attempt.finish()
-  const after=store.state.methods.find(i=>i.id===legacy.id)!
+  const after=store.state.methods.find(i=>i.id===prior.id)!
   assert.equal(after.revision,2)
   assert.deepEqual(after.technique,technique)
-  assert.equal(after.method,undefined)
-  assert.equal(after.visits.length,2)
+  assert(!('text' in after || 'method' in after || 'visits' in after))
+  assert.equal(after.groups.flat().length,2)
 })
 
 test('只能复核本次查询过的相关渠道，必须由本次对应的渠道观察支持',async()=>{
@@ -115,11 +118,11 @@ test('只能复核本次查询过的相关渠道，必须由本次对应的渠�
     const a=editor(store,id)
     a.fetch()
     assert.throws(()=>a.review({sourceId}))
-    assert.throws(()=>a.review({id:old.id}))
+    assert.throws(()=>a.review({lessonId:old.id}))
     a.call('lookup',{leadUrl:href,event:'topic',purpose:'verify'})
     const review=a.review({sourceId})
     assert.equal(review.insights?.length,1)
-    const change={action:'revise',sourceId,id:old.id,revision:1,reason:'同源转述',insight:'留意引用同一项调查的文章。',
+    const change={action:'revise',sourceId,lessonId:old.id,revision:1,reason:'同源转述',insight:'留意引用同一项调查的文章。',
       observations:[review.observations![0].ref]}
     assert.throws(()=>a.report({...change,sourceId:undefined}))
     a.report(change)
@@ -158,7 +161,7 @@ test('不能绕过查重、披露原始链接或注入工具命令，清空后�
   assert.deepEqual(store.state.unassigned,[])
 })
 
-test('同批交稿中的旧式标注不能把修订拆成两条，也不能让一次成功代替整组对照',async()=>{
+test('同批交稿中的渠道标注不能把修订拆成两条，也不能让一次成功代替整组对照',async()=>{
   const table=new FixtureTable(),store=await table.open()
   const first=editor(store,'first')
   first.fetch()
@@ -171,7 +174,7 @@ test('同批交稿中的旧式标注不能把修订拆成两条，也不能让�
   next.call('lookup',{leadUrl:href,event:'公告',purpose:'日期'})
   const observations=next.review({sourceId}).observations!.map(o=>o.ref)
   const insight='取页受阻时，恢复后核对发布日期与生效日期。'
-  next.report({action:'revise',sourceId,id:old.id,revision:1,insight,reason:'有时只能读到索引',observations})
+  next.report({action:'revise',sourceId,lessonId:old.id,revision:1,insight,reason:'有时只能读到索引',observations})
   next.attempt.note([{href,channel,insight,storyId:'new'},{href,channel,insight:old.text,eventId:'tracked'}])
   await next.attempt.finish()
   const {insights}=store.state.channels[0]
@@ -184,7 +187,7 @@ test('同批交稿中的旧式标注不能把修订拆成两条，也不能让�
   assert.equal(sourceView(store,()=>true).channels[0].insights.length,0)
 })
 
-test('过期的同文案经验不参与新建和去重，不恢复旧 ID 或标签',async()=>{
+test('过期的同文案经验不参与新建和去重，不恢复旧 ID',async()=>{
   const table=new FixtureTable(),store=await table.open()
   const a=editor(store,'old')
   a.fetch()
@@ -196,10 +199,10 @@ test('过期的同文案经验不参与新建和去重，不恢复旧 ID 或标�
   b.fetch()
   const review=b.review()
   assert.deepEqual(review.methods,[])
-  b.report({action:'create',observations:[review.observations![0].ref],technique:{...technique,tags:['新标签']}})
+  b.report({action:'create',observations:[review.observations![0].ref],technique})
   await b.attempt.finish()
   assert.notEqual(store.state.methods[0].id,expired)
-  assert.deepEqual(store.state.methods[0].technique?.tags,['新标签'])
+  assert.deepEqual(store.state.methods[0].technique,technique)
 })
 
 test('同域并发取页按本次精确地址筛选观察，签名不回显，失败也不解锁渠道',async()=>{

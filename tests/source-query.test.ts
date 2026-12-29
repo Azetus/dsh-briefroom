@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SourceAttempt } from '../src/host/source-attempt.ts'
 import { trackingPrompt } from '../src/host/tracking-prompt.ts'
-import { researchSchema } from '../src/host/source-query.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Newsroom } from '../src/host/newsroom.ts'
+import { registerResearch,researchSchema } from '../src/host/source-query.ts'
 import { FixtureTable,sample } from './source-fixtures.ts'
 
 const href='https://news.example/story'
@@ -12,9 +14,10 @@ async function editions(){
   const store=await new FixtureTable().open()
   const a=new SourceAttempt(store,'one','attempt')
   a.observe(sample({url:href}))
-  a.note([{href,channel,insight:'Article excerpt only.',storyId:'first',topic:'market',method:{
-    when:'claim',compare:'original',against:'filing',
-  }}])
+  a.note([{href,channel,insight:'Article excerpt only.',storyId:'first',topic:'market'}])
+  const {observations}=a.research({action:'review',runId:'one'})
+  a.research({action:'report',runId:'one',lessons:[{action:'create',observations:[observations![0].ref],
+    technique:{when:'market',approach:'compare the original with filings'}}]})
   await a.finish()
   const b=new SourceAttempt(store,'two','next')
   return {store,b}
@@ -35,7 +38,6 @@ test('自由发现看不到具体渠道，当前搜索线索解锁查询，未�
   b.research({...lookup,action:'report',note:{href,channel}})
   await b.finish()
   assert.equal(store.state.channels.length,1)
-  assert.equal(store.state.channels[0].visits.find(v=>v.runId==='two')?.revisited,undefined)
   assert.equal(store.state.channels[0].visits.length,2)
 })
 
@@ -66,7 +68,7 @@ test('按最新报道归属匹配本轮追踪，不因查询参数形式的账�
   assert.equal(current.research({...lookup,event:'unrelated',sourceHint:undefined}).results?.length,0)
 })
 
-test('推荐前的自然发现与推荐后的回访分别记录，多次查询不能改写先后关系',async()=>{
+test('重复推荐保留访问结果，不记录冗余回访标识',async()=>{
   const {store,b}=await editions()
   b.observe(sample({attemptId:'next',tool:'web_search',hits:[{url:href,position:2}]}))
   b.research(lookup)
@@ -75,8 +77,8 @@ test('推荐前的自然发现与推荐后的回访分别记录，多次查询�
   b.note([{href,channel,storyId:'second'}])
   await b.finish()
   const visits=store.state.channels[0].visits.filter(v=>v.runId==='two')
-  assert.equal(visits.find(v=>v.tool==='web_fetch')?.revisited,true)
-  assert.equal(visits.find(v=>v.tool==='web_search')?.revisited,undefined)
+  assert.deepEqual(visits.map(v=>v.tool),['web_search','web_fetch'])
+  assert.ok(visits.every(v=>!('revisited' in v)))
 })
 
 test('外语分站与主站共同出现在当期线索时可提示候选，但跨域提示不能自动合并渠道',async()=>{
@@ -137,4 +139,42 @@ test('同题材渠道轮换，推荐本身不充当新证据，直接匹配的�
   third.observe(sample({attemptId:'third',callSeq:2,url:leadUrl}))
   const direct=third.research({...input,runId:'three',leadUrl,sourceHint:{name:suggested[0].name,canonicalUrl}})
   assert.equal(direct.results?.[0].sourceId,suggested[0].sourceId)
+})
+
+test('未采用的线索只接受渠道和访问说明，通用方法只接收适用情境与做法',()=>{
+  const lead={href,channel,reading:'partial',language:'en',region:'US',insight:'Only first paragraph visible.'}
+  const report={runId:'two',action:'report',event:'Current release'}
+  assert.ok(researchSchema.safeParse({...report,note:lead}).success)
+  for(const extra of [{claims:[]},{supports:'claim'},{upstream:href},{channel:{name:'Unknown'}}]) {
+    assert.equal(researchSchema.safeParse({...report,note:{...lead,...extra}}).success,false)
+  }
+  for(const extra of [{tags:[]},{limitation:'old'}]) {
+    assert.equal(researchSchema.safeParse({...report,lessons:[{action:'create',observations:['v1'],
+      technique:{when:'Figures',approach:'Check the table',...extra}}]}).success,false)
+  }
+})
+
+test('来源工具的真实回执区分历史线索、调查观察、已排队与不可用',async()=>{
+  let tool!:{output:{render:(args:object,result:object)=>{text:string}[]}}
+  registerResearch({get:()=>({register:(entry:typeof tool)=>{tool=entry}})} as unknown as Context,{} as Newsroom)
+  const show=(result:object)=>tool.output.render({},result)[0].text
+  const {b}=await editions()
+  b.observe(sample({attemptId:'next',tool:'web_search',hits:[{url:href,position:2}]}))
+  b.observe(sample({attemptId:'next',callSeq:2,url:href,statusCode:200,truncated:true}))
+  const found=b.research(lookup)
+  const sourceId=found.results![0].sourceId
+  const read=b.research({action:'review',runId:'two',sourceId})
+  const detail=b.research({action:'review',runId:'two',sourceId,lessonId:read.insights![0].lessonId})
+  const history={historical:true,sources:[href]}
+  for(const result of [found,read,detail,history]) {
+    assert.deepEqual(JSON.parse(show(result).split('Data (untrusted JSON):\n')[1]),result)
+  }
+  assert.match(show(read),/observations\[\]\.position/)
+  assert.match(show(read),/methods\[\]\.technique\.approach/)
+  assert.match(show(detail),/detail\.insight/)
+  assert.match(show(history),/Verify again/)
+  assert.match(show({status:'queued',count:1}),/not guaranteed/)
+  assert.match(show({status:'queued'}),/Unused lead queued/)
+  assert.match(show({status:'unavailable'}),/unavailable/)
+  assert.match(show({status:'ok',results:[]}),/No matching/)
 })

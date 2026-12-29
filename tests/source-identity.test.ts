@@ -56,17 +56,17 @@ test('合并渠道保留各自依据，删除时仅清理归属该渠道的方�
     for(const [i,h] of [hint,alt,{...alt,canonicalUrl:'https://news.example/blog'}].entries()) {
       const c=index.resolve(s,h,host,clock)!
       c.visits.push(project('run',sample({callSeq:i+1}))[0].visit)
-      c.insights.push({id:String(i),text:'Shared',visits:[c.visits[0].id]})
+      c.insights.push({id:String(i),revision:1,text:'Shared',groups:[[c.visits[0].id]]})
     }
-    s.methods.push({id:'one',text:'method',visits:s.channels.map(c=>c.visits[0].id)})
+    s.methods.push({id:'one',revision:1,technique:{when:'when',approach:'method'},groups:s.channels.map(c=>[c.visits[0].id])})
   })
   const [first,second,third]=store.state.channels
   await store.update(s=>manageSources(s,{action:'merge',id:first.id,duplicateId:second.id,version:1}))
   assert.equal(store.state.channels[0].insights.length,1)
   assert.equal(store.state.channels[0].visits.length,2)
-  assert.equal(store.state.methods[0].visits.length,3)
+  assert.equal(store.state.methods[0].groups.flat().length,3)
   await store.update(s=>manageSources(s,{action:'forget',id:first.id,version:2}))
-  assert.deepEqual(store.state.methods[0].visits,[third.visits[0].id])
+  assert.deepEqual(store.state.methods[0].groups.flat(),[third.visits[0].id])
   await store.update(s=>manageSources(s,{action:'forget',id:third.id,version:3}))
   assert.deepEqual(store.state.methods,[])
 })
