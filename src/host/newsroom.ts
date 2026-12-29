@@ -4,6 +4,7 @@ import { active } from '../shared.ts'
 import type { AskInput, EditionConfiguration, EditionEnvironment, Exchange, Job, Published, Snapshot } from '../shared.ts'
 import { resolveSettings, type SettingsDocument, type SettingsFields } from '../settings.ts'
 import type { BriefroomSessions, ScheduledInput } from './sessions.ts'
+import { EditionControl } from './edition-control.ts'
 import { publicationSchema } from './storage.ts'
 import type { Storage } from './storage.ts'
 import { eventCheckSchema, type EventService } from './events.ts'
@@ -82,6 +83,7 @@ export class Newsroom {
   private readonly readSettings: () => SettingsDocument
   private readonly locale:()=>string
   private edition?: Job
+  private control?:EditionControl
   private issues: Published[] = []
   private exchanges: Exchange[] = []
   private readonly pending = new Set<Promise<void>>()
@@ -254,7 +256,7 @@ export class Newsroom {
     this.notify()
   }
   current(sessionId: string) {
-    return !this.closed && this.edition?.sessionId === sessionId && active(this.edition) ? this.edition.id : undefined
+    return !this.closed && !this.control?.outcome && this.edition?.sessionId === sessionId && active(this.edition) ? this.edition.id : undefined
   }
   limits(sessionId:string) {
     if (this.current(sessionId)) return this.edition?.configuration?.fields
@@ -316,7 +318,9 @@ export class Newsroom {
     }
     const attempt=this.sourceAttempt
     const review=this.interestReview
+    const control=this.control!
     const write = (this.events ? this.events.transactPublication(record,save) : save()).then(() => {
+      control.end('published')
       this.issues.unshift(record)
       attempt?.note(notes)
       // Queue exposure before readers can expand the new stories. A separate
@@ -329,7 +333,11 @@ export class Newsroom {
       this.pending.add(learning)
       this.notify()
       return record.id
-    }).finally(() => this.publishing.delete(runId))
+    }).finally(() => {
+      control.writing=false
+      this.publishing.delete(runId)
+    })
+    control.writing=true
     this.publishing.set(runId, write)
     return write
   }
@@ -394,6 +402,7 @@ export class Newsroom {
     const job=this.edition
     if (!job || job.id!==id || !active(job) || this.publishing.has(id) || this.issues.some(i=>i.runId===id)) return
     job.status='failed'
+    this.control?.end('failed')
     job.error=describe(new Error(reason))
     if (job.sessionId) this.sessions.cancel(job.sessionId,job.attemptId ?? job.id)
     this.notify()
@@ -411,13 +420,15 @@ export class Newsroom {
     this.fetched.clear()
     const job: Job = {id:runId, attemptId, configuration, status:'starting', tools:[], startedAt:Date.now(), sessionId,
       ...(instructions ? {instructions} : {})}
+    const priorControl=this.control
+    this.control=new EditionControl(runId,attemptId)
     this.edition = job
     this.plan=undefined
     this.unexposedAttempt=attemptId
     this.interestReview=this.library?.beginReview(attemptId)
     this.sourceAttempt=this.sources && new SourceAttempt(this.sources,runId,attemptId,this.hasEvidence,id=>this.eventFor(id))
     try { await this.save(job) }
-    catch (error) { this.edition = previous; throw error }
+    catch (error) { this.edition = previous; this.control=priorControl; throw error }
     const now = new Date(job.startedAt)
     const stamp=now.toLocaleString(writingLanguage(ui),{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
     this.launch(job, ['Briefroom',writing[writingLanguage(ui)]['plugin.editor'],configuration.slotName,stamp].filter(Boolean).join(' · '),
@@ -457,6 +468,7 @@ export class Newsroom {
   }
 
   private async execute(task: Task, title: string, prompt: string, incoming?:ScheduledInput) {
+    const control=isQuestion(task) ? undefined : this.control
     const attempt=isQuestion(task) ? undefined : this.sourceAttempt
     const review=isQuestion(task) ? undefined : this.interestReview
     try {
@@ -480,7 +492,7 @@ export class Newsroom {
           trackingPrompt(plan),review && reviewPrompt,attempt?.prompt()].filter(Boolean).join('\n')
       }
       const result = await this.sessions.run(task.sessionId,task.attemptId ?? task.id,prompt, progress => {
-        if (!active(task) || this.closed || (!isQuestion(task) && task!==this.edition)) return
+        if (!active(task) || this.closed || control?.outcome || (!isQuestion(task) && task!==this.edition)) return
         if (progress.interrupted) {
           // Once a durable write has started its receipt decides whether the
           // edition was published, even if a native interruption wins the race.
@@ -505,7 +517,8 @@ export class Newsroom {
         if (!isQuestion(task) && !progress.status && !progress.tool && !progress.environment && !progress.fetched) return
         this.notify()
       }, fields && !isQuestion(task) ? {
-        fields, incoming, render, observe:attempt?.enabled || review ? observation=>{
+        fields, incoming, render, control, observe:attempt?.enabled || review ? observation=>{
+          if(control?.outcome || this.control!==control) return
           review?.observe(observation)
           if(attempt?.enabled) attempt.observe(observation)
         } : undefined,
@@ -522,11 +535,13 @@ export class Newsroom {
     } catch (error) {
       if (!isQuestion(task)) await this.publishing.get(task.id)?.catch(()=>{})
       if (this.issues.some(i => i.runId === task.id)) task.status = 'completed'
+      else if (control?.outcome==='stopped') task.status='cancelled'
       else if (task.status !== 'cancelled' && task.status !== 'failed') {
         task.status = 'failed'
         task.error = describe(error)
       }
     } finally {
+      control?.end(task.status==='cancelled'?'stopped':'failed')
       delete task.approvalSessionId
       task.endedAt = Date.now()
       // Queue the write, then release any waiting native inbox before the
@@ -555,6 +570,7 @@ export class Newsroom {
       if (!accepted && active(task)) throw new Error('暂时无法停止，请查看关联会话。')
     }
     if (!active(task)) return
+    if (!isQuestion(task)) this.control?.end('stopped')
     task.status = !isQuestion(task) && this.issues.some(i => i.runId === task.id) ? 'completed' : 'cancelled'
     task.endedAt = Date.now()
     const saved=this.save(task)

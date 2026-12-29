@@ -5,6 +5,7 @@ import type { SettingsFields } from '../settings.ts'
 import type { EditionEnvironment } from '../shared.ts'
 import { prepareEdition } from './edition-environment.ts'
 import { runEdition } from './edition-run.ts'
+import { EditionNotices, type EditionControl } from './edition-control.ts'
 import type { SourceObservation } from './source-observations.ts'
 
 export interface SessionProgress {
@@ -24,6 +25,7 @@ export interface ScheduledInput {
   ready:(setup:{prompt:string;environment:EditionEnvironment})=>void
 }
 interface EditionRequest {
+  control?:EditionControl
   observe?:(observation:SourceObservation)=>void
   fields:SettingsFields
   render:(environment:EditionEnvironment)=>string
@@ -188,6 +190,7 @@ interface Active {
 }
 
 export class BriefroomSessions {
+  readonly notices=new EditionNotices()
   private readonly ctx: Context
   private host: Host
   private active = new Map<string, Active>()
@@ -318,7 +321,7 @@ export class BriefroomSessions {
         onProgress({environment})
         const prompt=edition.render(environment)
         return await runEdition(this.ctx,sessionId,requestId,prompt,onProgress,stop.signal,
-          {messageId,ready:()=>ready({prompt,environment})},edition.observe)
+          {messageId,ready:()=>ready({prompt,environment})},edition.observe,edition.control,this.notices)
       }
       // Resume first so a cold Session's pending native inbox is visible before admission.
       const resolved = await this.host.sessionController.resolveAgent(sessionId)
@@ -338,7 +341,8 @@ export class BriefroomSessions {
         await this.verifyLive(sessionId,agent)
         checkIdle()
         onProgress({environment})
-        return await runEdition(this.ctx,sessionId,requestId,edition.render(environment),onProgress,stop.signal,undefined,edition.observe)
+        return await runEdition(this.ctx,sessionId,requestId,edition.render(environment),onProgress,stop.signal,
+          undefined,edition.observe,edition.control,this.notices)
       }
       await this.verifyLive(sessionId,agent)
       checkIdle()

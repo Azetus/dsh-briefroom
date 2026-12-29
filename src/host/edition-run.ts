@@ -1,25 +1,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionProgress } from './sessions.ts'
+import type { Editor as Agent, Input, EditionControl, EditionNotices } from './edition-control.ts'
 import {
   sourceCall, sourceResult, type CallEvent, type ResultEvent, type SourceCall, type SourceObservation,
 } from './source-observations.ts'
 
 interface Session { id:string; seq:number }
-interface Input {
-  id:string
-  source:{ kind:string; rpcId?:string; senderSessionId?:string }
-}
-interface Agent {
-  id:string
-  session:Session
-  status:'running'|'idle'
-  inbox:{nextTurn:Input[];remove(id:string):boolean}
-  whenIdle():Promise<void>
-}
 interface Activation { id:string; runId:string; parentSessionId:string; local:boolean }
 type Event =
   | { type:'turn/start'; data:{turn:number} }
-  | { type:'turn/end'; data:{turn:number;reason:{kind:string;error?:{message:string}}} }
+  | { type:'turn/end'; data:{turn:number;reason:{kind:string;reason?:{kind:string};error?:{message:string}}} }
   | CallEvent
   | ResultEvent
   | { type:'approval/asked'|'approval/decided'; data:{id:string} }
@@ -86,6 +76,7 @@ export async function runEdition(
   progress:(p:SessionProgress)=>void, signal:AbortSignal,
   incoming?:{messageId:string;ready:()=>void},
   observe?:(observation:SourceObservation)=>void,
+  control?:EditionControl, notices?:EditionNotices,
 ):Promise<string> {
   signal.throwIfAborted()
   const host=ctx as unknown as Host
@@ -119,17 +110,19 @@ export async function runEdition(
   }
 
   function checkInput(input:Input,turn?:number) {
-    if (stop.aborted) return
+    if (stop.aborted || control?.outcome) return
     const {kind,senderSessionId}=input.source
     const own=ownInput(input)
     const report=kind==='agent-message' || kind==='subagent-settled'
     if (!own && !report && !['user','retry','schedule','webhook'].includes(kind)) return
     if (!own && !(report && claimed && senderSessionId && members.has(senderSessionId))) {
       foreign=true
+      if(control) control.takeover=true
       const message='采编会话收到其他请求，本次采编已停止。请到原生会话查看。'
       progress({interrupted:message})
       failure.abort(new Error(message))
     } else if (turn!==undefined) {
+      if(!claimed && control) notices?.bind(root!,control)
       claimed=true
       onClaim?.()
       editor.beginTurn(turn)
@@ -145,7 +138,7 @@ export async function runEdition(
       if (agent===root) checkInput(message,turn)
     }),
     host.on('subagent/start',({parentSessionId,id,runId,local})=>{
-      if (!tree || stop.aborted || !claimed || id===sessionId) return
+      if (!tree || stop.aborted || control?.outcome || !claimed || id===sessionId) return
       // A local descendant can resume without restoring its direct creator.
       if (!participants.has(parentSessionId) && !(local && members.has(parentSessionId))) return
       const agent=local ? host.agents.get(id) : undefined
@@ -159,6 +152,7 @@ export async function runEdition(
       activations.set(id,seen)
       if (agent) nextCall.set(id,Math.max(agent.session.seq,nextCall.get(id) ?? 0))
       members.add(id)
+      control?.members.set(id,runId)
       participants.set(id,new Participant(agent,runId))
       progress({...activity(participants,editor),tool:'subagent',memberCount:members.size})
     }),
@@ -168,7 +162,7 @@ export async function runEdition(
       progress(activity(participants,editor))
     }),
     host.on('session/event',(session,event)=>{
-      if (!claimed || stop.aborted) return
+      if (!claimed || stop.aborted || control?.outcome) return
       const member=participants.get(session.id)
       if (!member || member.agent?.session!==session) return
       const {type,data}=event
@@ -213,6 +207,7 @@ export async function runEdition(
         case 'turn/end':
           member.endTurn()
           if (member===editor && data.reason.kind!=='completed') {
+            if(data.reason.kind==='aborted' && data.reason.reason?.kind==='user') control?.end('stopped')
             failure.abort(new Error(data.reason.error?.message || '主编未完成采编，请检查原生会话。'))
             return
           }
@@ -227,6 +222,7 @@ export async function runEdition(
   let rejectStop!:(reason:unknown)=>void
   const cancelled=new Promise<never>((_,reject)=>{ rejectStop=reject })
   const cancel=()=>{
+    control?.end(signal.aborted?'stopped':'failed')
     rejectStop(stop.reason)
     // DSH checks its signal before async prompt admission. If admission still
     // succeeds after cancellation, withdraw only our input before the wake.
@@ -281,6 +277,7 @@ export async function runEdition(
     failure.abort(error)
     throw error
   } finally {
+    control?.end('failed')
     clearTimeout(timer)
     stop.removeEventListener('abort',cancel)
     for (const dispose of off) dispose()

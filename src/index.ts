@@ -47,6 +47,7 @@ async function mountNewsroom(ctx: Context, settings?: SettingsService): Promise<
   const events=await openEvents(ctx).catch(()=>undefined)
   const sources=await openSourceStore(ctx).catch(()=>undefined)
   const sessions=new BriefroomSessions(ctx)
+  ctx.effect(()=>sessions.notices.listen(ctx))
   const room = new Newsroom(storage, sessions, editorPrompt, () => {
     if (!settings) throw new Error('无法读取简报设置，请检查存储后再生成。')
     return settings.read()
