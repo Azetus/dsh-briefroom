@@ -41,6 +41,8 @@ Configure a model and web access in DSH. Briefroom defaults to DeepSeek Flash wi
 
 > Briefroom uses your **Web search and fetch** providers without changing DSH settings. DeepSeek Search API and DeepSeek Fetch API may incur additional charges.
 
+DSH decides how far to investigate each story. Briefroom sets no default limit on searches or page reads. You can ask DSH to limit research for one edition or save a standing request under **Editorial instructions**. The editor coordinates these limits with contributors. Briefroom does not enforce a spending cap.
+
 1. Open **Briefroom** in the sidebar and select **Generate**.
 2. **Tell me more** and **Next** reveal existing content without calling the model. Open a source to check the reporting.
 3. Use **+** to select stories and ask “What changed since last week’s announcement, and who pays the extra cost?”
@@ -73,7 +75,7 @@ These options are on by default.
 
 - **Personalized memory** can pick up a short-term interest from one clear question. Starting with the next briefing, DSH can use it after finding candidate stories. You can review, correct, or forget interests. **Next** is neutral. Skipping asks for less repetition of that event. The reviewer assesses whether the feedback also applies to a broader interest.
 - **Follow up on bookmarks** uses recent bookmarks as leads when personalization is on. Saving a story never starts tracking it automatically.
-- **Source memory** independently stores research methods and lets DSH consult familiar sources after finding a lead.
+- **Source memory** stores reusable research methods and can link evidence to a publishing channel when DSH confirms its identity and homepage. DSH can consult familiar channels after finding a lead.
 
 After publication, Briefroom reviews pending observations and interests in a separate DSH session. You can keep reading while it works. Under **Personalized memory → Memory review session**, choose **Open in DSH** to see what changed, ask why, correct an interest, or stop the review. You can also ask DSH to use a new session next time. Switching or archiving the session keeps your saved interests.
 
