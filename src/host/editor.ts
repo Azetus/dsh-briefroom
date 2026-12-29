@@ -45,7 +45,8 @@ const object = (properties: Record<string, unknown>, required = Object.keys(prop
   ({ type: 'object', additionalProperties: false, properties, required })
 const sourceSchema = object({
   ...noteProperties,
-  publisher: string, title: string, href: string, restricted: { type: 'boolean' },
+  publisher: string, title: string, href: string,
+  restricted: { type: 'boolean', description: 'Set true for title-only or blocked sources even if the request succeeded. Also cite a public page supporting the reported facts.' },
 }, ['publisher', 'title', 'href'])
 const storySchema = object({
   topic: bounded(prose.topic), label: bounded(prose.label), linkIn: bounded(prose.linkIn),
