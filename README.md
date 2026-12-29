@@ -47,6 +47,12 @@ Configure a model and web access in DSH. Briefroom defaults to DeepSeek Flash wi
 
 Revisit each briefing’s editor chat and Q&A in the **Briefroom** workspace.
 
+## Research in a chat
+
+Use `/briefroom` in a DSH chat with plugin access to request an edition, find stories or manage preferences. To investigate a question without starting an edition, open a chat in the local Briefroom directory and ask something like “Which reports about this acquisition rely on the same announcement?”
+
+DSH can choose from four additional skills there for public research, event timelines, source learning and editing. They are available to local contributors working in the same directory. Only `/briefroom` appears in the command menu. A regular chat can use the research guidance without gaining permission to publish.
+
 ## Customize and schedule
 
 The interface follows DSH’s language. Use the gear to set the briefing language, model, and writing style. You can also ask DSH in a chat with plugin access.
@@ -58,6 +64,8 @@ The interface follows DSH’s language. Use the gear to set the briefing languag
 Under **Schedule**, select **Enable schedule** beside a saved draft. Keep DSH running even if you close the panel. Research starts at the scheduled time and includes checks for events you follow.
 
 **Pause schedules before disabling or uninstalling Briefroom.** DSH keeps its scheduled tasks. To remove a task and keep its settings, choose **Edit schedule → Delete schedule → Keep draft only**.
+
+If only the local directory is missing, Briefroom tries to recreate it when a task starts. If DSH reports a deleted workspace, a missing task or a changed target, check the original task in DSH. **Keep draft only** then removes the local link and leaves any remaining native task untouched. To resume, confirm the old task won't duplicate delivery, then choose **Enable schedule** and check the next run time.
 
 ## Memory and privacy
 
