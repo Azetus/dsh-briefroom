@@ -32,13 +32,11 @@
 [证据注释](../src/host/source-notes.ts) · [渠道识别](../src/host/source-identity.ts) · [工具注册](../src/host/editor.ts)
 
 ```ts
-type EvidenceRole = 'primary' | 'independent' | 'relay' | 'commentary'
 type EvidenceNote = {
   reading?: 'full' | 'partial' | 'title' | 'blocked'
-  role?: EvidenceRole
   supports?: string
   upstream?: string
-  claims?: { supports: string; roles?: EvidenceRole[]; upstream?: string }[]
+  claims?: { supports: string; upstream?: string }[]
 }
 type ChannelHint = {
   name: string
@@ -68,8 +66,8 @@ type PublishedSource = EvidenceNote & {
 | --- | --- |
 | `href`、`upstream` | 前者为本次引用页，后者为特定原始材料的可选线索。输入须为无凭据的绝对 HTTP(S) 地址，最长 4096 字符。上游链接本身不能证明已取页。 |
 | `reading` | 全文、部分、仅标题或无法访问，作用于整页。 |
-| `role`、`supports` | 第一手、独立验证、转述或评论。`supports` 用至多 300 字符说明该页支持的事实、归属和核验限制。 |
-| `claims` | 一页内不同主张的归属，提供时 1–8 项，每项须有 `supports`。每组 `roles` 若提供须有 1–4 个互异值。同页多项不等于多个独立来源。 |
+| `supports` | 用至多 300 字符说明该页支持的事实、直接核实或转述关系和核验限制。 |
+| `claims` | 一页内不同主张的归属，提供时 1–8 项，每项须有 `supports`。各项可单独关联 `upstream`。同页多项不等于多个独立来源。 |
 | `channel` | 具体发布渠道。`name` 为渠道名称，`publisher` 为所属发布主体，`kind` 区分站点、栏目、账号、社区、代码仓库和其他。`aliases` 至多 4 项。名称类字段最长 100 字符。 |
 | `channel.sourceId`、`canonicalUrl`、`accountId` | 分别为查询返回的渠道 ID、已核验的同主机公开主页（至多 512 字符）、平台稳定账号 ID。即使有候选 ID，渠道归属仍须满足主页和身份校验。 |
 | `language`、`region`、`insight` | 单项材料的语言、涉及地域与可复用的渠道观察，分别至多 40、60、260 字符。 |

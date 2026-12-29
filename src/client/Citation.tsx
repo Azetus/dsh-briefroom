@@ -14,10 +14,7 @@ export function Citation({note,children}:{note?:EvidenceNote;children:ReactNode}
     {children}
     <div className="br-citation-notes">
       {note?.reading && <div className="br-citation-meta"><span>{t('reader.reading.'+note.reading)}</span></div>}
-      {rows.map(({roles,supports,upstream},index)=><div key={index} className="br-citation-claim">
-        {!!roles?.length && <div className="br-citation-meta">
-          {roles.map(role=><span key={role}>{t('reader.role.'+role)}</span>)}
-        </div>}
+      {rows.map(({supports,upstream},index)=><div key={index} className="br-citation-claim">
         {supports && <p><b>{t('reader.supports')}</b> {supports}</p>}
         {upstream && <a href={upstream} target="_blank" rel="noopener noreferrer">
           <span>{t('reader.upstream',{host:new URL(upstream).host})}</span><ArrowUpRight size={14}/>

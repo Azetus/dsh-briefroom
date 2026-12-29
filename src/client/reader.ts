@@ -223,13 +223,11 @@ export function issueLabels(issue: Issue, t: Translate, locale: string) {
   return {date:formats.date.format(at),day:formats.day.format(at),time:formats.time.format(at),edition}
 }
 
-// Keep article-wide notes distinct from a claim's own role and upstream.
+// Keep article-wide notes distinct from each claim's attribution and upstream.
 export function citationRows(source:EvidenceNote) {
   const rows:Partial<EvidenceClaim>[]=[]
   const upstream=webLink(source.upstream)
-  if(source.role || source.supports || upstream) {
-    rows.push({supports:source.supports,roles:source.role?[source.role]:undefined,upstream})
-  }
+  if(source.supports || upstream) rows.push({supports:source.supports,upstream})
   for(const claim of source.claims ?? []) rows.push({...claim,upstream:webLink(claim.upstream)})
   return rows
 }
@@ -243,7 +241,7 @@ function sourceLines(source:Story['sources'][number],t:Translate) {
     [source.publisher,source.title,source.restricted && t('reader.restricted'),
       source.reading && t('reader.reading.'+source.reading),webLink(source.href)].filter(Boolean).join(' · '),
     ...citationRows(source).map(row=>[
-      ...(row.roles ?? []).map(role=>t('reader.role.'+role)),row.supports,
+      row.supports,
       row.upstream && t('reader.upstream',{host:new URL(row.upstream).host})+' '+row.upstream,
     ].filter(Boolean).join(' · ')),
   ]

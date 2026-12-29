@@ -29,7 +29,7 @@ Stop when the evidence directly supports the conclusion and further searches onl
 
 ## Return findings
 
-Answer with dated facts, supporting links and material uncertainty. Label analysis and distinguish direct evidence from inference. Cite a page once, distinguishing the role it plays in each claim. A useful conclusion may be that the evidence does not settle the question.
+Answer with dated facts, supporting links and material uncertainty. Label analysis and distinguish direct evidence from inference. Cite a page once and explain which facts it verifies directly and which it attributes to others. A useful conclusion may be that the evidence does not settle the question.
 
 For delegated Briefroom work, pair each supported fact with the final URL of a successful `web_fetch` and what you could read there. Explain who made the claim, who relayed it and where accounts overlap or disagree. Name a shared source even if its original link is unknown. Separate unverified leads. Browser or MCP output alone cannot satisfy Briefroom's publication evidence requirement. Leave formal checks, memory decisions and submission to the assigned lead.
 

@@ -1,13 +1,10 @@
 // Owner-facing projection. Raw tool events and visit identifiers stay on the host.
-export type EvidenceRole='primary'|'independent'|'relay'|'commentary'
 export interface EvidenceClaim {
   supports:string
-  roles?:EvidenceRole[]
   upstream?:string
 }
 export interface EvidenceNote {
   reading?:'full'|'partial'|'title'|'blocked'
-  role?:EvidenceRole
   supports?:string
   upstream?:string
   claims?:EvidenceClaim[]

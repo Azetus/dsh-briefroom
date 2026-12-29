@@ -85,13 +85,11 @@ type Story = {
 [引用字段定义](../src/host/source-notes.ts)。正式刊来源和事件核查注释共用 `Citation`。文章层面的说明与单项事实归属可同时存在。
 
 ```ts
-type EvidenceRole = 'primary' | 'independent' | 'relay' | 'commentary'
 type Citation = {
   reading?: 'full' | 'partial' | 'title' | 'blocked'
-  role?: EvidenceRole
   supports?: string
   upstream?: string
-  claims?: {supports: string, roles?: EvidenceRole[], upstream?: string}[]
+  claims?: {supports: string, upstream?: string}[]
 }
 type StorySource = Citation & {
   publisher: string
@@ -101,7 +99,7 @@ type StorySource = Citation & {
 }
 ```
 
-`publisher` 和 `title` 对应实际引用页面。存储层允许省略 `href`，新交稿要求 HTTP(S) 地址。`restricted` 标识受限来源。`reading` 区分全文、部分正文、仅标题和无法访问。`role` 与 `claims[].roles` 区分一手、独立、转述和评论。`supports` 说明内容、归属和局限。`upstream` 只保存具体上游链接，链接存在不保证已经核实。交稿时提交的渠道线索和调查经验由来源记忆另行处理。
+`publisher` 和 `title` 对应实际引用页面。存储层允许省略 `href`，新交稿要求 HTTP(S) 地址。`restricted` 标识受限来源。`reading` 区分全文、部分正文、仅标题和无法访问。`supports` 用自然语言说明事实、直接核实或转述关系和局限。`claims` 可按不同归属和上游链接分项说明。`upstream` 只保存具体上游链接，链接存在不保证已经核实。交稿时提交的渠道线索和调查经验由来源记忆另行处理。
 
 ### 运行记录
 

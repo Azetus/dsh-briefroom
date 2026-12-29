@@ -19,8 +19,8 @@ import { workspace } from './workspace-fixture.ts'
 
 const href='https://news.example/release'
 const channel={name:'Release Desk',canonicalUrl:'https://news.example/desk'}
-const citation={title:'Release notes',publisher:'Studio',href,reading:'full',role:'primary',
-  supports:'Release date',channel,insight:'Release history is at the bottom.'}
+const citation={title:'Release notes',publisher:'Studio',href,reading:'full',
+  supports:'The studio announced the release date.',channel,insight:'Release history is at the bottom.'}
 const story={topic:'Games',label:'Studio',title:'Release',intro:'Released today.',
   questions:['What changed?','Which edition?'],details:['Details'],sources:[citation]}
 const lookup={action:'lookup',purpose:'Check date',event:'Release',leadUrl:href,sourceHint:channel}
@@ -250,7 +250,7 @@ test('采编重试重新读取正式引用，未读的上游线索可保留且�
   const retry=await f.start('retry')
   assert.match(retry.prompt,/unrestricted citation href.*sources.*new or revised checks/)
   const upstream='https://studio.example/original'
-  const relay={...citation,role:'relay',upstream,supports:'据工作室公告，游戏今日发售。'}
+  const relay={...citation,upstream,supports:'据工作室公告，游戏今日发售。'}
   await assert.rejects(retry.publish({sources:[relay]}),/web_fetch/)
   retry.web()
   await assert.rejects(retry.publish({sources:[{...relay,href:upstream,upstream:href}]}),/web_fetch/)
@@ -261,14 +261,14 @@ test('采编重试重新读取正式引用，未读的上游线索可保留且�
 
 test('转载的证据归属须有实际渠道主页，未确认时保留报道但不认领渠道',async t=>{
   const f=await setup(t,'member')
-  const relay={publisher:'Original Wire',title:'Release date',href,role:'relay',supports:'Date announced'}
+  const relay={publisher:'Original Wire',title:'Release date',href,supports:'The wire report cites the studio announcement.'}
   for(const hint of [undefined,{name:'Wire'}, {name:'Wire',canonicalUrl:'https://original.example/'}]) {
     const edition=await f.start()
     assert.match(edition.prompt,/channel\.canonicalUrl/)
     edition.memberFetch()
     await edition.publish({sources:[hint ? {...relay,channel:hint} : relay]})
     await edition.finish()
-    assert.equal(f.storage.issues.get(edition.runId)?.stories[0].sources[0].role,'relay')
+    assert.equal(f.storage.issues.get(edition.runId)?.stories[0].sources[0].supports,relay.supports)
     assert.equal(f.view().channels.length,0)
   }
   const confirmed=await f.start()

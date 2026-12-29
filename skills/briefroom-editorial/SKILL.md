@@ -29,7 +29,7 @@ The lead checks the evidence, records any assigned follow-ups and submits the co
 
 - Reuse findings and investigate gaps that could change selection, wording or conclusions. Narrow unsupported claims, explain material disputes or drop the story.
 - Distinguish what a speaker claims from independent confirmation. Attribute an institutional statement to an individual only with direct support. Trace shared reporting across hosts and count it once.
-- Cite a page once. Mark syndicated copies as `relay`. Explain in `supports` who reported what and where the information came from, even when the original link is unknown. Split out individual claims only when it helps clarify their different sources or roles.
+- Cite a page once. Use `supports` to explain what it establishes, who verified or relayed the information and what remains uncertain. Name the original source of syndicated reports even if the link is unknown. Use `claims` for facts with different attributions or upstream links.
 - With source memory enabled, add `channel.name` and `channel.canonicalUrl` to the relevant `stories[].sources[]` citation or check `results[].sources[]` entry alongside its `href` when you can verify the publishing channel and its homepage on the article's host. Omit uncertain channels. This attribution needs no separate memory call or lesson.
 
 ## Write and submit

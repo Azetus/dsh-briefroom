@@ -7,12 +7,11 @@ export const publicUrl=z.string().max(4096).refine(url=>!!webKey(url))
 export const citationFields={
   reading:'Extent actually read: full, partial, title only, or blocked. Omitted if unspecified.',
   href:'Cited page URL.', upstream:'Original item URL. A lead unless verified.',
-  supports:'Supported facts, attribution and verification limits.',
-  claims:'Separate attributions on this page.', role:'Page evidence role.', roles:'Evidence roles for this claim.',
+  supports:'Facts, direct or relayed attribution and verification limits.',
+  claims:'Separate attributions on this page.',
 }
-const role=z.enum(['primary','independent','relay','commentary'])
 const supports=z.string().trim().min(1).max(300).describe(
-  'Briefly state what this page supports. Include relevant attribution (who said or relayed what) and limits of verification.')
+  'State supported facts and attribution (who witnessed, verified, relayed or interpreted them) and any limits of verification.')
 // webKey validates the complete URL. Its custom refinement is invisible in JSON Schema.
 const upstream=publicUrl.meta({
   pattern:'^[Hh][Tt][Tt][Pp][Ss]?://',
@@ -20,16 +19,13 @@ const upstream=publicUrl.meta({
 })
 const claim=z.strictObject({
   supports,
-  roles:z.array(role.describe('Evidence role.')).min(1).max(role.options.length).refine(values=>new Set(values).size===values.length,
-    'Use each role at most once per claim.').optional().describe('Roles for this claim.'),
   upstream:upstream.optional(),
 }).describe('One claim attributed to this page or an upstream item.')
 export const citation=z.object({
   reading:z.enum(['full','partial','title','blocked']).optional().describe(citationFields.reading),
-  role:role.optional().describe(citationFields.role),
   supports:supports.optional(),
   upstream:upstream.optional(),
-  claims:z.array(claim).min(1).max(8).optional().describe('Use only when separate attributions or roles clarify the evidence. Cite the page once and avoid repeating these facts in article-level supports.'),
+  claims:z.array(claim).min(1).max(8).optional().describe('Separate facts with different attributions or upstream links. Cite the page once and avoid repeating these facts in article-level supports.'),
 })
 export const note=z.object({
   ...citation.shape,

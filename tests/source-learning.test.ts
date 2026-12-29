@@ -8,7 +8,7 @@ import { manageSources } from '../src/host/source-identity.ts'
 
 export const note=annotated.parse({
   href:'https://news.example/post',channel:{name:'News',canonicalUrl:'https://news.example/'},
-  reading:'partial',role:'relay',insight:'The body ends before the figures.',
+  reading:'partial',supports:'The article quotes the budget office.',insight:'The body ends before the figures.',
 })
 
 test('失败回执不解锁查询，随后核实相同网址时保留反例并支持完整遗忘',async()=>{

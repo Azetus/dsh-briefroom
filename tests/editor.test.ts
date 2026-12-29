@@ -17,9 +17,9 @@ const story = {
 }
 const draft = { runId: 'run-1', greeting: '今天聊一项观测。', stories: [story] }
 
-test('旧刊独立保留阅读范围与转述角色，渠道标识及可删经验不进入引用快照',async()=>{
+test('已刊报道保留阅读范围与转述归属，渠道标识及可删经验不进入引用快照',async()=>{
   const {call,issues}=setup()
-  const citation={...source,reading:'partial',role:'relay',supports:'time',upstream:'https://primary.example/doc'}
+  const citation={...source,reading:'partial',supports:'观测时间由报道转述，原始日志尚未公开',upstream:'https://primary.example/doc'}
   const submit=(reading:string)=>call('publish',{...draft,stories:[{...story,sources:[{
     ...citation,reading,channel:{name:'Press',canonicalUrl:'https://example.org/'},insight:'useful',
   }]}]})
@@ -32,9 +32,9 @@ test('同一来源的采访、转述和评论仅列一次，快照、旧闻检�
   const {call,issues}=setup()
   const upstream='https://publisher.example/sales'
   const claims=[
-    {supports:'制作人谈发售计划',roles:['primary','independent']},
-    {supports:'发行商披露首周销量',roles:['relay'],upstream},
-    {supports:'作者评价市场预期',roles:['commentary']},
+    {supports:'记者直接采访制作人，核实发售计划'},
+    {supports:'报道转述发行商披露的首周销量',upstream},
+    {supports:'作者评价市场预期'},
     {supports:'附录列出统计口径',upstream},
   ]
   const mixed={...source,reading:'partial',claims}
@@ -52,9 +52,7 @@ test('同一来源的采访、转述和评论仅列一次，快照、旧闻检�
   assert.match(prompt,/upstream link is only a lead/)
   const handoff=compose(input.storyIds,input.question,[restored],restored)
   for(const claim of claims) assert.ok(handoff.includes(claim.supports))
-  assert.match(handoff,/一手资料 · 独立报道 · 制作人谈发售计划/)
-  assert.match(handoff,/转述 · 发行商披露首周销量 · 上游出处/)
-  assert.match(handoff,/评论 · 作者评价市场预期/)
+  assert.match(handoff,/报道转述发行商披露的首周销量 · 上游出处/)
   assert.ok(handoff.includes('未必已直接核实'))
   assert.equal(handoff.split(source.href).length,2)
 })
@@ -63,7 +61,7 @@ test('多家转述同一上游时给出提示，同一报道的多项证据不�
   const {call}=setup()
   const upstream='https://publisher.example/announcement'
   const sources=[0,1,2].map(i=>({...source,href:source.href+i,claims:[
-    {supports:'转载同一声明',upstream:upstream+'#'+i,roles:['relay']},
+    {supports:'转载同一声明',upstream:upstream+'#'+i},
   ]}))
   const result=await call('publish',{...draft,stories:[{...story,sources}]}) as {notice:string}
   assert.match(result.notice,/Shared upstream evidence/)
@@ -71,7 +69,7 @@ test('多家转述同一上游时给出提示，同一报道的多项证据不�
 
 test('一次指出多篇引用和具体主张的上游错误，保留归属修正后同一任务只出刊一次',async()=>{
   const {call,issues}=setup()
-  const relay={...source,href:'https://local.example/notice',role:'relay',supports:'商户需迁出'}
+  const relay={...source,href:'https://local.example/notice',supports:'商户需迁出'}
   const other={...story,title:'白桥线获批'}
   const submit=(a:object,b:object)=>call('publish',{...draft,stories:[
     {...story,sources:[source,a]}, {...other,sources:[b]},
@@ -104,11 +102,12 @@ test('逐项标注不绕过阅读范围、来源去重或网址检查',async()=>
   const {call,issues}=setup()
   const submit=(sources:unknown[])=>call('publish',{...draft,stories:[{...story,sources}]})
   for(const claim of [
-    {},{supports:' '},{supports:'x',roles:['primary','primary']},{supports:'x',roles:['unknown']},
+    {},{supports:' '},{supports:'x',roles:['primary']},
     {supports:'x',upstream:'javascript:alert(1)'},{supports:'x',upstream:'https://user:pw@example.com/'},
     {supports:'x',arbitrary:'unused'},
   ]) await assert.rejects(submit([{...source,claims:[claim]}]))
-  const mixed={...source,claims:[{supports:'发行计划',roles:['primary']}]}
+  await assert.rejects(submit([{...source,role:'primary'}]))
+  const mixed={...source,claims:[{supports:'发行商发布了发行计划'}]}
   for(const reading of ['title','blocked']){
     await assert.rejects(submit([{...mixed,reading}]),/restricted/)
     await assert.rejects(submit([{...mixed,reading,restricted:true}]),/公开来源/)
