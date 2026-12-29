@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import { registerEditor } from '../src/host/editor.ts'
 import type { Newsroom } from '../src/host/newsroom.ts'
@@ -47,12 +48,18 @@ test('注册后的所有工具参数、数组元素、嵌套字段均提供英�
   const missing:string[]=[]
   function inspect(schema:Schema,path:string,needDescription=true) {
     if(needDescription && !/[a-z]/i.test(schema.description ?? '')) missing.push(path)
-    for(const [key,item] of Object.entries(schema.properties ?? {})) inspect(item,path+'.'+key)
+    for(const [key,item] of Object.entries(schema.properties ?? {})) {
+      assert.notEqual(key,'id',path+' needs an object-specific ID')
+      inspect(item,path+'.'+key)
+    }
     if(schema.items) inspect(schema.items,path+'[]')
     for(const branch of schema.anyOf ?? schema.oneOf ?? schema.allOf ?? []) inspect(branch,path,false)
   }
   const tools=registered()
+  const doc=readFileSync(new URL('../docs/TOOLS.md',import.meta.url),'utf8')
+  const documented=Array.from(doc.matchAll(/^## `(briefroom_\w+)`\r?$/gm),m=>m[1])
   assert.equal(tools.size,10)
+  assert.deepEqual([...tools.keys()].sort(),documented.sort())
   for(const [name,tool] of tools) inspect(tool.parameters,name,false)
   assert.deepEqual(missing,[])
 })

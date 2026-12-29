@@ -117,7 +117,7 @@ export function registerSourceManagement(ctx:Context,store:SourceStore,room:News
       if((action==='forget' || action==='correct' || action==='merge') && !find(view(),sourceId,lessonId)) return invalid()
       if(sourceId && (action==='update' || action==='clear')) return invalid()
       const {version,enabled}=await apply({...operation,id:sourceId ?? lessonId,duplicateId:duplicateSourceId},verify)
-      return {status:'saved',version,enabled}
+      return {status:'saved' as const,version,enabled}
     },
   })
 }

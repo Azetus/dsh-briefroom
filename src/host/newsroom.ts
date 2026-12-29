@@ -139,10 +139,10 @@ export class Newsroom {
     if(action!=='review' || purpose==='learn') throw new Error('Editors may only request suggestions. Use action=review with purpose=suggest and the edition runId after independent search.')
     const review=this.interestReview
     const fields=this.edition?.configuration.fields
-    if(!review || !this.library || review.version!==this.library.ticket() || !fields) return {status:'unavailable'}
-    if(!review.ready) return {status:'discover_first'}
+    if(!review || !this.library || review.version!==this.library.ticket() || !fields) return {status:'unavailable' as const}
+    if(!review.ready) return {status:'discover_first' as const}
     const hints=this.library.hints(fields,this.followedIds(),review)
-    return {status:'ok',hints}
+    return {status:'ok' as const,hints}
   }
 
   isLearningQuestion(sessionId:string,requestId:string) {
@@ -163,7 +163,7 @@ export class Newsroom {
       throw new Error('Only one observation per question.')
     }
     pending.note={storyId,observation,shortInterest}
-    return {status:'pending_answer'}
+    return {status:'pending_answer' as const}
   }
 
   private async finishQuestion(task:Exchange) {

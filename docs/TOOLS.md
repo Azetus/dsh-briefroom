@@ -25,7 +25,7 @@
 - ID 均按字符串原样传递。即使取值相同，也按对象类型和当前动作解释。数值时间戳为 Unix 毫秒，区间、日期字符串和时段另行说明。`version` 仅属于对应的配置、索引或记录，不能跨工具套用。
 - 每节“回执”描述执行成功返回给 DSH 的值，包括业务上未保存或需重试的分支。`output.schema` 接受对象。[模型回执](../src/host/receipt.ts)在 `output.render` 中单独呈现。简单确认、无匹配或单一错误用短句说明。复杂回执由实际返回路径、类型、释义和一份 JSON 组成，整个数组共用字段说明。省略表示未提供，空数组表示没有条目，`false` 表示明确否定，`null` 的含义见各字段。权限拒绝、取消、输入校验或执行异常还可能直接走 DSH 工具错误通道，没有统一的错误对象。字段能否省略需结合实际动作判断。
 - [读者管理工具](../src/host/user-tool.ts) 共用授权规则，适用于 `settings`、`follow`、`source_memory`、`memory` 四个后缀。`list` 和 `get` 只读。其余动作要求本轮读者指令 `quote: string`（1–4000 字符），同时提交对应的最新 `version`。原生会话使用当前用户消息，简报追问使用原始问题。计划模式不可写，子代理、自动采编与自动归纳指令不能授权管理操作。
-- `quote` 应逐字复制完整指令。无法匹配时拒绝，部分摘录、已接收其他工具结果（本工具与 `skill` 除外）或命中各工具确认条件时需要额外审批。执行前复查本轮请求，过期授权不可沿用。自动归纳期间用户主动插入的指令仍按读者请求处理。见 [会话判定](../src/host/newsroom.ts#L268)。
+- `quote` 应逐字复制完整指令。无法匹配时拒绝，部分摘录、已接收其他工具结果（本工具与 `skill` 除外）或命中各工具确认条件时需要额外审批。执行前复查本轮请求，过期授权不可沿用。自动归纳期间用户主动插入的指令仍按读者请求处理。见 [会话判定](../src/host/newsroom.ts)。
 
 ## 共用的证据与来源字段
 
@@ -76,7 +76,7 @@ type PublishedSource = EvidenceNote & {
 
 ## `briefroom_generate`
 
-按读者要求启动一期采编。见 [注册与参数](../src/host/editor.ts#L310) 和 [任务处理](../src/host/newsroom.ts#L365)。
+按读者要求启动一期采编。见 [注册与参数](../src/host/editor.ts) 和 [任务处理](../src/host/newsroom.ts)。
 
 **参数**
 
@@ -96,7 +96,7 @@ type GenerateResult = { status: 'requested'; runId: string }
 
 ## `briefroom_search`
 
-按出版时间倒序检索本地已刊报道。见 [过滤和分页](../src/host/editor.ts#L198)。
+按出版时间倒序检索本地已刊报道。见 [过滤和分页](../src/host/editor.ts)。
 
 **参数**
 
@@ -140,7 +140,7 @@ type SearchResult = {
 
 ## `briefroom_publish`
 
-当期主编一次提交整份简报。见 [稿件校验](../src/host/editor.ts#L48)、[交稿与重入](../src/host/editor.ts#L342) 和 [出版事务](../src/host/newsroom.ts#L295)。
+当期主编一次提交整份简报。见 [稿件校验、交稿与重入](../src/host/editor.ts) 和 [出版事务](../src/host/newsroom.ts)。
 
 **参数**
 
@@ -389,7 +389,7 @@ type FollowResult = {
 
 ## `briefroom_check`
 
-当期主编在交稿前记录分派的核查结果，可分批提交。每批限一个事件，整批校验后写入。见 [输入与回执](../src/host/event-plan.ts)、[会话与取页校验](../src/host/newsroom.ts#L187) 和 [工具注册](../src/host/tracking.ts)。
+当期主编在交稿前记录分派的核查结果，可分批提交。每批限一个事件，整批校验后写入。见 [输入与回执](../src/host/event-plan.ts)、[会话与取页校验](../src/host/newsroom.ts) 和 [工具注册](../src/host/tracking.ts)。
 
 **参数**
 
@@ -437,7 +437,7 @@ type CheckResult = {
 
 ## `briefroom_sources`
 
-仅当期主编可在交稿前使用。用于在发现候选后查找渠道，复核本次观察与历史经验，提交学习材料或查找待刊进展的旧链接。见 [查询](../src/host/source-query.ts)、[采编尝试](../src/host/source-attempt.ts)、[经验参数](../src/host/source-experience.ts)、[回顾与提交](../src/host/source-review.ts) 和 [待刊查询](../src/host/newsroom.ts#L108)。
+仅当期主编可在交稿前使用。用于在发现候选后查找渠道，复核本次观察与历史经验，提交学习材料或查找待刊进展的旧链接。见 [查询](../src/host/source-query.ts)、[采编尝试](../src/host/source-attempt.ts)、[经验参数](../src/host/source-experience.ts)、[回顾与提交](../src/host/source-review.ts) 和 [待刊查询](../src/host/newsroom.ts)。
 
 **参数**
 
@@ -644,7 +644,7 @@ type SourceMemoryResult =
 
 采集本轮追问的兴趣观察，向当期主编提供选题建议，或由独立记忆会话回顾和归纳。子代理不能调用。`runId` 在采编和自动归纳中分别指本期采编 ID 和本次自动回顾请求 ID，不能互换。
 
-见 [工具入口](../src/host/personalization.ts)、[主编与追问](../src/host/newsroom.ts#L133)、[记忆会话](../src/host/memory-manager.ts)、[回顾](../src/host/interest-review.ts)、[变更](../src/host/interest-changes.ts) 和 [保存回执](../src/host/library.ts)。
+见 [工具入口](../src/host/personalization.ts)、[主编与追问](../src/host/newsroom.ts)、[记忆会话](../src/host/memory-manager.ts)、[回顾](../src/host/interest-review.ts)、[变更](../src/host/interest-changes.ts) 和 [保存回执](../src/host/library.ts)。
 
 **参数**
 

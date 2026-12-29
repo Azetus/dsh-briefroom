@@ -168,7 +168,7 @@ export class MemoryManager {
     signal.throwIfAborted()
     if(version===undefined) throw new Error('Personalization disabled.')
     if(task.steering) throw new Error('Wait for the reader’s new instruction, then refresh the review.')
-    if(task.saved!==undefined) return {status:'already_saved',at:task.saved}
+    if(task.saved!==undefined) return {status:'already_saved' as const,at:task.saved}
     if(input.action==='review' && input.purpose!=='suggest') {
       if(task.read!==task.revision || version!==review.version) review.refresh(version)
       const page=this.library.review(review,input.offset ?? 0,this.tracked())

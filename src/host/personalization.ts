@@ -34,44 +34,47 @@ export const reviewPrompt=[
 
 export const observePrompt=guidance('interest-observation')
 
-function renderPersonalization(_:unknown,result:any) {
+type PersonalizationResult=Awaited<ReturnType<Newsroom['personalize']>> | ReturnType<Newsroom['observeQuestion']>
+
+function renderPersonalization(_:unknown,result:PersonalizationResult) {
+  if('guidance' in result) {
+    const {guidance,...page}=result
+    return guidance+'\n'+receipt(page,{
+      ...memoryFields,now:'Review time (Unix ms)',nextOffset:'Next offset, absent on last page',
+      pending:'Pending totals across all pages',observations:'Unassessed signals','pending.interests':'Due interests',
+      evidence:'Pending unassigned observations usable once',history:'Assigned or reviewed observations',
+      'history[].pending':'Linked evidence usable once for its own interest unless historyOnly',
+      evidenceId:'Observation ID from this review',eventId:'News event ID',interestId:'Interest ID from this review',
+      'evidence[].topic':'Story topic','history[].topic':'Story topic',
+      headlineGroup:'Same-title group on this page',articleGroups:'Shared article groups on this page',
+      presentation:'chat_cursor = selected for display, unknown = no recorded selection. Neither proves reading',
+      angle:'Reader question angle',counter:'Counterevidence',resolved:'Pause from this counter lifted',
+      historyOnly:'Historical context, cannot support renewal',eventHasFollows:'Event has tracking history',
+      sameStoryInterests:'Interest IDs linked to this skipped story',
+      context:'Tracked change, saved lead, hints given for this issue or unknown',
+      coverage:'Other reports of related events',interests:'Reviewable interests',
+      version:'Current interest version',contested:'Open counterevidence pauses suggestions',
+      due:'Due for assessment',earlierAngle:'Summary of earlier support',
+    })
+  }
+  if(result.status==='saved') {
+    if(!result.changes.length) return 'Review saved at '+result.at+' (Unix ms). No changes. '+
+      result.reviewed+' records acknowledged without new support. Remaining: '+result.remaining.observations+
+      ' pending observations and '+result.remaining.interests+' due interests.'
+    return receipt(result,{
+      status:'Review saved',at:'Commit time (Unix ms)',reviewed:'Retained records acknowledged without change',
+      changes:'Applied interest decisions',action:'Decision applied',topic:'Final interest angle',
+      state:'Result after expiry and pruning (observation, short, long or removed)',
+      original:'Previous angle if changed',merged:'Absorbed interest angle',
+      remaining:'Work left from this review',observations:'Pending observations',interests:'Due interests',
+    })
+  }
   switch(result.status) {
+    case 'already_saved':return 'This review was already saved at '+result.at+' (Unix ms). Do not resubmit.'
     case 'pending_answer':return 'Observation held for this question. Only a completed answer can trigger learning.'
     case 'unavailable':return 'Personalization is unavailable for this edition. Continue independently.'
     case 'discover_first':return 'Discover candidates with web_search before requesting suggestions.'
     case 'ok':return result.hints || 'No optional suggestions for this edition.'
-    case 'already_saved':return 'This review was already saved at '+result.at+' (Unix ms). Do not resubmit.'
-    case 'saved':
-      if(!result.changes.length) return 'Review saved at '+result.at+' (Unix ms). No changes. '+
-        result.reviewed+' records acknowledged without new support. Remaining: '+result.remaining.observations+
-        ' pending observations and '+result.remaining.interests+' due interests.'
-      return receipt(result,{
-        status:'Review saved',at:'Commit time (Unix ms)',reviewed:'Retained records acknowledged without change',
-        changes:'Applied interest decisions',action:'Decision applied',topic:'Final interest angle',
-        state:'Result after expiry and pruning (observation, short, long or removed)',
-        original:'Previous angle if changed',merged:'Absorbed interest angle',
-        remaining:'Work left from this review',observations:'Pending observations',interests:'Due interests',
-      })
-    default:{
-      const {guidance,...page}=result
-      return guidance+'\n'+receipt(page,{
-        ...memoryFields,now:'Review time (Unix ms)',nextOffset:'Next offset, absent on last page',
-        pending:'Pending totals across all pages',observations:'Unassessed signals','pending.interests':'Due interests',
-        evidence:'Pending unassigned observations usable once',history:'Assigned or reviewed observations',
-        'history[].pending':'Linked evidence usable once for its own interest unless historyOnly',
-        evidenceId:'Observation ID from this review',eventId:'News event ID',interestId:'Interest ID from this review',
-        'evidence[].topic':'Story topic','history[].topic':'Story topic',
-        headlineGroup:'Same-title group on this page',articleGroups:'Shared article groups on this page',
-        presentation:'chat_cursor = selected for display, unknown = no recorded selection. Neither proves reading',
-        angle:'Reader question angle',counter:'Counterevidence',resolved:'Pause from this counter lifted',
-        historyOnly:'Historical context, cannot support renewal',eventHasFollows:'Event has tracking history',
-        sameStoryInterests:'Interest IDs linked to this skipped story',
-        context:'Tracked change, saved lead, hints given for this issue or unknown',
-        coverage:'Other reports of related events',interests:'Reviewable interests',
-        version:'Current interest version',contested:'Open counterevidence pauses suggestions',
-        due:'Due for assessment',earlierAngle:'Summary of earlier support',
-      })
-    }
   }
 }
 

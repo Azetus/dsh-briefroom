@@ -1,10 +1,8 @@
 // DSH validates the object returned by execute. Only these text blocks reach the model.
-export type Render = (args: any, value: any) => string
-
-export function toolOutput(render: Render) {
+export function toolOutput<Args,Result>(render: (args:Args,value:Result)=>string) {
   return {
     schema: {type:'object', additionalProperties:true} as const,
-    render: (args:unknown, value:unknown) => [{type:'text' as const, text:render(args,value)}],
+    render: (args:unknown, value:unknown) => [{type:'text' as const, text:render(args as Args,value as Result)}],
   }
 }
 
@@ -17,7 +15,7 @@ export function receipt(value:unknown, fields:Record<string,string>) {
     for(const [key,item] of Object.entries(data)) {
       if(item===undefined) continue
       const path=prefix+key
-      const description=fields[path] ?? (Object.hasOwn(fields,key) ? fields[key] : undefined)
+      const description=Object.hasOwn(fields,path) ? fields[path] : Object.hasOwn(fields,key) ? fields[key] : undefined
       if(!description) throw new Error('Missing receipt description for '+path)
       let line=lines.get(path)
       if(!line) {

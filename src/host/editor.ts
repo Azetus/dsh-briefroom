@@ -311,7 +311,7 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
   }, [])
   tools.register({
     host:'independent', name: 'briefroom_generate',
-    output:toolOutput((_,value)=>'Briefing request accepted (runId '+JSON.stringify(value.runId)+'). Publication is not confirmed.'), parameters: generateSchema,
+    output:toolOutput((_,value:{runId:string})=>'Briefing request accepted (runId '+JSON.stringify(value.runId)+'). Publication is not confirmed.'), parameters: generateSchema,
     description: 'Request one briefing only on explicit demand in a regular session. Use language for a one-issue language override, slotId for a saved slot, instructions for other temporary preferences. Persistent changes go to briefroom_settings. Returns acceptance, not a publication receipt.',
     async execute(args, { signal, agent }) {
       signal.throwIfAborted()
@@ -330,7 +330,7 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
   })
   tools.register({
     host:'independent', name: 'briefroom_search',
-    output:toolOutput((_,value)=>!value.results.length ? 'No published stories on this page match the search.' : receipt(value,{
+    output:toolOutput((_,value:ReturnType<typeof search>)=>!value.results.length ? 'No published stories on this page match the search.' : receipt(value,{
       ...citationFields,
       results:'Published stories, most recent issues first.', earlier:'Older headlines beyond this summary page.',
       nextOffset:'Pass as offset with the same filters for more stories.', issueId:'Published issue ID.',
@@ -350,7 +350,7 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
   })
   tools.register({
     host:'independent', name: 'briefroom_publish',
-    output:toolOutput((_,value)=>'Published issue (issueId '+JSON.stringify(value.issueId)+').'+(value.notice?' '+value.notice:'')), parameters: publishSchema,
+    output:toolOutput((_,value:{issueId:string;notice?:string})=>'Published issue (issueId '+JSON.stringify(value.issueId)+').'+(value.notice?' '+value.notice:'')), parameters: publishSchema,
     description: 'Lead editor only. Submit the complete issue once in the required language, scope, length and style. Each story needs 1–3 details, 2 questions and 1–4 sources. Include a supporting public page. Each unrestricted sources[].href needs a successful web_fetch receipt from this attempt. Put eventId, previousId and changeIds inside the applicable stories[] item. Claim each pending update at most once.',
     async execute(args, { signal, agent }) {
       signal.throwIfAborted()
