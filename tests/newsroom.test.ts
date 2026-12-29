@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { issues } from './fixtures.ts'
 import { readerLibrary } from './personalization-fixtures.ts'
@@ -48,12 +49,14 @@ async function waitForIdle(room: Newsroom) {
 
 function fixture(store = storage(),tools=['web_fetch']) {
   const sent: string[] = []
+  const prompts: string[] = []
   const stop = deferred<string>()
   const ready = deferred<void>()
   const runner = {
     ensure: async (id?: string) => id ?? randomUUID(),
     async run(session: string, id: string, prompt: string, progress: (p: SessionProgress)=>void) {
       sent.push(session)
+      prompts.push(prompt)
       for(const tool of tools) progress({status:'searching',tool})
       for (const source of issues[0].stories[0].sources) progress({status:'running',fetched:source.href})
       ready.resolve()
@@ -62,8 +65,32 @@ function fixture(store = storage(),tools=['web_fetch']) {
     cancel() { stop.reject(new Error('取消')); return true },
     recover: async () => '原生历史恢复',
   }
-  return {store, sent, ready: ready.promise, finish: stop.resolve, room: new Newsroom(store, runner, id=>id)}
+  return {store, sent, prompts, ready: ready.promise, finish: stop.resolve, room: new Newsroom(store, runner, id=>id)}
 }
+
+test('追问可按需查证与比较时间线，只有获准的手写或编辑问题获得兴趣观察指南',async()=>{
+  const observation=readFileSync(new URL('../guidance/interest-observation.md',import.meta.url),'utf8').trim()
+  assert.match(observation,/shortInterest/)
+  for(const origin of ['manual','edited','suggestion','unknown'] as const) for(const version of [0,1,undefined]) {
+    const {store,prompts,ready,finish,room}=fixture()
+    const {library}=readerLibrary()
+    library.ticket=()=>version
+    room.attachLibrary(library)
+    await seed(room,store)
+    await room.ask({...input,origin,memoryVersion:0},'turn')
+    await ready
+    const text=prompts[0]
+    const eligible=version===0 && (origin==='manual'||origin==='edited')
+    assert.equal(text.includes(observation),eligible)
+    assert.equal(text.includes('Do not call briefroom_personalization'),!eligible)
+    assert.match(text,/skill tool.*investigation.*timeline/)
+    assert.doesNotMatch(text,/news editor|assigned lead|briefroom_publish|purpose=learn/)
+    assert(text.endsWith('Reader question: '+input.question))
+    finish('答复')
+    await waitForIdle(room)
+    await room.close()
+  }
+})
 
 test('当前问答只能为可见报道暂记一条观察，完成后才落盘，原问题和账号不会成为观察',async()=>{
   const {room,store,sent,ready,finish}=fixture()

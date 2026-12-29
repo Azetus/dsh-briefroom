@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
@@ -28,7 +29,7 @@ function deferred<T>() {
   const promise=new Promise<T>(done=>{resolve=done})
   return {resolve,promise}
 }
-type Receipt={status:string;hints?:string;evidence?:{id:string}[];history?:{id:string}[];interests?:{id:string;version:number}[]}
+type Receipt={status:string;hints?:string;guidance?:string;evidence?:{id:string}[];history?:{id:string}[];interests?:{id:string;version:number}[]}
 
 // Exercise the actual tool, edition admission, library and publication order.
 // The editor and memory session have separate completion gates, as do durable writes.
@@ -144,7 +145,9 @@ test('交稿写入后才投递，无子代理也可运行。主编只读建议�
   const a=await f.start()
   assert.equal((await a.call(suggest)).status,'discover_first')
   a.discover()
-  assert.equal((await a.call(suggest)).status,'ok')
+  const suggestions=await a.call(suggest)
+  assert.equal(suggestions.status,'ok')
+  assert.equal(suggestions.guidance,undefined)
   await assert.rejects(a.call(learn))
   await assert.rejects(a.call({action:'report',changes:f.changes}))
   assert(!personalizationSchema.safeParse({runId:a.runId,action:'delegate'}).success)
@@ -168,7 +171,12 @@ test('交稿写入后才投递，无子代理也可运行。主编只读建议�
   await assert.rejects(b.call(learn,a.session))
   await assert.rejects(b.call(learn,undefined,'subagent'))
   await assert.rejects(b.report())
-  assert.equal((await b.call()).evidence?.[0]?.id,f.evidence)
+  const review=await b.call()
+  assert.equal(review.evidence?.[0]?.id,f.evidence)
+  const guide=readFileSync(new URL('../guidance/interest-review.md',import.meta.url),'utf8').trim()
+  assert.equal(review.guidance,guide)
+  assert.match(guide,/Do not search, delegate/)
+  assert.match(guide,/reader intervenes/)
   await a.finish()
   await a.publish()
   assert.equal(f.record().items.length,0)

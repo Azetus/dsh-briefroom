@@ -18,6 +18,7 @@
   "files": [
     "lib",
     "skills",
+    "guidance",
     "cordis.patch.yml"
   ],
   "dsh": {
