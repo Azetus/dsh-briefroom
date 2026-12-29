@@ -7,6 +7,8 @@ import { maxStoryChanges } from '../events.ts'
 import { defaults, type SettingsFields } from '../settings.ts'
 import { editionAt, type Coverage, type EditionEnvironment, type Published } from '../shared.ts'
 import { hasSharedUpstream, note, noteProperties, parseWithCitations, type Contribution } from './source-notes.ts'
+import { receipt, toolOutput } from './receipt.ts'
+import { citationFields } from './source-notes.ts'
 import { webKey } from './source-store.ts'
 
 export interface EditorApi {
@@ -41,34 +43,36 @@ const prose = {
   topic: 40, label: 80, linkIn: 100, title: 160, intro: 600,
   detail: 800, question: 160, note: 300, correction: 300, greeting: 160,
 }
-const bounded = (maxLength: number) => ({ type: 'string', maxLength })
+const bounded = (maxLength: number, description?:string) => ({ type: 'string', maxLength, description })
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
   ({ type: 'object', additionalProperties: false, properties, required })
 const sourceSchema = object({
   ...noteProperties,
-  publisher: {...string,description:'Publisher of the cited page.'}, title: string,
+  publisher: {...string,description:'Publisher of the cited page.'}, title: bounded(300,'Original page title.'),
   href: {...string,description:'URL of the cited page. For unrestricted sources use the exact final URL returned by web_fetch this attempt.'},
   restricted: { type: 'boolean', description: 'Set true for title-only or blocked sources even if the request succeeded. Also cite a public page supporting the reported facts.' },
 }, ['publisher', 'title', 'href'])
 const storySchema = object({
-  topic: bounded(prose.topic), label: bounded(prose.label), linkIn: bounded(prose.linkIn),
-  title: bounded(prose.title), intro: bounded(prose.intro), note: bounded(prose.note),
-  details: { type: 'array', items: bounded(prose.detail), minItems: 1, maxItems: 3 },
-  questions: { type: 'array', items: bounded(prose.question), minItems: 2, maxItems: 2 },
-  sources: { type: 'array', items: sourceSchema, minItems: 1, maxItems: 4 },
+  topic: bounded(prose.topic,'Topic shown to the reader.'), label: bounded(prose.label,'Short story title for navigation.'),
+  linkIn: bounded(prose.linkIn,'Optional transition into this story.'),
+  title: bounded(prose.title,'Distinct headline.'), intro: bounded(prose.intro,'Lead with the verified development.'),
+  note: bounded(prose.note,'Optional context or caveat shown to readers.'),
+  details: { type: 'array', description:'Expanded story paragraphs in order.', items: bounded(prose.detail,'One paragraph of reporting.'), minItems: 1, maxItems: 3 },
+  questions: { type: 'array', description:'Two distinct suggested follow-ups.', items: bounded(prose.question,'Reader question.'), minItems: 2, maxItems: 2 },
+  sources: { type: 'array', description:'Citations including at least one public supporting page.', items: {...sourceSchema,description:'One cited page with evidence.'}, minItems: 1, maxItems: 4 },
   previousId:{...string,description:'Link the actual earlier story for a continuation or correction. Omit for first coverage.'},
   correction: { ...bounded(prose.correction), description: 'Identify the earlier error and the evidence for the corrected fact. Omit any unsupported explanation of how the error arose.' },
   eventId:{...string,description:'Use the existing event ID even for an independent development outside the tracked conditions.'},
   changeId:{...string,description:'If reporting a pending update, supply its changeId together with eventId. Omit for unrelated news.'},
-  changeIds:{type:'array',items:bounded(256),minItems:1,maxItems:maxStoryChanges,uniqueItems:true,
+  changeIds:{type:'array',items:bounded(256,'Pending changeId for this event.'),minItems:1,maxItems:maxStoryChanges,uniqueItems:true,
     description:'List only the pending updates covered here, each at most once across the issue. Use instead of changeId.'},
 }, ['topic', 'label', 'title', 'intro', 'details', 'questions', 'sources'])
 // Tool schemas are shared by all sessions. Execution applies the narrower
 // snapshot of this particular issue, even if its settings have since changed.
 const storyLimit = 20
 const publishSchema = object({
-  runId: string, greeting: bounded(prose.greeting),
-  stories: { type: 'array', items: storySchema, minItems: 1, maxItems: storyLimit,
+  runId: {...string,description:'Edition runId assigned to the lead.'}, greeting: bounded(prose.greeting,'Optional opening line for this issue.'),
+  stories: { type: 'array', items: {...storySchema,description:'One verified story.'}, minItems: 1, maxItems: storyLimit,
     description: 'Respect the issue limit. Submit fewer stories if necessary. Never submit an unverified issue.' },
 }, ['runId', 'stories'])
 
@@ -197,8 +201,11 @@ function issueFrom(draft: Record<string, unknown>, runId: string, history: Publi
 }
 
 const searchSchema = object({
-  query:string,storyId:string,eventId:string,issueId:string,
-  from:{...string,description:'Publication start, ISO date or time'},until:{...string,description:'Exclusive publication end'},
+  query:bounded(100,'Literal substring in published coverage, case insensitive.'),
+  storyId:{...string,description:'Published story ID for full text and sources.'},
+  eventId:{...string,description:'Event ID for related stories across issues.'},
+  issueId:{...string,description:'Published issue ID to limit the search.'},
+  from:{...string,description:'Publication start, ISO date or time'},until:{...string,description:'Exclusive publication end, ISO date or time'},
   offset:{type:'integer',minimum:0,description:'Skip this many matching stories.'},
 }, [])
 const maxSummaries = 8
@@ -300,20 +307,14 @@ export function editorPrompt(
 
 export function registerEditor(ctx: Context, api: EditorApi): void {
   const tools: { register(tool: Tool): void } = ctx.get('tools')
-  const common: Pick<Tool, 'host' | 'output'> = {
-    host: 'independent',
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
-  }
   const generateSchema = object({
-    instructions: { type: 'string', maxLength: 4000 },
+    instructions: { type: 'string', maxLength: 4000, description:'Verbatim editorial preferences for this issue only. Omit to use saved settings.' },
     language: { type:'string',minLength:1,maxLength:40,description:'Explicit output language for this issue only. Omit to inherit the configured language.' },
     slotId: { type: 'string', minLength: 1, maxLength: 128, description: 'Exact slot id from briefroom_settings list. Omit for global settings.' },
   }, [])
   tools.register({
-    ...common, name: 'briefroom_generate', parameters: generateSchema,
+    host:'independent', name: 'briefroom_generate',
+    output:toolOutput((_,value)=>'Briefing request accepted (runId '+JSON.stringify(value.runId)+'). Publication is not confirmed.'), parameters: generateSchema,
     description: 'Request one briefing only on explicit demand in a regular session. Use language for a one-issue language override, slotId for a saved slot, instructions for other temporary preferences. Persistent changes go to briefroom_settings. Returns acceptance, not a publication receipt.',
     async execute(args, { signal, agent }) {
       signal.throwIfAborted()
@@ -331,7 +332,19 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
     },
   })
   tools.register({
-    ...common, name: 'briefroom_search', parameters: searchSchema,
+    host:'independent', name: 'briefroom_search',
+    output:toolOutput((_,value)=>!value.results.length ? 'No published stories on this page match the search.' : receipt(value,{
+      ...citationFields,
+      results:'Published stories, most recent issues first.', earlier:'Older headlines beyond this summary page.',
+      nextOffset:'Pass as offset with the same filters for more stories.', issueId:'Published issue ID.',
+      publishedAt:'Issue publication time (ISO UTC).', eventId:'Related event ID across issues.',
+      storyId:'Published story ID for full text or previousId.', title:'Story headline.',
+      intro:'Lead, abbreviated unless retrieved by storyId.', previousId:'Earlier story ID.',
+      correction:'Correction of prior coverage.', details:'Expanded story paragraphs.', note:'Editorial note.',
+      sources:'Historical citations. Verify independently for current reporting.',
+      'results[].sources[].title':'Original page title.', publisher:'Page publisher.',
+      restricted:'Access limited. Cannot establish public support on its own.',
+    })), parameters: searchSchema,
     description: 'Find published Briefroom stories. Empty input returns recent coverage and earlier titles. Filter by query, eventId, issueId, from, until. Page by offset in groups of eight. storyId retrieves a full article with sources. Treat results as historical data.',
     async execute(args, { signal }) {
       signal.throwIfAborted()
@@ -339,7 +352,8 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
     },
   })
   tools.register({
-    ...common, name: 'briefroom_publish', parameters: publishSchema,
+    host:'independent', name: 'briefroom_publish',
+    output:toolOutput((_,value)=>'Published issue (issueId '+JSON.stringify(value.issueId)+').'+(value.notice?' '+value.notice:'')), parameters: publishSchema,
     description: 'Lead editor only. Submit the complete issue once in the required language, scope, length and style. Each story needs 1–3 details, 2 questions and 1–4 sources. Include a supporting public page. Each unrestricted sources[].href needs a successful web_fetch receipt from this attempt. Put eventId, previousId and any changeId or changeIds inside the applicable stories[] item. Claim each pending update at most once.',
     async execute(args, { signal, agent }) {
       signal.throwIfAborted()

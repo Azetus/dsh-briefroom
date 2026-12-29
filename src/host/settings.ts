@@ -8,37 +8,37 @@ import type { DeliveryState, SettingsSlot } from '../settings.ts'
 
 const short = z.string().trim().min(1).max(40)
 const identifier = z.string().trim().min(1).max(256)
-const labels = z.array(short).max(24).refine(items => new Set(items).size === items.length)
+const labels = z.array(short.describe('One reader-selected label.')).max(24).refine(items => new Set(items).size === items.length)
 const count = z.number().int().min(1).max(20)
 const fields = z.strictObject({
-  model: z.strictObject({ provider: identifier, model: identifier }).nullable(),
-  effort: identifier.nullable(),
-  team: z.boolean(),
+  model: z.strictObject({ provider: identifier.describe('Provider ID from catalog.models.'), model: identifier.describe('Model ID under that provider.') }).nullable().describe('Editorial model. null selects the DSH default. Omit to leave unchanged.'),
+  effort: identifier.nullable().describe('Supported reasoning effort ID. null uses the host default.'),
+  team: z.boolean().describe('Allow optional use of Agent Teams.'),
   language: short,
-  minStories: count,
-  maxStories: count,
-  regions: labels,
-  topics: labels,
-  scope: z.enum(['prefer', 'only']),
-  instructions: z.string().max(4000),
+  minStories: count.describe('Target minimum stories, no more than maxStories.'),
+  maxStories: count.describe('Upper limit on stories per issue.'),
+  regions: labels.describe('Geographic scope. Empty allows all regions.'),
+  topics: labels.describe('Subject scope. Empty allows all topics.'),
+  scope: z.enum(['prefer', 'only']).describe('Prioritize selected scope (prefer) or restrict coverage to it (only).'),
+  instructions: z.string().max(4000).describe('Persistent editorial requirements in the reader’s own words.'),
   persona: z.strictObject({
-    preset: z.enum(['concise', 'analysis', 'casual', 'dialogue', 'custom']),
-    text: z.string().max(4000),
+    preset: z.enum(['concise', 'analysis', 'casual', 'dialogue', 'custom']).describe('Writing style. Only custom accepts text.'),
+    text: z.string().max(4000).describe('Verbatim reader style, required for custom.'),
     customText: z.string().max(4000).optional(),
   }),
 }).partial() satisfies z.ZodType<Partial<SettingsFields>>
 
 const slot = z.strictObject({
   id: identifier.max(128),
-  name: identifier.max(120),
-  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  name: identifier.max(120).describe('Display name for this slot.'),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe('Local delivery time, 24-hour HH:mm.'),
   timeZone: identifier.refine(timeZone => {
     // Schedule accepts UTC or an IANA Area/Location, not a numeric offset.
     if (timeZone !== 'UTC' && !timeZone.includes('/')) return false
     try { new Intl.DateTimeFormat('en', { timeZone }); return true } catch { return false }
-  }),
-  days: z.array(z.number().int().min(1).max(7)).min(1).max(7)
-    .refine(days => new Set(days).size === days.length),
+  }).describe('UTC or IANA time zone. Defaults to the host zone on creation.'),
+  days: z.array(z.number().int().min(1).max(7).describe('Monday = 1 through Sunday = 7.')).min(1).max(7)
+    .refine(days => new Set(days).size === days.length).describe('Distinct weekdays. Defaults to every day on creation.'),
   overrides: fields,
   schedule: z.strictObject({
     id: identifier, enabled: z.boolean(), nextAt: z.iso.datetime({ offset: true }).optional(),

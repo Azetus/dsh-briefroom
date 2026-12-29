@@ -137,7 +137,7 @@ test('同名时段补问，选定 id 后只改目标，删除只允许草稿', a
   const {run,service} = fixture([morning,{...morning,id:'b',time:'09:00',overrides:{topics:['财经']}}])
   const result = await run({action:'update',version:0,target:'晨报',slot:{time:'07:30'}})
   assert.equal(result.status,'ambiguous')
-  assert.deepEqual(result.matches?.map(slot=>[slot.id,slot.time,slot.topics]),[
+  assert.deepEqual(result.matches?.map(slot=>[slot.slotId,slot.time,slot.topics]),[
     ['a','08:00',['游戏']],['b','09:00',['财经']],
   ])
   assert.equal((await run({action:'delete',target:'晚报',version:0})).status,'not_found')

@@ -109,7 +109,7 @@ test('工具和设置页共用多时段任务，改选题不动调度，改时�
   assert.deepEqual(tasks.get('task-2'),untouched)
   const deleted = await tool({action:'delete',target:'am',version:ran.version})
   assert.equal(deleted.status,'deleted')
-  assert.deepEqual(deleted.slots?.map(slot=>slot.id),['pm'])
+  assert.deepEqual(deleted.slots?.map(slot=>slot.slotId),['pm'])
   assert.deepEqual([...tasks.keys()],['task-2'])
 })
 

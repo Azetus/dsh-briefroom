@@ -7,12 +7,12 @@ import { SettingsError } from './settings.ts'
 const name=z.string().trim().min(1).max(100).regex(/^[^\p{Cc}\p{Cf}]+$/u)
 const id=z.string().min(1).max(128)
 export const channelHint=z.strictObject({
-  name,sourceId:id.optional().describe('Only a matching candidate from lookup. Omit when uncertain.'),
+  name:name.describe('Name of the publishing channel.'),sourceId:id.optional().describe('Only a matching candidate from lookup. Omit when uncertain.'),
   canonicalUrl:z.string().max(512).optional().describe('Verified public channel homepage on the same host as the article. Needed for attribution even with sourceId. Never guess or use a post URL or signed URL.'),
   publisher:name.optional().describe('Parent publisher, if known. Distinct channels can share one publisher.'),
-  kind:z.enum(['site','section','account','community','repository','other']).optional(),
+  kind:z.enum(['site','section','account','community','repository','other']).optional().describe('Kind of publishing channel. Omit when uncertain.'),
   accountId:name.optional().describe('Stable public platform ID only, not display name or mutable handle. Requires a verified homepage.'),
-  aliases:z.array(name).max(4).optional(),
+  aliases:z.array(name.describe('Known alternate name.')).max(4).optional().describe('Other names for this same channel.'),
 })
 export type ChannelHint=z.infer<typeof channelHint>
 const normalized=(value:string)=>value.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ')

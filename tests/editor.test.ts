@@ -155,7 +155,14 @@ function setup(settings: SettingsFields = defaults) {
   async function call(name: string, args: unknown, id = 'editor', signal = new AbortController().signal) {
     const tool = tools.get('briefroom_' + name)!
     const result = await tool.execute(args, { agent: { session: { id, header: {} } }, signal })
-    assert.deepEqual(tool.output.render(args, result), [{ type: 'text', text: JSON.stringify(result) }])
+    const [{type,text}] = tool.output.render(args,result)
+    assert.equal(type,'text')
+    if(name==='search' && (result as {results:unknown[]}).results.length) {
+      assert.match(text,/results\[\]\.storyId \(string\)/)
+      assert.deepEqual(JSON.parse(text.split('\n').at(-1)!),result)
+    } else if(name==='search') assert.match(text,/No published stories/)
+    else if(name==='generate') assert.match(text,/accepted.*requested-id.*not confirmed/)
+    else assert.match(text,/Published issue.*issueId/)
     return result
   }
   return { issues, call, tools, requests, start(id: string) { run = id } }

@@ -17,13 +17,13 @@ const actions = ['list','get','update','create','enable','pause','resume','run',
 // One flat object for DSH's tool registry. The same validator enforces action-
 // specific requirements before any read/modify/write operation.
 export const settingsActionSchema = z.strictObject({
-  action:z.enum(actions),
+  action:z.enum(actions).describe('Read with list/get. Create a draft, update selected values or reset them. Enable, pause, resume, run once, unlink or delete a slot only on explicit request.'),
   target:z.string().trim().min(1).max(128).optional()
     .describe('Use global for defaults or a slot ID from list. A unique slot name also works. Omit for create.'),
   version:z.number().int().nonnegative().optional().describe('Writes require the latest version from get or list.'),
   fields:fields.optional().describe('Patch only requested fields. Arrays replace prior values. Read before appending.'),
   slot:timing.optional().describe('Creation requires name and time (HH:mm). Days run from Monday (1) to Sunday (7). Use an IANA timeZone.'),
-  reset:z.array(settingsFieldsSchema.keyof()).min(1).optional().describe('For reset only, list the fields to restore to defaults or inherited values.'),
+  reset:z.array(settingsFieldsSchema.keyof().describe('One setting key to stop overriding.')).min(1).optional().describe('For reset only, list the fields to restore to defaults or inherited values.'),
 }).superRefine((request,ctx) => {
   const {action,target,version,fields,slot,reset} = request
   const fail = (message:string) => ctx.addIssue({code:'custom',message})
@@ -51,7 +51,7 @@ function summary(doc: SettingsDocument, slot: SettingsSlot, available:boolean) {
   const {regions,topics,scope} = resolveSettings(doc.global,slot.overrides)
   const problem=schedule && !available ? '无法读取 DSH 定时任务，显示上次状态。' : schedule?.problem
   return {
-    id,name,time,timeZone,days,regions,topics,scope,
+    slotId:id,name,time,timeZone,days,regions,topics,scope,
     state:!schedule ? 'draft' : !available ? 'unreadable' : schedule.failure ??
       (schedule.missing ? 'missing' : problem ? 'problem' : schedule.enabled ? 'enabled' : 'paused'),
     // DSH validates lossless JSON, including the absence of undefined keys.

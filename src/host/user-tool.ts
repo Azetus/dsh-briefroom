@@ -3,6 +3,7 @@ import type { Newsroom } from './newsroom.ts'
 import { hostLocale } from './locale.ts'
 import { approvalText, messageDictionaries, messageLanguage, translateMessage } from '../messages.ts'
 import { z } from 'zod'
+import { toolOutput, type Render } from './receipt.ts'
 
 interface Agent {
   id:string
@@ -74,6 +75,7 @@ export function reviewData(ctx:Context,key:'follow'|'memory',{quote:_,action,...
 }
 
 interface UserTool {
+  render?:Render
   name:string
   description:string
   schema:z.ZodObject
@@ -160,10 +162,7 @@ export function registerUserTool(ctx:Context,room:Pick<Newsroom,'settingsRequest
 
   host.tools.register({
     name,host:'independent',parameters,description,
-    output:{
-      schema:{type:'object',additionalProperties:true},
-      render:(_,value)=>[{type:'text',text:JSON.stringify(value)}],
-    },
+    output:toolOutput(config.render ?? ((_,value)=>JSON.stringify(value))),
     async execute(input,exec) {
       const args=(input ?? {}) as InputArgs
       const request=admitted.get(exec.token)

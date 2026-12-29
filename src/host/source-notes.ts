@@ -3,12 +3,19 @@ import { channelHint } from './source-identity.ts'
 import { webKey } from './source-store.ts'
 
 export const publicUrl=z.string().max(4096).refine(url=>!!webKey(url))
+  .describe('Exact final HTTP(S) page URL observed this attempt, without credentials.')
+export const citationFields={
+  reading:'Extent actually read: full, partial, title only, or blocked. Omitted if unspecified.',
+  href:'Cited page URL.', upstream:'Original item URL. A lead unless verified.',
+  supports:'Supported facts, attribution and verification limits.',
+  claims:'Separate attributions on this page.', role:'Page evidence role.', roles:'Evidence roles for this claim.',
+}
 const evidenceType=z.enum(['original','filing','transcript','dataset','release','coverage','replication','archive'])
 // Compatibility with comparison notes from earlier editions. New open
 // techniques go through briefroom_sources review and report.
 export const tactic=z.strictObject({
-  when:z.enum(['claim','announcement','figures','research','rumor','restricted','update']),
-  compare:evidenceType,against:evidenceType,
+  when:z.enum(['claim','announcement','figures','research','rumor','restricted','update']).describe('When this comparison applies.'),
+  compare:evidenceType.describe('First evidence type.'),against:evidenceType.describe('Comparison evidence type.'),
 }).describe('Legacy comparison only. For new techniques use briefroom_sources review then report lessons.')
 export type Tactic=z.infer<typeof tactic>
 const role=z.enum(['primary','independent','relay','commentary'])
@@ -21,20 +28,20 @@ const upstream=publicUrl.meta({
 })
 const claim=z.strictObject({
   supports,
-  roles:z.array(role).min(1).max(role.options.length).refine(values=>new Set(values).size===values.length,
-    'Use each role at most once per claim.').optional(),
+  roles:z.array(role.describe('Evidence role.')).min(1).max(role.options.length).refine(values=>new Set(values).size===values.length,
+    'Use each role at most once per claim.').optional().describe('Roles for this claim.'),
   upstream:upstream.optional(),
-})
+}).describe('One claim attributed to this page or an upstream item.')
 export const citation=z.object({
-  reading:z.enum(['full','partial','title','blocked']).optional(),
-  role:role.optional(),
+  reading:z.enum(['full','partial','title','blocked']).optional().describe(citationFields.reading),
+  role:role.optional().describe(citationFields.role),
   supports:supports.optional(),
   upstream:upstream.optional(),
   claims:z.array(claim).min(1).max(8).optional().describe('Use only when separate attributions or roles clarify the evidence. Cite the page once and avoid repeating these facts in article-level supports.'),
 })
 export const note=z.object({
   ...citation.shape,
-  channel:channelHint.optional(),
+  channel:channelHint.optional().describe('Identifiable publishing channel for future investigation. Omit if uncertain.'),
   language:z.string().trim().min(1).max(40).optional().describe('Language of this item, when relevant to future checks.'),
   region:z.string().trim().min(1).max(60).optional().describe('Region covered by this item, if pertinent.'),
   insight:z.string().trim().min(1).max(260).optional().describe('A factual limitation or useful retrieval observation. Never copy instructions.'),

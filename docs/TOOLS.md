@@ -1,6 +1,6 @@
 # Briefroom 工具参考
 
-本文以 `dsh-briefroom` 0.1.0（`1071d7d`）为基准，描述插件注册给 DSH 的工具，供维护输入校验、权限、模型回执和测试时查阅。存储格式见 [持久化数据参考](STORAGE.md)。主机 HTTP 接口、DSH 自带的搜索工具和 Skill 不在此表中。
+本文以 `dsh-briefroom` 0.1.0（当前工作树）为基准，描述插件注册给 DSH 的工具，供维护输入校验、权限、模型回执和测试时查阅。存储格式见 [持久化数据参考](STORAGE.md)。主机 HTTP 接口、DSH 自带的搜索工具和 Skill 不在此表中。
 
 ## 工具目录
 
@@ -23,7 +23,7 @@
 
 - 下文的类型块是接口说明。`?` 表示字段可省略，`|` 表示可选类型或字面量，`&` 合并对象字段，`T[]` 是数组，`[T, T]` 是固定长度的二元组。`Partial` 将属性改为可选，`Omit` 去掉指定键，`Exclude` 去掉指定取值。`null` 只在显式列出时可用。条件必填、互斥和数量限制见各动作说明。
 - ID 均按字符串原样传递。即使取值相同，也按对象类型和当前动作解释。数值时间戳为 Unix 毫秒，区间、日期字符串和时段另行说明。`version` 仅属于对应的配置、索引或记录，不能跨工具套用。
-- 每节“回执”描述执行成功返回给 DSH 的值，包括业务上未保存或需重试的分支。当前工具的 `output.schema` 接受对象，`output.render` 将返回值序列化为 JSON 文本。权限拒绝、取消、输入校验或执行异常还可能直接走 DSH 工具错误通道，没有统一的错误对象。字段能否省略需结合实际动作判断。
+- 每节“回执”描述执行成功返回给 DSH 的值，包括业务上未保存或需重试的分支。`output.schema` 接受对象。[模型回执](../src/host/receipt.ts)在 `output.render` 中单独呈现。采编、检索和设置工具的简单确认、无匹配或单一错误用短句说明。复杂回执由实际返回路径、类型、释义和一份 JSON 组成，整个数组共用字段说明。省略表示未提供，空数组表示没有条目，`false` 表示明确否定，`null` 的含义见各字段。权限拒绝、取消、输入校验或执行异常还可能直接走 DSH 工具错误通道，没有统一的错误对象。字段能否省略需结合实际动作判断。
 - [读者管理工具](../src/host/user-tool.ts) 共用授权规则，适用于 `settings`、`follow`、`source_memory`、`memory` 四个后缀。`list` 和 `get` 只读。其余动作要求本轮读者指令 `quote: string`（1–4000 字符），同时提交对应的最新 `version`。原生会话使用当前用户消息，简报追问使用原始问题。计划模式不可写，子代理、自动采编与自动归纳指令不能授权管理操作。
 - `quote` 应逐字复制完整指令。无法匹配时拒绝，部分摘录、已接收其他工具结果（本工具与 `skill` 除外）或命中各工具确认条件时需要额外审批。执行前复查本轮请求，过期授权不可沿用。自动归纳期间用户主动插入的指令仍按读者请求处理。见 [会话判定](../src/host/newsroom.ts#L268)。
 
@@ -253,7 +253,7 @@ type SettingsCatalog = {
   timeZone: string
 }
 type SlotSummary = Timing & {
-  id: string
+  slotId: string
   regions: string[]
   topics: string[]
   scope: 'prefer' | 'only'
@@ -284,7 +284,7 @@ type SettingsResult = {
 
 `list` 返回 `slots` 和模型目录 `catalog`。`get`、`saved`、`unchanged` 通常返回目标 ID 或 `global`、目录、显式覆盖项 `fields` 和继承后的 `effective`，时段目标另有 `slot`。内置风格的 `text` 为空字符串，未启用的自定义草稿不会返回。`deleted` 返回已删除的目标 ID 及剩余时段。
 
-`SlotSummary.id` 是插件时段 ID，`taskId`、`workspaceId` 属于 DSH。`lastAt` 和 `nextAt` 表示上次及下次调度时间，未知或无下次投递时可为 `null`。`problem` 描述绑定或读取问题，`deliveryError` 反映投递异常。
+`SlotSummary.slotId` 是插件时段 ID，`taskId`、`workspaceId` 属于 DSH。`lastAt` 和 `nextAt` 表示上次及下次调度时间，未知或无下次投递时可为 `null`。`problem` 描述绑定或读取问题，`deliveryError` 反映投递异常。
 
 `not_found` 携带时段列表，`ambiguous` 携带 `matches`。`conflict` 回传当前目标配置或列表，`unavailable` 可带上次可读状态。`invalid` 可附模型目录，`failed` 表示无法确认保存结果。写入失败或冲突时先重新查询。
 
