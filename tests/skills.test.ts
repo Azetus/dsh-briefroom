@@ -76,6 +76,8 @@ test('主编可以续派核验，调查指南区分摘要初筛与正式取证',
   assert.match(editorial,/handing off.*open topics.*before.*lineup/i)
   assert.match(editorial,/verify.*while other searches continue/i)
   assert.match(editorial,/no suitable lead/i)
+  assert.match(editorial,/discovery.*named event/i)
+  assert.match(editorial,/board title.*description.*message.*consistent/i)
   assert.match(editorial,/`send_message`/)
   assert.match(editorial,/successful `web_search`.*independent discovery/i)
   assert.match(editorial,/verification only[^.]*`web_fetch`/i)
@@ -86,7 +88,20 @@ test('主编可以续派核验，调查指南区分摘要初筛与正式取证',
   assert(screening)
   assert.match(screening,/snippets/i)
   assert.match(screening,/unverified/i)
+  assert.match(screening,/fetch selectively.*timing/i)
+  assert.match(screening,/report.*lead can choose/i)
+  assert.match(screening,/end the turn.*detailed checks.*verification/i)
+  assert.doesNotMatch(screening,/final URL|web_fetch/i)
   assert(sections.some(section=>section!==screening && /final URL/i.test(section) && section.includes('`web_fetch`')))
+})
+
+test('调查深度取决于任务，已选核验、读者追问和独立调查保留各自的取证要求',async t=>{
+  const {investigation}=await editionGuides(t)
+  assert.match(investigation,/named event.*candidate/i)
+  assert.match(investigation,/verification.*selected story.*fact check/i)
+  assert.match(investigation,/follow-up check.*correction.*new evidence/i)
+  assert.match(investigation,/reader questions.*standalone research.*requested depth/i)
+  assert.match(investigation,/quote.*paraphrase.*final URL/i)
 })
 
 test('调查沿用主编窗口，核验区分首次披露、转述和存疑时间',async t=>{

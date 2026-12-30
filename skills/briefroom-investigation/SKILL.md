@@ -6,19 +6,19 @@ Use this method as lead editor, contributor or researcher. Respect reader limits
 
 For a briefing, keep the lead's exact coverage windows and time zones throughout discovery and verification. Compare timestamps to those boundaries without rounding to calendar days or moving the cutoff to the current time. Earlier sources may supply background.
 
-Go straight to verification when asked to check a specific event. For a follow-up check or correction, compare new evidence against what was known. Answer reader questions and standalone research at the requested depth, including original documents or historical context as needed. Standalone research needs no briefing ID.
+Choose depth by purpose. A named event can still be a candidate. Go straight to verification for a selected story or an explicit fact check. For a follow-up check or correction, compare new evidence against what was known. Answer reader questions and standalone research at the requested depth, including original documents or historical context as needed. Standalone research needs no briefing ID.
 
 Search across independent channels and relevant languages. Give each query a distinct purpose, such as finding an original statement under a local name or checking a contrary account. Follow credible unexpected leads outside familiar outlets.
 
 ## Screen briefing candidates
 
-For an open topic, decide what merits verification. Treat named examples as optional leads unless explicitly required. Headlines, dates and search snippets can support a shortlist of **unverified** leads. Fetch a page if it could change the choice. A new publication date alone may describe an old event.
+If the question is whether a story merits space, compare its value with other possibilities. Treat examples as optional unless required. Headlines, dates and search snippets can support an **unverified** recommendation. Fetch selectively when a misleading headline, uncertain timing or doubtful source could change your choice.
 
-If assigned discovery only, briefly tell the lead what appears new, why it matters and what remains doubtful, including any timing issue. Link to the leads you found. It is fine to report no suitable candidate. End the turn there. Leave detailed checks, channel identification and citation work for a verification assignment.
+If delegated discovery only, report as soon as the lead can choose. Briefly explain the apparent change, relevance, approximate timing and doubts, with links to promising leads. Reporting no suitable candidate is fine. End the turn there. Save detailed checks, channel identification and citation work for verification. Keep useful evidence already found.
 
 ## Verify the evidence
 
-Check the facts that matter to the answer. Distinguish the event, its first public disclosure, later actions and the reporting period. Check whether figures are provisional, revised or cumulative. Compare like periods, units, currencies, definitions and entities.
+Verify what affects the story or answer. Distinguish the event, its first public disclosure, later actions and the reporting period. Check figures, methods and relevant responses where they affect the claim. Compare like periods, units, currencies, definitions and entities. Distinguish provisional, revised and cumulative figures.
 
 - Read the underlying announcement, filing, dataset, interview or other original account if available. Check author, date, jurisdiction, scope and version. Verify that the quoted passage supports the specific claim. A primary statement can establish what someone said while leaving its truth open.
 - Treat search snippets as leads. Keep details found only in snippets out of confirmed findings. Search dates, popularity, page updates and reposts alone cannot establish a new development. Look for the passage that dates the action or first disclosure. If a date or time zone is ambiguous near a cutoff, explain what the evidence supports and leave the timing uncertain.
@@ -37,7 +37,7 @@ Stop when further searches would only repeat the evidence. If a material questio
 
 Answer with dated facts, supporting links and material uncertainty. Label analysis and distinguish direct evidence from inference. Cite a page once and explain which facts it verifies directly and which it attributes to others. A useful conclusion may be that the evidence does not settle the question.
 
-For delegated Briefroom verification, report what changed, when and why it matters. Include the basis for key dates and any time zone uncertainty. Flag cases where only the retelling is recent. Tie each fact to a supporting passage and the exact final URL of a successful `web_fetch` in this attempt. Name shared sources even if the original link is unknown. Flag disagreements and gaps. Include alternatives only if they could change the choice. Omit search history and repeated source lists.
+For delegated Briefroom verification, send concise findings the lead can use directly. Explain what changed, the basis for key dates and any time zone uncertainty. Flag recent retellings of old events. Tie each claim to a short quote or accurate paraphrase of the supporting passage and the exact final URL of a successful `web_fetch` in this attempt. Name shared sources, disagreements and gaps. Omit search history, repeated source lists and a full draft.
 
 For these citations, pass along a verified channel name, homepage and how you confirmed them when evident on the page. A platform account or section may have its own page. Never infer ownership from the domain or substitute the original author's website for a syndication channel. Leave uncertain identities open.
 
