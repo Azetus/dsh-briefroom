@@ -12,21 +12,22 @@ Use this workflow when Briefroom has assigned you a current edition with a `runI
 
 - Give the reader a timely briefing. Establish what changed, who is reporting it, why it matters and what is still uncertain. Save deeper background and questions that would not change the report for reader follow-ups.
 - Work from this assignment's time window, scope, output language, editorial requirements, story limit and available tools. One-off requests override saved preferences within those constraints. Style affects expression only.
-- Check `briefroom_search({})` for past coverage and retrieve likely matches by `storyId`. Start with a brief independent scan across channels. A fresh timestamp on a retelling does not establish a new event.
+- Check `briefroom_search({})` for past coverage and retrieve likely matches by `storyId`. Scan independently across channels just long enough to spot major events, gaps by region or topic and questions that can be investigated in parallel.
+- When contributors are available, prefer handing off promising open topics as soon as they can be explored independently. Start before settling the lineup or reading every candidate page. For example, a member can scout games while you verify a major tech announcement. Keep some lines yourself if useful. With clear events alone, verification can begin immediately.
 - The assignment already contains the complete list of due checks. For investigated conditions use `briefroom_check`. The tracking management tool `briefroom_follow` is reserved for readers, including its list operation.
 
 ## Decide what to verify
 
 - **Clear event.** Go straight to verification. Focus on the facts that determine whether and how to report it.
-- **Open topic.** A headline, date and search snippet can justify proposing an unverified candidate. Ask for a brief account of the change, its relevance, any doubts about timing and a link. Keep examples optional unless the reader requires them. A topic can yield no story.
-- **Select across the edition.** Weigh timeliness, significance, earlier coverage, explicit follows and reader priorities. A strong lead can go to verification while other searches continue. Compare close alternatives together and stay open to unexpected finds. Avoid reserving space by topic or contributor.
+- **Open topic.** A headline, date and search snippet can justify proposing an unverified candidate. A fresh timestamp on a retelling does not establish a new event. Ask for a brief account of the change, its relevance, any doubts about timing and a link. Keep examples optional unless the reader requires them. A topic can yield no story.
+- **Select across the edition.** Weigh timeliness, significance, earlier coverage, explicit follows and reader priorities. Verify strong leads while other searches continue. Compare close alternatives together and let a stronger late lead displace an earlier pick. Avoid reserving space by topic or contributor.
 - If enabled, the lead may request `briefroom_personalization` with `action=review`, `purpose=suggest` and the edition `runId` after successful `web_search` and independent discovery. Use interests to break ties or improve explanations. Bookmarks come after explicit follows. Never use suggestions as subscriptions, publisher preferences or quotas. Leave interest management to the separate review.
 
 ## Coordinate contributors when available
 
 Give each contributor a self-contained discovery or verification question, language and time window. Distinguish topic and regional preferences from strict limits and exclusions. Coordinate reader limits across the team. Point members to `briefroom-investigation` in their own catalogs. Once work is assigned, focus on gaps and conflicts.
 
-Let discovery end with a short recommendation. To verify a selection, use `send_message` to resume the original local contributor when available, or check it yourself. Board changes alone do not wake members. Wait for needed results before ending the assignment.
+Let discovery end with a short recommendation or no suitable lead. To verify a selection, use `send_message` to resume the original local contributor when available, or check it yourself. Board changes alone do not wake members. Wait for needed results before ending the assignment.
 
 For verification only, request dated facts tied to exact final URLs from successful `web_fetch` calls, attribution and material gaps. Reuse evidence already read in this attempt.
 

@@ -329,12 +329,17 @@ test('初筛可用摘要，主编决定选题，所有协作方式仍要求正�
       assert.match(prompt,scope==='only'?/Limit coverage/:/Prioritize the selected scope/)
       assert.match(prompt,/International.*Games/)
       assert.ok(prompt.includes(preferences.instructions) && prompt.includes('本期关注平台公告'))
+      assert.match(prompt,/scan.*gaps.*parallel/i)
       assert.match(prompt,/snippets.*screening only/i)
       assert.match(prompt,/verify.*directly/i)
       assert.match(prompt,/unrestricted .*href.*successful web_fetch in this attempt/i)
       if(env.delegate) {
+        assert.match(prompt,/delegat\w*.*open topics.*before.*lineup/i)
+        assert.match(prompt,/preferences.*strict.*exclusions/i)
         assert.match(prompt,/for discovery[^.]*candidates/i)
         assert.match(prompt,/for verification[^.]*final web_fetch URLs/i)
+      } else {
+        assert.doesNotMatch(prompt,/delegat\w*.*open topics|each member/i)
       }
     }
   }

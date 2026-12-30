@@ -69,6 +69,9 @@ test('主编可以续派核验，调查指南区分摘要初筛与正式取证',
     return body.content
   }
   const editorial=await guide('briefroom-editorial')
+  assert.match(editorial,/handing off.*open topics.*before.*lineup/i)
+  assert.match(editorial,/verify.*while other searches continue/i)
+  assert.match(editorial,/no suitable lead/i)
   assert.match(editorial,/`send_message`/)
   assert.match(editorial,/successful `web_search`.*independent discovery/i)
   assert.match(editorial,/verification only[^.]*`web_fetch`/i)
