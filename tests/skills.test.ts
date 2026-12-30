@@ -74,7 +74,7 @@ async function editionGuides(t:TestContext) {
 test('主编可以续派核验，调查指南区分摘要初筛与正式取证',async t=>{
   const {editorial,investigation}=await editionGuides(t)
   assert.match(editorial,/handing off.*open topics.*before.*lineup/i)
-  assert.match(editorial,/verify.*while other searches continue/i)
+  assert.match(editorial,/verification.*while other searches continue/i)
   assert.match(editorial,/no suitable lead/i)
   assert.match(editorial,/discovery.*named event/i)
   assert.match(editorial,/board title.*description.*message.*consistent/i)
@@ -93,6 +93,18 @@ test('主编可以续派核验，调查指南区分摘要初筛与正式取证',
   assert.match(screening,/end the turn.*detailed checks.*verification/i)
   assert.doesNotMatch(screening,/final URL|web_fetch/i)
   assert(sections.some(section=>section!==screening && /final URL/i.test(section) && section.includes('`web_fetch`')))
+})
+
+test('主编优先处理选题和缺口，交叉核验有明确争点，看板完成不等于交付',async t=>{
+  const {editorial}=await editionGuides(t)
+  const coordination=editorial.split(/^## /m).find(s=>s.startsWith('Coordinate'))
+  assert(coordination)
+  assert.match(coordination,/cross-check.*claim in doubt/i)
+  assert.match(coordination,/editor.*past coverage.*due checks.*draft/i)
+  assert.match(coordination,/assigned searches.*uncovered questions/i)
+  assert.match(coordination,/`wait_agent`.*open.*without polling/i)
+  assert.match(coordination,/completed task.*no usable evidence/i)
+  assert.match(coordination,/refuses.*switch stories.*fewer/i)
 })
 
 test('调查深度取决于任务，已选核验、读者追问和独立调查保留各自的取证要求',async t=>{

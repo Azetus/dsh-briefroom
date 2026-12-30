@@ -264,10 +264,11 @@ function search(args: unknown, api:EditorApi) {
 function collaboration(env?: EditionEnvironment) {
   if (!env?.delegate) return 'Work solo. Find, fetch and cross-check sources yourself before submitting. Do not delegate.'
   return [
-    'Use local subagents for parallel discovery or independent verification when helpful. As soon as work can be split, prefer delegating promising open topics before settling the lineup or fetching every candidate.',
+    'Use local subagents for parallel discovery or independent verification when helpful. Prefer delegating open topics early, before settling the lineup.',
     env.board ? 'Use team_task_create for shared work as needed. Contact contributors directly. Match the task title, description and message to the same purpose and deliverable.' : 'Direct delegation is available without a shared board.',
-    'Give each member a self-contained question, language, reader limits and the exact coverage windows with time zones. Distinguish preferences and examples from strict scope and exclusions. Keep private context out.',
+    'Give each member a distinct, self-contained question, language, reader limits and the exact coverage windows with time zones. Distinguish preferences and examples from strict scope and exclusions. Keep private context out.',
     'For discovery, ask only which candidates merit coverage and why. Accept a brief recommendation with links and timing doubts, or no suitable lead. For verification, request dated evidence and final web_fetch URLs. Reuse the original contributor when possible.',
+    'With enough contributors, focus on selecting, editing and writing. Leave assigned searches to them. Investigate gaps or specific disputes. When waiting for essential reports, keep the assignment open and use wait_agent if available.',
   ].join(' ')
 }
 
