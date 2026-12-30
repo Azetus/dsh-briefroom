@@ -134,24 +134,24 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo',list
     assert.equal(job.status,'running',job.error)
     assert.ok(prompt.includes(job.id))
     const runId=job.id,session=agents.get(job.sessionId!)!.session
-    function web(search=false,owner=session,url=href,round=turn) {
+    function web(search=false,owner=session,url=href,round=turn,finalUrl=url) {
       const seq=owner.seq,callId='C'+seq
       const send=(event:object)=>bus.emit('session/event',owner,event)
       send({type:'tool/call',seq:owner.seq++,time:clock,
         data:{turn:round,step:1,callId,name:search?'web_search':'web_fetch',arguments:JSON.stringify(search?{queries:['games']}:{url})}})
       send({type:'tool/result',seq:owner.seq++,time:clock,surfaceOp:'append',sourceEventSeqs:[seq],
         data:{turn:round,step:1,message:{toolCallId:callId,source:{kind:'tool',callId},isError:false},
-          meta:search?{sources:[{url}]}:{url,statusCode:200}}})
+          meta:search?{sources:[{url}]}:{url:finalUrl,statusCode:200}}})
     }
     function contributor() {
       const child=create()
       let round=0
-      return (...requests:{url:string;search?:boolean}[])=>{
+      return (...requests:{url:string;search?:boolean;finalUrl?:string}[])=>{
         round++
         const activation={id:child.id,runId:'child-run-'+round,parentSessionId:session.id,local:true}
         bus.emit('subagent/start',activation)
         bus.emit('session/event',child.session,{type:'turn/start',data:{turn:round}})
-        for(const {search,url} of requests) web(search,child.session,url,round)
+        for(const {search,url,finalUrl} of requests) web(search,child.session,url,round,finalUrl)
         bus.emit('subagent/end',activation)
       }
     }
@@ -433,6 +433,25 @@ test('候选摘要不能直接引用，原成员再次激活补证后可与首�
   research({url:update.href})
   await run.publish({sources})
   await run.finish()
+})
+
+test('成员取页成功但仅见标题仍需公开依据，另一成员取到正文后主编可直接引用终址',async t=>{
+  const f=await setup(t,'team')
+  const run=await f.start()
+  const headline={publisher:'Wire',title:'Release date',href:'https://wire.example/story',reading:'title'}
+  const restricted={...headline,restricted:true}
+  const link='https://news.example/latest'
+  const scout=run.contributor()
+  scout({url:headline.href})
+  await assert.rejects(run.publish({sources:[headline]}),/restricted/)
+  await assert.rejects(run.publish({sources:[restricted]}),/公开来源/)
+
+  const verifier=run.contributor()
+  verifier({url:link,finalUrl:href})
+  await assert.rejects(run.publish({sources:[restricted,{...citation,href:link}]}),/web_fetch.*Release notes/)
+  await run.publish({sources:[restricted,citation]})
+  await run.finish()
+  assert.deepEqual(f.room.getIssues()[0].stories[0].sources.map(s=>s.href),[headline.href,href])
 })
 
 test('重试连点中仅最先通过核对的请求可以占用原主编，后者不能改写准入 ID',async t=>{

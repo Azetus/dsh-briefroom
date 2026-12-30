@@ -412,13 +412,15 @@ test('协作时主编分派独立问题并留在本期等待必要报告，单�
     const prompt=editorPrompt('run',undefined,defaults,env)
     if(!env.delegate) {
       assert.match(prompt,/fetch.*cross-check.*yourself/i)
-      assert.doesNotMatch(prompt,/assigned searches|essential reports/i)
+      assert.doesNotMatch(prompt,/assigned searches|essential reports|review contributor evidence/i)
       continue
     }
     assert.match(prompt,/each member.*distinct.*question/i)
     assert.match(prompt,/enough contributors.*editing.*writing/i)
     assert.match(prompt,/leave assigned searches.*gaps/i)
     assert.match(prompt,/essential reports.*open.*wait_agent.*available/i)
+    assert.match(prompt,/review contributor evidence.*reuse.*without fetching/i)
+    assert.match(prompt,/gap or dispute.*independent check/i)
     assert.equal(prompt.includes('team_task_create'),env.board)
   }
 })

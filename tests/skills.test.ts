@@ -77,7 +77,7 @@ test('主编可以续派核验，调查指南区分摘要初筛与正式取证',
   assert.match(editorial,/verification.*while other searches continue/i)
   assert.match(editorial,/no suitable lead/i)
   assert.match(editorial,/discovery.*named event/i)
-  assert.match(editorial,/board title.*description.*message.*consistent/i)
+  assert.match(editorial,/using a board.*title.*description.*message.*consistent/i)
   assert.match(editorial,/`send_message`/)
   assert.match(editorial,/successful `web_search`.*independent discovery/i)
   assert.match(editorial,/verification only[^.]*`web_fetch`/i)
@@ -105,6 +105,15 @@ test('主编优先处理选题和缺口，交叉核验有明确争点，看板�
   assert.match(coordination,/`wait_agent`.*open.*without polling/i)
   assert.match(coordination,/completed task.*no usable evidence/i)
   assert.match(coordination,/refuses.*switch stories.*fewer/i)
+})
+
+test('复用同次成员提供的充分依据，保留主编按需补证和限制来源的责任',async t=>{
+  const {editorial}=await editionGuides(t)
+  assert.match(editorial,/responsible.*claim.*contributors.*reuse.*this attempt/i)
+  assert.match(editorial,/missing passages.*conflicting figures.*check the source/i)
+  assert.match(editorial,/independently verify.*disputes/i)
+  assert.match(editorial,/successful fetch alone.*reading=title.*blocked.*restricted=true/i)
+  assert.match(editorial,/shared reporting.*count it once/i)
 })
 
 test('调查深度取决于任务，已选核验、读者追问和独立调查保留各自的取证要求',async t=>{

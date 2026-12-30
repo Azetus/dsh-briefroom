@@ -53,7 +53,17 @@ test('交稿、共享核查和分项核查都注明可选原链及文字归属',
       assert(!pattern.test('javascript:void(0)'))
     }
   }
-  assert.match(citation.properties.href.description, /final URL/)
+})
+
+test('主提示、交稿说明和引用字段都接受本次主编或本地成员成功取页的准确终址',()=>{
+  const publish=registeredTools()('publish')
+  const source=publish.parameters.properties.stories.items.properties.sources.items.properties
+  for(const text of [editorPrompt('run'),publish.description,source.href.description]) {
+    assert.match(text,/unrestricted.*exact final URL/i)
+    assert.match(text,/successful web_fetch.*this attempt/i)
+    assert.match(text,/lead or a local contributor/i)
+  }
+  assert.match(source.restricted.description,/title-only or blocked.*public page/i)
   for (const text of [publish.description, editorPrompt('run')]) {
     assert.match(text, /unrestricted .*href.*web_fetch/)
     assert.doesNotMatch(text, /every public (link|URL)/i)
