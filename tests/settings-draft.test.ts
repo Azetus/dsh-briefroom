@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { defaults, resolveSettings, settingSource } from '../src/settings.ts'
 import type { SettingsDocument, SettingsSlot } from '../src/settings.ts'
-import { chooseStyle, languageMenu, mergeDraft, same, validateDraft } from '../src/client/settings-draft.ts'
+import { chooseStyle, languageMenu, mergeDraft, same, tagList, validateDraft } from '../src/client/settings-draft.ts'
+import { scopePresets } from '../src/topics.ts'
 import { dictionaries, type Translate } from '../src/client/dictionaries.ts'
 
 function slot(id: string, fields: Partial<SettingsSlot> = {}): SettingsSlot {
@@ -31,6 +32,28 @@ test('简报语言沿用 DSH 的顺序与自称，只有跟随和其他选项随
     const additional={id:'ko',label:'한국어'}
     assert.equal(languageMenu([additional,...locales],'한국어',t).choices[1].label,additional.label)
   }
+})
+
+test('地域默认只显示全球，已保存的全局和时段地域均作为自定义原文保留',()=>{
+  assert.equal(scopePresets.regions.size,0)
+  const draft=document(slot('早报',{overrides:{regions:['国际']}}))
+  draft.global.regions=['国内']
+  const saved=structuredClone(draft)
+  const inherited=resolveSettings(draft.global)
+  const overridden=resolveSettings(draft.global,draft.slots[0].overrides)
+  const worldwide=resolveSettings(draft.global,{regions:[]})
+  for(const [locale,dict] of Object.entries(dictionaries)) {
+    const t:Translate=key=>dict[key as keyof typeof dict]
+    for(const fields of [resolveSettings(),worldwide]) {
+      assert.equal(tagList(fields.regions,'regions',locale,t),dict['settings.world'])
+    }
+    assert.equal(tagList(inherited.regions,'regions',locale,t),'国内')
+    assert.equal(tagList(overridden.regions,'regions',locale,t),'国际')
+    assert.equal(tagList(['科技'],'regions',locale,t),'科技')
+    assert.equal(tagList(['科技'],'topics',locale,t),dict['settings.tech'])
+    assert.ok(dict['settings.customRegion'])
+  }
+  assert.deepEqual(draft,saved)
 })
 
 test('内置文风切换不保存翻译，往返多个预设与序列化后恢复自定义原文',()=>{

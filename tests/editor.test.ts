@@ -299,7 +299,7 @@ test('时段题材、继承的地域、语言与编辑要求分开提供，单�
     {topics:['游戏','影视'],scope:'only',persona:{preset:'custom',text:'每条先写时间。\n不作点评。'}},
   )
   const prompt=editorPrompt('run-1','仅本期用问答体',settings)
-  assert.match(prompt,/Limit coverage to the selected scope.*International.*Games.*Film & TV/)
+  assert.match(prompt,/Limit coverage to the selected scope.*国际.*Games.*Film & TV/)
   assert.doesNotMatch(prompt,/科技/)
   assert.match(prompt,/English/)
   assert.match(prompt,/不要剧透/)
@@ -369,7 +369,7 @@ test('协作方式不改变偏好、严格范围、隐私与工具边界',()=>{
     for(const env of editorialModes) {
       const prompt=editorPrompt('run','本期关注平台公告',settings,env)
       assert.match(prompt,scope==='only'?/Limit coverage/:/Prioritize the selected scope/)
-      assert.match(prompt,/International.*Games/)
+      assert.match(prompt,/国际.*Games/)
       assert.ok(prompt.includes(preferences.instructions) && prompt.includes('本期关注平台公告'))
       assert.match(prompt,/REQUIRED OUTPUT LANGUAGE: "English"/)
       assert.match(prompt,/private context/i)

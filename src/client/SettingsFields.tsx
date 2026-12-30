@@ -3,10 +3,11 @@ import type { ReactNode } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Check, ChevronDown, Plus, RotateCcw, X } from 'lucide-react'
 import { defaults, isMaxSubagents, presets, resolveSettings } from '../settings.ts'
+import { scopePresets } from '../topics.ts'
 import type { ModelRef, Preset, SettingsCatalog, SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
 
 import { useLocale, type Translate } from './i18n.tsx'
-import { chooseStyle, languageMenu } from './settings-draft.ts'
+import { chooseStyle, languageMenu, tagList } from './settings-draft.ts'
 
 type Key = keyof SettingsFields
 interface Props {
@@ -145,27 +146,14 @@ export function General(props: Props) {
   </>
 }
 
-const regions=['国内','国际']
-const topics=['科技','财经','地缘','游戏','影视','体育','文化','科学']
-const tagKeys=new Map([
-  ['国内','domestic'],['国际','international'],['科技','tech'],['财经','finance'],['地缘','geo'],
-  ['游戏','games'],['影视','movies'],['体育','sports'],['文化','culture'],['科学','science'],
-])
-function tagName(value:string,t:Translate) {
-  const key=tagKeys.get(value)
-  return key ? t('settings.'+key) : value
-}
-export function tagList(values:string[],kind:'regions'|'topics',locale:string,t:Translate) {
-  const choices=kind==='regions' ? regions : topics
-  const labels=values.map(value=>choices.includes(value)?tagName(value,t):value)
-  return labels.length ? new Intl.ListFormat(locale,{type:'unit',style:'short'}).format(labels)
-    : t(kind==='regions'?'settings.world':'settings.all')
-}
-function Tags({label,choices,value,change,all}:{
-  label:string; choices:string[]; value:string[]; change:(list:string[])=>void; all:string
+function Tags({kind,value,change}:{
+  kind:keyof typeof scopePresets; value:string[]; change:(list:string[])=>void
 }) {
   const {t}=useLocale()
-  const customLabel=t(choices===regions?'settings.customRegion':'settings.customTopic')
+  const choices=scopePresets[kind]
+  const label=t(kind==='regions'?'settings.region':'settings.categories')
+  const all=t(kind==='regions'?'settings.world':'settings.all')
+  const customLabel=t(kind==='regions'?'settings.customRegion':'settings.customTopic')
   const [custom,setCustom] = useState<string>()
   const add = () => {
     const tag=custom?.trim()
@@ -174,11 +162,12 @@ function Tags({label,choices,value,change,all}:{
   }
   return <div className="brs-tags" role="group" aria-label={label}>
     <button type="button" aria-pressed={!value.length} onClick={()=>change([])}>{all}</button>
-    {[...new Set([...choices,...value])].map(tag=>{
+    {[...new Set([...choices.keys(),...value])].map(tag=>{
       const picked=value.includes(tag)
+      const key=choices.get(tag)
       return <button type="button" key={tag} aria-pressed={picked} disabled={!picked && value.length>=24}
         onClick={()=>change(picked?value.filter(t=>t!==tag):[...value,tag])}>
-        {picked && choices.includes(tag) && <Check size={14}/>}{choices.includes(tag)?tagName(tag,t):tag}{!choices.includes(tag) && <X size={13}/>}
+        {picked && key && <Check size={14}/>}{key?t(key):tag}{!key && <X size={13}/>}
       </button>
     })}
     {custom===undefined ? <button className="brs-custom" type="button" disabled={value.length>=24}
@@ -210,9 +199,9 @@ export function Preferences(props: Props) {
   const {t}=useLocale()
   const {values:v,set,field} = useEditor(props)
   return <>
-    {field('regions',t('settings.region'),'',<Tags label={t('settings.region')} choices={regions} all={t('settings.world')}
+    {field('regions',t('settings.region'),'',<Tags kind="regions"
       value={v.regions} change={value=>set('regions',value)}/>,true)}
-    {field('topics',t('settings.categories'),'',<Tags label={t('settings.categories')} choices={topics} all={t('settings.all')}
+    {field('topics',t('settings.categories'),'',<Tags kind="topics"
       value={v.topics} change={value=>set('topics',value)}/>,true)}
     {field('scope',t('settings.scope'),!v.topics.length&&!v.regions.length?t('settings.noLimits'):
       v.scope==='prefer'?t('settings.preferHint'):t('settings.onlyHint'),

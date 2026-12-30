@@ -6,7 +6,7 @@ import type { SettingsData, SettingsDocument, SettingsSlot } from '../settings.t
 import type { ScheduleAction } from './use-settings.ts'
 
 import { useLocale, type Translate } from './i18n.tsx'
-import { tagList } from './SettingsFields.tsx'
+import { tagList } from './settings-draft.ts'
 
 const everyDay = [1,2,3,4,5,6,7]
 const weekday=(day:number,locale:string,long=false)=>new Date(Date.UTC(2024,0,day))

@@ -8,7 +8,9 @@ import { issues } from './fixtures.ts'
 
 test('采编只替换内置标签，保留同名自定义输入和跨类别标签',()=>{
   assert.deepEqual(scopeLabels(['游戏','Games','国际','游戏业'],'topics','ja'),['ゲーム','Games','国际','游戏业'])
-  assert.deepEqual(scopeLabels(['国际','游戏'],'regions','ja'),['海外','游戏'])
+  const regions=['国内','国际','游戏','Scandinavia']
+  assert.deepEqual(scopeLabels(regions,'regions','ja'),regions)
+  assert.deepEqual(scopeLabels(regions,'regions','en'),regions)
 })
 
 test('内置题材跨八种界面语言匹配，自定义标签仍需按原文匹配',()=>{
@@ -23,26 +25,25 @@ test('内置题材跨八种界面语言匹配，自定义标签仍需按原文�
   assert(!containsScope('c++26','c.*','topics'))
 })
 
-test('拉丁与西里尔文字短标签不能匹配更长的词，中文和日文可以连续书写',()=>{
-  assert(!containsScope('international','国内','regions'))
-  assert(!containsScope('internacional','国内','regions'))
+test('内置题材中拉丁与西里尔文字短标签不能匹配更长的词，中文和日文可以连续书写',()=>{
   assert(!containsScope('transport','体育','topics'))
-  assert(!containsScope('мировой','国际','regions'))
-  assert(containsScope('«мир»','国际','regions'))
+  assert(!containsScope('транспорт','体育','topics'))
+  assert(containsScope('«спорт»','体育','topics'))
   assert(containsScope('新ゲーム発売','游戏','topics'))
   assert(containsScope('国内科技公司','technology','topics'))
 })
 
-test('严格范围同时限制追踪的地区和题材，接受不同语言的报道与追踪条件',()=>{
+test('严格范围内地域按自定义原文匹配，题材仍识别不同语言的预设',()=>{
   const fields={...defaults,scope:'only' as const,topics:['科技'],regions:['国际']}
   const plan=(name:string,topic:string)=>new EventPlanner().choose({version:1,events:[{
     id:'e',name,aliases:[],checks:[],
     follows:[{id:'f',status:'active',condition:'On launch',priority:'normal',nextAt:0,createdAt:0,unchangedCount:0}],
     stories:[{storyId:'s',issueId:'i',title:'Product',publishedAt:0,topic}],
   }]},'run',undefined,fields,1)
-  assert.equal(plan('International launch','Tecnología').checks.length,1)
+  assert.equal(plan('国际发布会','Tecnología').checks.length,1)
+  assert.equal(plan('International launch','Tecnología').checks.length,0)
   assert.equal(plan('Domestic launch','Technology').checks.length,0)
-  assert.equal(plan('International launch','Science').checks.length,0)
+  assert.equal(plan('国际发布会','Science').checks.length,0)
 })
 
 test('严格范围下收藏线索按完整题材选择，排除项仍优先且不改写报道',()=>{

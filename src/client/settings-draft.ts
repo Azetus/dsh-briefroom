@@ -1,10 +1,20 @@
 import type { SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
 import { isMaxSubagents, resolveSettings } from '../settings.ts'
+import { scopePresets } from '../topics.ts'
 import { defaultT, type Translate } from './dictionaries.ts'
 
 export interface Draft { base: SettingsDocument; mine: SettingsDocument }
 
 export interface LanguageOption { readonly id:string; readonly label:string }
+
+export function tagList(values:string[],kind:keyof typeof scopePresets,locale:string,t:Translate) {
+  if (!values.length) return t(kind==='regions'?'settings.world':'settings.all')
+  const labels=values.map(value=>{
+    const key=scopePresets[kind].get(value)
+    return key ? t(key) : value
+  })
+  return new Intl.ListFormat(locale,{type:'unit',style:'short'}).format(labels)
+}
 
 // Use DSH's own display order and self-names. Keep the persisted text of
 // older selections, including languages that now belong under "Other".
