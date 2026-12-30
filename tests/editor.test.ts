@@ -422,8 +422,9 @@ test('协作时主编分派独立问题并留在本期等待必要报告，单�
     assert.match(prompt,/enough contributors.*editing.*writing/i)
     assert.match(prompt,/leave assigned searches.*gaps/i)
     assert.match(prompt,/essential reports.*open.*wait_agent.*available/i)
-    assert.match(prompt,/review contributor evidence.*reuse.*without fetching/i)
-    assert.match(prompt,/gap or dispute.*independent check/i)
+    assert.match(prompt,/independent cross-check.*disputed claim/i)
+    assert.match(prompt,/review contributor evidence.*reuse.*summaries.*without fetching.*headline/i)
+    assert.match(prompt,/rechecking.*gap or dispute.*change the story/i)
     assert.equal(prompt.includes('team_task_create'),env.board)
   }
 })

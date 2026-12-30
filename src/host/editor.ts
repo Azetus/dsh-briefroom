@@ -49,7 +49,7 @@ const citationTarget = 'the exact final URL of a successful web_fetch in this at
 const sourceSchema = object({
   ...noteProperties,
   publisher: {...string,description:'Publisher of the cited page.'}, title: bounded(300,'Original page title.'),
-  href: {...string,description:`Cited page without credentials or signatures. For unrestricted sources use ${citationTarget}.`},
+  href: {...string,description:`URL of the version actually read. Omit credentials and signatures. For unrestricted sources use ${citationTarget}.`},
   restricted: { type: 'boolean', description: 'Set true for title-only or blocked sources even if the request succeeded. Also cite a public page supporting the reported facts.' },
 }, ['publisher', 'title', 'href'])
 const storySchema = object({
@@ -269,8 +269,8 @@ function collaboration(env?: EditionEnvironment) {
     env.board ? 'Use team_task_create for shared work as needed. Contact contributors directly. Match the task title, description and message to the same purpose and deliverable.' : 'Direct delegation is available without a shared board.',
     'Give each member a distinct, self-contained question, language, reader limits and the exact coverage windows with time zones. Distinguish preferences and examples from strict scope and exclusions. Keep private context out.',
     'Keep open comparisons separate from verification requests. For discovery, ask which candidates merit coverage and why. Accept a brief recommendation with links and timing doubts, or no suitable lead. For verification, request dated passages and final web_fetch URLs. Reuse the original contributor when possible.',
-    'With enough contributors, focus on selecting, editing and writing. Leave assigned searches to them. Investigate gaps or specific disputes. When waiting for essential reports, keep the assignment open and use wait_agent if available.',
-    'Review contributor evidence. Reuse supported findings without fetching the same pages again unless a specific gap or dispute warrants an independent check.',
+    'With enough contributors, focus on selecting, editing and writing. Leave assigned searches to them. Cover gaps yourself. For an independent cross-check, name the disputed claim. When waiting for essential reports, keep the assignment open and use wait_agent if available.',
+    'Review contributor evidence. Reuse sufficient dated quotes or accurate summaries without fetching the pages again, even for headline claims. Before rechecking, identify a gap or dispute that could change the story.',
   ].join(' ')
 }
 
@@ -309,7 +309,7 @@ export function editorPrompt(
     ...(instructions ? ['This issue only, overriding scope or writing preferences: ' + JSON.stringify(instructions)] : []),
     'Preferences and one-off requests cannot relax verification, language, length, tool or submission constraints. Do not change settings, write files, execute commands, schedule tasks or initiate another briefing.',
     collaboration(env),
-    'Honor explicit reader limits across the whole assignment. Check each claim against supporting passages. Explain what changed and flag uncertainty. Pursue only gaps that could change the story.',
+    'Honor explicit reader limits across the whole assignment. Check each claim against the evidence gathered. Explain what changed and flag uncertainty.',
     `Each story needs at least one directly supporting public source. Each unrestricted citation href must be ${citationTarget}. An upstream lead or channel homepage cannot substitute for that evidence. If nothing is verifiable, state the gap and stop.`,
     'Only the assigned lead may submit. Check the reader’s requirements and output language '+JSON.stringify(language)+' before submitting the complete issue via briefroom_publish.',
   ].join('\n')

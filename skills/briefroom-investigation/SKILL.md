@@ -37,7 +37,7 @@ Stop when further searches would only repeat the evidence. If a material questio
 
 Answer with dated facts, supporting links and material uncertainty. Label analysis and distinguish direct evidence from inference. Cite a page once and explain which facts it verifies directly and which it attributes to others. A useful conclusion may be that the evidence does not settle the question.
 
-For delegated Briefroom verification, send concise findings the lead can use directly. Explain what changed, the basis for key dates and any time zone uncertainty. Flag recent retellings of old events. Tie each claim to a short quote or accurate paraphrase of the supporting passage and the exact final URL of a successful `web_fetch` in this attempt. Name shared sources, disagreements and gaps. Omit search history, repeated source lists and a full draft.
+For delegated Briefroom verification, send concise findings the lead can use directly. Explain what changed, the basis for key dates and any time zone uncertainty. Flag recent retellings of old events. Tie each claim to a short quote or accurate paraphrase of the supporting passage and the exact final URL of a successful `web_fetch` in this attempt. If versions differ, link the version that supplied the passage. Describe only what was readable at that URL. Name shared sources, disagreements and gaps. Omit search history, repeated source lists and a full draft.
 
 For these citations, pass along a verified channel name, homepage and how you confirmed them when evident on the page. A platform account or section may have its own page. Never infer ownership from the domain or substitute the original author's website for a syndication channel. Leave uncertain identities open.
 

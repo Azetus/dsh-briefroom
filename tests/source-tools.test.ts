@@ -63,6 +63,7 @@ test('主提示、交稿说明和引用字段都接受本次主编或本地成�
     assert.match(text,/successful web_fetch.*this attempt/i)
     assert.match(text,/lead or a local contributor/i)
   }
+  assert.match(source.href.description,/version.*read/i)
   assert.match(source.restricted.description,/title-only or blocked.*public page/i)
   for (const text of [publish.description, editorPrompt('run')]) {
     assert.match(text, /unrestricted .*href.*web_fetch/)

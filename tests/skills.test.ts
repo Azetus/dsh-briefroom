@@ -114,6 +114,8 @@ test('主编优先处理选题和缺口，交叉核验有明确争点，看板�
 test('复用同次成员提供的充分依据，保留主编按需补证和限制来源的责任',async t=>{
   const {editorial}=await editionGuides(t)
   assert.match(editorial,/responsible.*claim.*contributors.*reuse.*this attempt/i)
+  assert.match(editorial,/before reopening.*settle/i)
+  assert.match(editorial,/version.*supporting text/i)
   assert.match(editorial,/missing passages.*conflicting figures.*check the source/i)
   assert.match(editorial,/independently verify.*disputes/i)
   assert.match(editorial,/successful fetch alone.*reading=title.*blocked.*restricted=true/i)
@@ -127,6 +129,7 @@ test('调查深度取决于任务，已选核验、读者追问和独立调查�
   assert.match(investigation,/follow-up check.*correction.*new evidence/i)
   assert.match(investigation,/reader questions.*standalone research.*requested depth/i)
   assert.match(investigation,/quote.*paraphrase.*final URL/i)
+  assert.match(investigation,/versions differ.*version.*passage/i)
 })
 
 test('调查沿用主编窗口，核验区分首次披露、转述和存疑时间',async t=>{
