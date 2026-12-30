@@ -174,7 +174,7 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo',list
       research:(args:object=lookup,id=session.id,origin='user')=>call('sources',{runId,...args},id,origin),
     }
   }
-  return {room,events,store,memory,storage,start,agents,sessions,view:()=>sourceView(store,room.hasEvidence)}
+  return {room,events,store,memory,storage,start,agents,sessions,bus,create,view:()=>sourceView(store,room.hasEvidence)}
 }
 
 test('主编在交稿前复核本地成员的观察，定时与委托入口补证，不查记忆仍可正常交稿',async t=>{
@@ -492,6 +492,42 @@ test('成员取页成功但仅见标题仍需公开依据，另一成员取到�
   await run.publish({sources:[restricted,citation]})
   await run.finish()
   assert.deepEqual(f.room.getIssues()[0].stories[0].sources.map(s=>s.href),[headline.href,href])
+})
+
+test('原会话重试可单独唤醒上次的下级成员，仅接收本轮新建记录、回报和取页',async t=>{
+  const f=await setup(t,'team',true)
+  const first=await f.start()
+  const parent=f.create(),child=f.create()
+  const activate=(agent:typeof parent,parentSessionId:string,round:number)=>{
+    const activation={id:agent.id,runId:'active-'+round,parentSessionId,local:true}
+    f.bus.emit('subagent/start',activation)
+    f.bus.emit('session/event',agent.session,{type:'turn/start',data:{turn:round}})
+    return ()=>f.bus.emit('subagent/end',activation)
+  }
+  const catalog=(owner:typeof parent,childId:string)=>f.bus.emit('session/event',owner.session,
+    {type:'subagent/catalog',seq:owner.session.seq++,data:{childId}})
+  first.catalog(parent.id)
+  const endParent=activate(parent,first.session,1)
+  catalog(parent,child.id)
+  const endChild=activate(child,parent.id,1)
+  first.web(false,child.session,href,1)
+  endChild()
+  endParent()
+  await first.finish('failed')
+  const retry=await f.start('retry')
+  assert.equal(retry.session,first.session)
+  assert.equal(f.room.snapshot().edition?.memberCount,2)
+  const done=activate(child,parent.id,2)
+  await assert.rejects(retry.publish(),/web_fetch/)
+  catalog(child,f.create().id)
+  assert.equal(f.room.snapshot().edition?.memberCount,3)
+  retry.web(false,child.session,href,2)
+  done()
+  f.bus.emit('agent/inbox/inserted',{agent:f.agents.get(first.session),message:{
+    id:'update',source:{kind:'agent-message',senderSessionId:child.id},
+  }})
+  await retry.publish()
+  await retry.finish()
 })
 
 test('原主编和换会话重试累计同一期的创建人数，复用不加人，超额仍可交稿，下期重新计数',async t=>{

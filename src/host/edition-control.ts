@@ -32,7 +32,7 @@ export class EditionControl {
   takeover=false
   changed=false
   // Only an in-process, quiescent root can supply continuity after failure.
-  checkpoint?:{root:WeakRef<Editor>;seq:number}
+  checkpoint?:{root:WeakRef<Editor>;seq:number;descendants:ReadonlySet<string>}
   retirement?:Promise<void>
   readonly disposed=new AbortController()
   execution?:Promise<void>

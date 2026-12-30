@@ -111,6 +111,9 @@ export async function runEdition(
   const participants=new Map([[sessionId,editor]])
   // A settlement can reach the parent after its sender is no longer resident.
   const members=new Set<string>()
+  // DSH may wake a descendant without its creator. An in-process checkpoint
+  // only identifies possible activations, never valid reports or evidence.
+  const resumable=control?.resume?.checkpoint.descendants
   // Session.seq is the next append offset. A reactivated member may share
   // its durable log with a previous activation. Never admit its old calls.
   const nextCall=new Map([[sessionId,root.session.seq]])
@@ -180,8 +183,7 @@ export async function runEdition(
     host.on('subagent/start',({parentSessionId,id,runId,local})=>{
       if(control?.outcome && id!==sessionId && participants.get(id)?.runId!==runId) participants.delete(id)
       if (!tree || stop.aborted || control?.outcome || !claimed || id===sessionId) return
-      // A local descendant can resume without restoring its direct creator.
-      if (!participants.has(parentSessionId) && !(local && members.has(parentSessionId))) return
+      if (!participants.has(parentSessionId) && !(local && (members.has(parentSessionId) || resumable?.has(id)))) return
       const agent=local ? host.agents.get(id) : undefined
       if (local) {
         try { if (!agent || tree.rootOf(agent)!==root) return }
@@ -341,7 +343,8 @@ export async function runEdition(
             if(!tree?.capacityOf?.(root).running) {
               if(!control.changed && !control.takeover && host.agents.get(sessionId)===root &&
                 !root.inbox.nextTurn.length && !root.inbox.nextStep?.length) {
-                control.checkpoint={root:new WeakRef(root),seq:root.session.seq}
+                control.checkpoint={root:new WeakRef(root),seq:root.session.seq,
+                  descendants:new Set([...(resumable ?? []),...members])}
               }
               return
             }
