@@ -402,6 +402,40 @@ test('受托、定时与团队只在当次有效搜索后向主编提供兴趣�
   }
 })
 
+test('三种协作方式下追踪和记忆与独立发现并存，恢复保留原窗并按本次证据交稿',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:clock})
+  for(const mode of ['solo','member','team'] as const) {
+    const f=await setup(t,mode)
+    const {library}=readerLibrary()
+    library.ticket=()=>0
+    f.room.attachLibrary(library)
+    const {id}=(await f.events.action({action:'add',name:'Upcoming release',condition:'Once released'})).event!
+    const window={from:new Date(Date.now()-86_400_000).toISOString(),through:new Date().toISOString(),
+      timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}
+    const first=await f.start()
+    first.web()
+    await first.finish('failed')
+    t.mock.timers.tick(60_000)
+    const retry=await f.start('retry')
+    for(const {prompt} of [first,retry]) {
+      assertWindows(prompt,window)
+      assert.match(prompt,/full shortlist/i)
+      assert.equal(prompt.includes('Work solo'),mode==='solo')
+      assert.equal(prompt.includes('team_task_create'),mode==='team')
+      assert.equal(/reuse.*dated quotes/i.test(prompt),mode!=='solo')
+      assert.ok(prompt.includes(id) && prompt.includes('briefroom_check'))
+      assert.match(prompt,/independently.*web_search.*purpose=suggest/i)
+      assert.match(prompt,/Discover current events first.*briefroom_sources/i)
+    }
+    assert.match(retry.prompt,/earlier reports and links are leads only.*do not repeat saved checks/i)
+    await assert.rejects(retry.publish(),/web_fetch/)
+    if(mode==='solo') retry.web()
+    else retry.memberFetch()
+    await retry.publish()
+    await retry.finish()
+  }
+})
+
 test('本地成员和团队查得的线索对主编有效，同一报道多次成功取页只关联一次采用',async t=>{
   for(const mode of ['member','team'] as const) {
     const f=await setup(t,mode)
