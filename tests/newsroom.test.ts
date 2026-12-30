@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { issues } from './fixtures.ts'
+import { assertWindows, issues } from './fixtures.ts'
 import { readerLibrary } from './personalization-fixtures.ts'
 import { Newsroom, questionPrompt } from '../src/host/newsroom.ts'
 import { editorPrompt } from '../src/host/editor.ts'
@@ -35,6 +35,10 @@ test('采编必须保存尝试 ID 和配置快照，追问只保留共用状态�
     const state={id:'run',status:'running',startedAt:1}
     const editorial={attemptId:'retry',configuration,instructions:'brief',memberCount:1,pageCount:3}
     assert.deepEqual(job.parse({...state,...editorial}),{...state,...editorial})
+    const manualWindow={through:'2026-12-29T17:12:53.353Z',timeZone:'Asia/Hong_Kong'}
+    const manual={...state,...editorial,configuration:{...configuration,manualWindow}}
+    assert.deepEqual(job.parse(manual),manual)
+    assert(!job.safeParse({...manual,configuration:{...configuration,manualWindow:{...manualWindow,through:'yesterday'}}}).success)
     assert(!job.safeParse({...state,configuration}).success)
     assert(!job.safeParse({...state,attemptId:'retry'}).success)
     const question={...state,...input,answer:''}
@@ -193,7 +197,8 @@ test('页内设置只采信当前问题，排除提示词、报道、已结束�
   await room.close()
 })
 
-test('单期要求随同一期失败重试，不外溢到下一期，采编指令不授权写设置',async()=>{
+test('单期要求与时间窗跨重启和连续重试保留，不外溢到下一期，采编指令不授权写设置',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-31T23:42:11Z')})
   const store=storage()
   const prompts:string[]=[]
   const sessions={
@@ -210,11 +215,20 @@ test('单期要求随同一期失败重试，不外溢到下一期，采编指�
   await room.close()
   const reopened=new Newsroom(store,sessions,editorPrompt)
   await reopened.load()
+  t.mock.timers.tick(3_600_000)
   await reopened.retry(id)
+  await waitForIdle(reopened)
+  t.mock.timers.tick(3_600_000)
+  await reopened.retry(reopened.snapshot().edition!.attemptId)
   await waitForIdle(reopened)
   await reopened.generate()
   await waitForIdle(reopened)
-  assert.deepEqual(prompts.map(p=>p.includes(instructions)),[true,true,false])
+  assert.deepEqual(prompts.map(p=>p.includes(instructions)),[true,true,true,false])
+  const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone
+  for(const prompt of prompts.slice(0,3)) {
+    assertWindows(prompt,{from:'2026-12-30T23:42:11.000Z',through:'2026-12-31T23:42:11.000Z',timeZone})
+  }
+  assertWindows(prompts[3],{from:'2026-12-31T01:42:11.000Z',through:'2027-01-01T01:42:11.000Z',timeZone})
   assert.equal(reopened.snapshot().edition?.instructions,undefined)
   await reopened.close()
 })
@@ -585,6 +599,10 @@ test('配置预览只能指定已保存的版本与时段，采编中的设定�
   await assert.rejects(room.generate(),/未应用/)
   const session=room.snapshot().edition!.sessionId!
   const prompt=await received.promise
+  const {startedAt,configuration:config}=room.snapshot().edition!
+  assert.equal(config.coverage,undefined)
+  assertWindows(prompt,{from:new Date(startedAt-86_400_000).toISOString(),through:new Date(startedAt).toISOString(),
+    timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})
   doc.version++
   doc.slots[0].overrides={topics:['体育']}
   assert.match(prompt,/ゲーム.*映画・テレビ/)
@@ -600,6 +618,7 @@ test('配置预览只能指定已保存的版本与时段，采编中的设定�
   await waitForIdle(room)
   assert.equal(room.getIssues()[0].settingsVersion,7)
   assert.equal(room.getIssues()[0].slotId,'film')
+  assert.equal(room.getIssues()[0].coverage,undefined)
   assert.equal(room.getIssues()[0].edition,'游戏影视')
   await room.generate()
   await waitForIdle(room)

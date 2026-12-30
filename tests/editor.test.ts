@@ -8,6 +8,7 @@ import { publicationSchema } from '../src/host/storage.ts'
 import { compose, readingLines, restore } from '../src/client/reader.ts'
 import { defaults, resolveSettings, type SettingsFields } from '../src/settings.ts'
 import type { Published } from '../src/shared.ts'
+import { assertWindows } from './fixtures.ts'
 
 const source = { publisher: '观测站', title: '公开观测记录', href: 'https://example.org/observation' }
 const story = {
@@ -320,6 +321,21 @@ test('单人、直接委派和团队采编不按篇幅分配调查次数，保�
   }
 })
 
+test('手动窗口跨月、夏令时切换仍保留首次时区与精确的 24 小时',()=>{
+  for(const [timeZone,localEnd,from] of [
+    ['Asia/Hong_Kong','2027-01-01T01:12:53.353+08:00','2026-12-30T17:12:53.353Z'],
+    ['America/New_York','2026-03-08T03:30:00-04:00','2026-03-07T07:30:00.000Z'],
+    ['America/New_York','2026-11-01T01:30:00-05:00','2026-10-31T06:30:00.000Z'],
+  ]) {
+    const through=new Date(localEnd).toISOString()
+    const prompt=editorPrompt('run',undefined,defaults,undefined,undefined,{timeZone,through})
+    assertWindows(prompt,{from,through,timeZone})
+    assert.match(prompt,/including both endpoints/i)
+    assert.match(prompt,/UTC.*time zone/i)
+    assert.doesNotMatch(prompt,/last 24 hours/i)
+  }
+})
+
 test('初筛可用摘要，主编决定选题，所有协作方式仍要求正式引用有本次取页',()=>{
   const preferences={regions:['国际'],topics:['科技','游戏'],language:'English',instructions:'不要剧透'}
   for(const scope of ['only','prefer'] as const) {
@@ -336,6 +352,7 @@ test('初筛可用摘要，主编决定选题，所有协作方式仍要求正�
       if(env.delegate) {
         assert.match(prompt,/delegat\w*.*open topics.*before.*lineup/i)
         assert.match(prompt,/preferences.*strict.*exclusions/i)
+        assert.match(prompt,/each member.*exact coverage windows.*time zones/i)
         assert.match(prompt,/for discovery[^.]*candidates/i)
         assert.match(prompt,/for verification[^.]*final web_fetch URLs/i)
       } else {

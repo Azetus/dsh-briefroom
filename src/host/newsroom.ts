@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { Issue } from '../client/issues.ts'
-import { active, canRetryEdition, supersededEdition } from '../shared.ts'
+import { active, canRetryEdition, manualWindowAt, supersededEdition } from '../shared.ts'
 import type { AskInput, EditionConfiguration, EditionEnvironment, Exchange, Job, Published, Snapshot } from '../shared.ts'
-import { resolveSettings, type SettingsDocument, type SettingsFields } from '../settings.ts'
+import { resolveSettings, type SettingsDocument } from '../settings.ts'
+import type { editorPrompt } from './editor.ts'
 import type { BriefroomSessions, ScheduledInput } from './sessions.ts'
 import { EditionControl } from './edition-control.ts'
 import { publicationSchema } from './storage.ts'
@@ -24,8 +25,7 @@ import { outputLanguage, writing, writingLanguage } from '../languages.ts'
 
 type SessionRunner = Pick<BriefroomSessions, 'ensure' | 'run' | 'cancel' | 'recover'> & Partial<Pick<BriefroomSessions,'canResume'>>
 type Task = Exchange | Job
-type EditorPrompt = (id:string, instructions?:string, fields?:SettingsFields, environment?:EditionEnvironment,
-  coverage?:EditionConfiguration['coverage'])=>string
+type EditorPrompt = typeof editorPrompt
 function isQuestion(task: Task): task is Exchange { return 'issueId' in task }
 
 function evidenceKey(value: string) {
@@ -465,6 +465,11 @@ export class Newsroom {
     this.notify()
   }
 
+  private assignment(job:Job, environment?:EditionEnvironment) {
+    const {fields,coverage,manualWindow}=job.configuration
+    return this.prompt(job.id,job.instructions,fields,environment,coverage,manualWindow)
+  }
+
   private async startEdition(runId: string, attemptId: string, configuration:EditionConfiguration, sessionId?: string, instructions?:string,
     incoming?:ScheduledInput,clientLocale?:string,control=new EditionControl(runId,attemptId)) {
     const previous = this.edition
@@ -477,6 +482,8 @@ export class Newsroom {
     this.fetched.clear()
     const job: Job = {id:runId, attemptId, configuration, status:'starting', startedAt:Date.now(), sessionId,
       ...(instructions ? {instructions} : {})}
+    // The attempt timer restarts on retry. The edition's coverage does not.
+    if (!configuration.coverage?.length) configuration.manualWindow ??= manualWindowAt(job.startedAt)
     const priorControl=this.control
     this.control=control
     control.memory=this.library?.ticket()
@@ -494,7 +501,7 @@ export class Newsroom {
     const now = new Date(job.startedAt)
     const stamp=now.toLocaleString(writingLanguage(ui),{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
     this.launch(job, ['Briefroom',writing[writingLanguage(ui)]['plugin.editor'],configuration.slotName,stamp].filter(Boolean).join(' · '),
-      this.prompt(job.id,instructions,configuration.fields,undefined,configuration.coverage),incoming)
+      this.assignment(job),incoming)
     return job.id
   }
 
@@ -583,7 +590,7 @@ export class Newsroom {
           const {coverage,slotId,fields}=task.configuration
           const plan=this.events?.plan(task.id,coverage?.map(c=>c.slotId) ?? slotId,fields)
           if(this.edition===task) this.plan=plan
-          return [this.prompt(task.id,task.instructions,fields,environment,coverage),
+          return [this.assignment(task,environment),
             control?.recovery,trackingPrompt(plan),review && reviewPrompt,attempt?.prompt()].filter(Boolean).join('\n')
         },
         observe:attempt?.enabled || review ? observation=>{

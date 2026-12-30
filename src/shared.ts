@@ -15,6 +15,7 @@ export interface EditionConfiguration {
   slotName?: string
   fields: SettingsFields
   coverage?:Coverage[]
+  manualWindow?:Pick<Coverage,'through'|'timeZone'>
 }
 export interface Coverage {
   slotId:string
@@ -91,6 +92,10 @@ export function active(job?: TaskState) {
 export const supersededEdition='同一时段已有更新的自动投递，本次已让位。'
 export function canRetryEdition(job?: Job) {
   return job?.status==='failed' || (job?.status==='cancelled' && job.error!==supersededEdition)
+}
+
+export function manualWindowAt(startedAt: number) {
+  return {through:new Date(startedAt).toISOString(),timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}
 }
 
 export function editionAt(now: Date) {

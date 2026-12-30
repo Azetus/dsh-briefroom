@@ -126,6 +126,7 @@ type EditionConfiguration = {
   slotName?: string
   fields: SettingsFields
   coverage?: Coverage[]
+  manualWindow?: { through: ISO, timeZone: string }
 }
 type EditionEnvironment = {
   provider: string
@@ -149,6 +150,7 @@ type Exchange = TaskState & {
 ```
 
 - `instructions` 是本期要求。`configuration` 保存采编启动时的设置版本、时段身份、名称和生效配置，排除未启用的自定义文风草稿。`coverage` 见第 3 节。`environment` 记录实际模型提供方、模型、思考档位、可否委派、团队看板状态及能力受限提示。
+- 普通手动、套用时段设置的手动采编与会话委托在 `manualWindow` 保存首次启动的 UTC 时间 `through`（ISO 8601）和当时的主机时区 `timeZone`。起点向前推 24 个实际小时。重试会刷新 `startedAt`，沿用本期窗口。该快照仅存于作业配置，不写入正式刊，也不推进定时覆盖。原生任务（含「立即运行」）沿用各自的 `coverage`。
 - `memberCount` 和 `pageCount` 分别记录成员数量、已取页的去重计数。工具名不随作业持久化。符合学习条件的追问在内存中标记是否调用过管理工具，仅在无显式观察时抑制兜底信号，追问结束即丢弃。运行时用于定位审批的 `approvalSessionId` 不在 `Job` 存储定义中。
 - `issueId` 为当前期次，`storyIds` 为明确选中的报道，`focusId` 为没有显式选择时的焦点报道。`after` 是提问前的阅读轮次数。`origin` 区分手写、修改推荐、直接选择推荐和来源未知。`memoryVersion` 是提问时的个性化偏好版本，决定回答完成后能否写入观察。完整问答在 `exchanges`，兴趣记录只保存关联和简短观察。
 

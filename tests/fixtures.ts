@@ -1,4 +1,13 @@
+import assert from 'node:assert/strict'
 import type { Issue } from '../src/client/issues.ts'
+import type { Coverage } from '../src/shared.ts'
+
+export function assertWindows(prompt:string, ...expected:Pick<Coverage,'from'|'through'|'timeZone'>[]) {
+  const prefix='Coverage windows: '
+  const lines=prompt.split('\n').filter(line=>line.startsWith(prefix))
+  assert.equal(lines.length,1)
+  assert.deepEqual(JSON.parse(lines[0].slice(prefix.length)),expected.map(({from,through,timeZone})=>({from,through,timeZone})))
+}
 
 const atlas = { title: '由社区共同编辑的地图', publisher: 'OpenStreetMap', href: 'https://www.openstreetmap.org/about' }
 const registry = { title: '本地推理工具与示例', publisher: 'llama.cpp', href: 'https://github.com/ggml-org/llama.cpp' }

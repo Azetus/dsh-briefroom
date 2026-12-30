@@ -14,6 +14,7 @@ import { registerResearch } from '../src/host/source-query.ts'
 import type { Storage, Table } from '../src/host/storage.ts'
 import { resolveSettings } from '../src/settings.ts'
 import { clock, FixtureTable } from './source-fixtures.ts'
+import { assertWindows } from './fixtures.ts'
 import { readerLibrary } from './personalization-fixtures.ts'
 import { workspace } from './workspace-fixture.ts'
 
@@ -26,6 +27,7 @@ const story={topic:'Games',label:'Studio',title:'Release',intro:'Released today.
 const lookup={action:'lookup',purpose:'Check date',event:'Release',leadUrl:href,sourceHint:channel}
 const fields=resolveSettings({model:{provider:'demo',model:'test'},effort:'high',team:false})
 const signal=new AbortController().signal
+const scheduledWindow={from:new Date(clock-6*3_600_000).toISOString(),through:new Date(clock).toISOString(),timeZone:'UTC'}
 
 function table<T>():Table<T> {
   const items=new Map<string,T>()
@@ -114,10 +116,9 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo',list
     turn++
     prompt=''
     if (mode==='scheduled') {
-      const scheduled=create(),at=new Date(clock).toISOString()
+      const scheduled=create()
       scheduled.inbox.nextTurn.push({id:'wake',source:{kind:'schedule'}})
-      const coverage=[{taskId:'task',slotId:'daily',timeZone:'UTC',scope:'daily',
-        scheduledAt:at,from:new Date(clock-86400000).toISOString(),through:at}]
+      const coverage=[{taskId:'task',slotId:'daily',scope:'daily',scheduledAt:scheduledWindow.through,...scheduledWindow}]
       await room.scheduled('scheduled',scheduled.id,{fields,version:0,coverage},{
         messageId:'wake',signal,ready:setup=>{
           scheduled.inbox.nextTurn.shift()
@@ -448,13 +449,46 @@ test('重试连点中仅最先通过核对的请求可以占用原主编，后�
   await b.finish()
 })
 
-test('委派完成后可沿用空闲主编，重试保留要求、单独授权和重新取页',async t=>{
+test('手动采编跨日换会话重试沿用首次窗口，新一期重新取窗且不推进定时覆盖',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-30T01:12:53.353+08:00')})
+  const f=await setup(t)
+  const first=await f.start()
+  const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone
+  const initial={from:'2026-12-28T17:12:53.353Z',through:'2026-12-29T17:12:53.353Z',timeZone}
+  assertWindows(first.prompt,initial)
+  await first.finish('failed')
+  f.agents.get(first.session)!.session.seq++
+  t.mock.timers.tick(86_400_000)
+  const retry=await f.start('retry')
+  assert.notEqual(retry.session,first.session)
+  assert.equal(f.room.snapshot().edition!.startedAt,Date.now())
+  assertWindows(retry.prompt,initial)
+  retry.web()
+  await retry.publish()
+  await retry.finish()
+  assert.equal(f.storage.issues.get(first.runId)!.coverage,undefined)
+
+  t.mock.timers.tick(3_600_000)
+  const next=await f.start()
+  assertWindows(next.prompt,{from:'2026-12-29T18:12:53.353Z',through:'2026-12-30T18:12:53.353Z',timeZone})
+  await next.finish('failed')
+})
+
+test('委托和定时采编原会话重试沿用各自窗口，保留要求、单独授权和重新取页',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:clock+86_400_000})
   for(const mode of ['delegated','scheduled'] as const) {
     const f=await setup(t,'team')
     const a=await f.start(mode)
+    const expected=mode==='scheduled' ? scheduledWindow : {
+      from:new Date(Date.now()-86_400_000).toISOString(),through:new Date().toISOString(),
+      timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }
+    assertWindows(a.prompt,expected)
     a.memberFetch()
     await a.finish('failed')
+    t.mock.timers.tick(3_600_000)
     const b=await f.start('retry')
+    assertWindows(b.prompt,expected)
     assert.equal(b.session,a.session)
     assert.equal(b.runId,a.runId)
     assert.notEqual(b.attempt,a.attempt)

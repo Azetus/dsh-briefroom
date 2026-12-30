@@ -6,7 +6,7 @@ import { Deliveries,type Receipt } from '../src/host/deliveries.ts'
 import { Newsroom } from '../src/host/newsroom.ts'
 import { SettingsService } from '../src/host/settings.ts'
 import { editorPrompt } from '../src/host/editor.ts'
-import { issues } from './fixtures.ts'
+import { assertWindows, issues } from './fixtures.ts'
 import { active, supersededEdition } from '../src/shared.ts'
 import type { SettingsDocument } from '../src/settings.ts'
 import type { Table,Storage } from '../src/host/storage.ts'
@@ -31,7 +31,7 @@ async function until(ready:()=>boolean) {
 }
 async function fixture(store=persistence(),retirement?:Promise<void>){
   let doc:SettingsDocument={version:3,global:{},slots:['a','b'].map(id=>({
-    id,name:'报'+id,time:'07:00',timeZone:'Asia/Shanghai',days:[1,2,3,4,5],
+    id,name:'报'+id,time:'07:00',timeZone:id==='a'?'Asia/Shanghai':'America/New_York',days:[1,2,3,4,5],
     overrides:{},schedule:{id:'task-'+id,workspaceId:'room',enabled:true},
   }))}
   const settings=new SettingsService({global:{get:()=>doc,async set(next){doc=next}},async close(){}})
@@ -86,7 +86,10 @@ test('一次投递只使用已有主编会话，发布与阅读分别持久化�
   assert.equal(await restored.accept(d),undefined)
   assert.equal(restored.queue.summary().a.read,true)
   const next=delivery('a')
-  await restored.accept(next)
+  const immediate=await restored.accept(next)
+  assert(immediate)
+  assertWindows(immediate.prompt,{from:d.scheduledAt,through:next.scheduledAt,timeZone:'Asia/Shanghai'})
+  assert.equal(restored.room.snapshot().edition!.configuration.manualWindow,undefined)
   assert.equal(restored.room.snapshot().edition?.configuration?.coverage?.[0].from,d.scheduledAt)
   await restored.publish()
   await restored.idle()
@@ -181,6 +184,9 @@ test('同目的离线补报仅生成一次，保留双方任务、时间范围�
   const id=await f.publish()
   await f.idle()
   const {coverage}=f.room.getIssues()[0]
+  assert(coverage)
+  assert.deepEqual(coverage.map(c=>c.timeZone),['Asia/Shanghai','America/New_York'])
+  assertWindows(one.prompt,...coverage)
   assert.deepEqual(coverage?.map(c=>c.taskId),['task-a','task-b'])
   assert.deepEqual(coverage?.map(c=>c.scheduledAt),[a.scheduledAt,b.scheduledAt])
   assert.equal(f.queue.summary().b.runId,id)
@@ -216,8 +222,10 @@ test('首期失败后跨多日重启，接续最早未刊的范围，正式出�
   t.mock.timers.tick(5*day)
   const restored=await fixture(store)
   const next={...delivery('a'),manual:false}
-  assert.ok(await restored.accept(next))
+  const catchUp=await restored.accept(next)
+  assert(catchUp)
   const coverage=restored.room.snapshot().edition!.configuration!.coverage![0]
+  assertWindows(catchUp.prompt,coverage)
   assert.equal(coverage.from,window.from)
   assert.equal(coverage.through,next.scheduledAt)
   await restored.publish()

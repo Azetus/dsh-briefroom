@@ -4,6 +4,8 @@ Use this method as lead editor, contributor or researcher. Respect reader limits
 
 ## Frame the question
 
+For a briefing, keep the lead's exact coverage windows and time zones throughout discovery and verification. Compare timestamps to those boundaries without rounding to calendar days or moving the cutoff to the current time. Earlier sources may supply background.
+
 Go straight to verification when asked to check a specific event. For a follow-up check or correction, compare new evidence against what was known. Answer reader questions and standalone research at the requested depth, including original documents or historical context as needed. Standalone research needs no briefing ID.
 
 Search across independent channels and relevant languages. Give each query a distinct purpose, such as finding an original statement under a local name or checking a contrary account. Follow credible unexpected leads outside familiar outlets.

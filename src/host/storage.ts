@@ -24,6 +24,7 @@ const job = taskState.extend({
   instructions: str.optional(),
   configuration:z.object({
     version,slotId:str.optional(),slotName:str.optional(),fields:settingsFieldsSchema.required(),coverage,
+    manualWindow:z.object({through:z.iso.datetime(),timeZone:str.min(1)}).optional(),
   }),
   environment:environment.optional(),
   memberCount:z.number().int().nonnegative().optional(),pageCount:z.number().int().nonnegative().optional(),

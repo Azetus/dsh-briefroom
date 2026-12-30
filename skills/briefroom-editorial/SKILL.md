@@ -25,7 +25,7 @@ Use this workflow when Briefroom has assigned you a current edition with a `runI
 
 ## Coordinate contributors when available
 
-Give each contributor a self-contained discovery or verification question, language and time window. Distinguish topic and regional preferences from strict limits and exclusions. Coordinate reader limits across the team. Point members to `briefroom-investigation` in their own catalogs. Once work is assigned, focus on gaps and conflicts.
+Give each contributor a self-contained discovery or verification question and language. Pass on the same exact coverage windows and time zones, including on reassignment. Preserve partial days across midnight and retries. Earlier material can supply background. Distinguish topic and regional preferences from strict limits and exclusions. Coordinate reader limits across the team. Point members to `briefroom-investigation` in their own catalogs. Once work is assigned, focus on gaps and conflicts.
 
 Let discovery end with a short recommendation or no suitable lead. To verify a selection, use `send_message` to resume the original local contributor when available, or check it yourself. Board changes alone do not wake members. Wait for needed results before ending the assignment.
 
