@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
-import { canDetach, presets, resolveSettings, scheduleFailures } from '../settings.ts'
+import { canDetach, defaults, presets, resolveSettings, scheduleFailures } from '../settings.ts'
 import type { SettingsCatalog, SettingsDocument, SettingsFields, SettingsUpdate } from '../settings.ts'
 import type { ScheduleBridge } from './schedule-bridge.ts'
 import type { DeliveryState, SettingsSlot } from '../settings.ts'
@@ -10,6 +10,8 @@ const short = z.string().trim().min(1).max(40)
 const identifier = z.string().trim().min(1).max(256)
 const labels = z.array(short.describe('One reader-selected label.')).max(24).refine(items => new Set(items).size === items.length)
 const count = z.number().int().min(1).max(20)
+export const subagentLimitDescription =
+  `Requested cap on new subagents per edition across all levels, excluding the lead. Default ${defaults.maxSubagents}. 0 requests solo work. null removes the Briefroom limit. Use reset to inherit.`
 export const personaSchema = z.strictObject({
   preset: z.enum(presets).describe('Writing style. Only custom accepts text.'),
   text: z.string().max(4000).describe('Verbatim reader style, required for custom.'),
@@ -17,7 +19,8 @@ export const personaSchema = z.strictObject({
 const fields = z.strictObject({
   model: z.strictObject({ provider: identifier.describe('Provider ID from catalog.models.'), model: identifier.describe('Model ID under that provider.') }).nullable().describe('Editorial model. null selects the DSH default. Omit to leave unchanged.'),
   effort: identifier.nullable().describe('Supported reasoning effort ID. null uses the host default.'),
-  team: z.boolean().describe('Allow optional use of Agent Teams.'),
+  team: z.boolean().describe('Allow the Agent Teams task board. Turning this off still permits direct delegation.'),
+  maxSubagents: z.number().int().nonnegative().nullable().describe(subagentLimitDescription),
   language: short,
   minStories: count.describe('Target minimum stories, no more than maxStories.'),
   maxStories: count.describe('Upper limit on stories per issue.'),

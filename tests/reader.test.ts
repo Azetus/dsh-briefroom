@@ -3,6 +3,7 @@ import test from 'node:test'
 import { issues } from './fixtures.ts'
 import { expand, latestPlace, listStories, resume, toggle } from '../src/client/reader.ts'
 import * as reader from '../src/client/reader.ts'
+import { resolveSettings } from '../src/settings.ts'
 
 const allStories=listStories(issues)
 const lookup=(id:string)=>reader.lookup(id,allStories)
@@ -12,6 +13,16 @@ const move=(state:reader.Reader,place:reader.Place,action?:'jump'|'next'|'resume
 const step=(state:reader.Reader,delta:1|-1)=>reader.step(state,delta,issues)
 
 const [morning, evening] = issues
+
+test('采编进度使用本期上限，超额仍按实显示，无法可靠计数时省略人数', () => {
+  const configuration=(maxSubagents:number|null)=>({version:1,fields:resolveSettings({maxSubagents})})
+  const job={configuration:configuration(2),memberCount:3,pageCount:15}
+  assert.equal(reader.editionProgress(job),' · 已创建 3 名子智能体（上限 2 名） · 已读取 15 个网页')
+  assert.match(reader.editionProgress({...job,configuration:configuration(0)}),/上限 0 名/)
+  assert.equal(reader.editionProgress({...job,configuration:configuration(null)}),' · 已创建 3 名子智能体 · 已读取 15 个网页')
+  assert.equal(reader.editionProgress({...job,memberCountUncertain:true}),' · 已读取 15 个网页')
+  assert.equal(reader.editionProgress({configuration:configuration(2)}),'')
+})
 
 test('报道 ID 唯一，跨期进展可定位前情，并有受限来源和更正', () => {
   assert.ok(issues.length >= 2)

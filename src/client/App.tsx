@@ -19,7 +19,7 @@ import { Tracker } from './Tracker.tsx'
 import { Citation } from './Citation.tsx'
 import type { Issue, Story } from './issues.ts'
 import {
-  compose, expand, hasStory, hasUpstream, latestPlace, listStories, lookup, move, publishedKey, questionLimit, questionMemory,
+  compose, editionProgress, expand, hasStory, hasUpstream, latestPlace, listStories, lookup, move, publishedKey, questionLimit, questionMemory,
   issueLabels, restore, resume, selectionLimit, step, toggle, webLink,
 } from './reader.ts'
 import type { Entries, Place, Reader } from './reader.ts'
@@ -205,7 +205,7 @@ function FirstIssue({onGenerate,onCancel,onOpen,snapshot,error,hidden,configure}
     <main className="br-welcome">
       <div className="br-welcome-icon">{running?<LoaderCircle className="br-spinner" size={29}/>:<Newspaper size={29}/>}</div>
       <h1>{running?t('reader.starting'):t('reader.welcome')}</h1>
-      <p role="status">{running && edition ? statusLabel(t,edition,true) + (edition.pageCount?' · '+t('reader.pages',{count:edition.pageCount}):'')
+      <p role="status">{running && edition ? statusLabel(t,edition,true) + editionProgress(edition,t)
         : t('reader.intro')}</p>
       {(editing.error || error || edition?.error) && <p role="alert">{diagnostic(editing.error || error || edition?.error || '',t,message)}</p>}
       <div>
@@ -431,8 +431,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
           {edition.configuration.slotName && ' · '+edition.configuration.slotName}
           {active(edition) && edition.environment && <>
             {' · '+edition.environment.model+(edition.environment.effort ? ' / '+edition.environment.effort : '')}
-            {edition.memberCount ? ' · '+t('reader.team',{count:edition.memberCount}) : null}
-            {edition.pageCount ? ' · '+t('reader.pages',{count:edition.pageCount}) : null}
+            {editionProgress(edition,t)}
             {edition.environment.notice && <small>{message(edition.environment.notice)}</small>}
           </>}
           {edition.error && ' · ' + message(edition.error)}</span>

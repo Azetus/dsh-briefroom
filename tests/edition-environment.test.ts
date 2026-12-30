@@ -66,6 +66,19 @@ test('采编提前验证模型，仅设置根会话及其任务板，保留原�
   assert.equal(f.log.at(-1),'off')
 })
 
+test('0 人关闭本期任务板且不误报服务缺失，下一期仍可按原设置启用',async()=>{
+  const f=fixture()
+  f.state.enabled=true
+  f.missing.add('subagents')
+  assert.deepEqual(await f.prepare({maxSubagents:0}),{...defaults.model,effort:'high',delegate:false,board:false})
+  assert.equal(f.state.enabled,false)
+  assert.equal(f.log.at(-1),'off')
+  f.missing.clear()
+  for(const maxSubagents of [null,8]) {
+    assert.deepEqual(await f.prepare({maxSubagents}),{...defaults.model,effort:'high',delegate:true,board:true})
+  }
+})
+
 test('跟随 DSH 时使用全局档位，显式指定模型时空档位表示模型自身默认',async()=>{
   const {prepare,current,selected,missing}=fixture()
   await prepare({model:null,effort:null})

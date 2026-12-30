@@ -195,6 +195,31 @@ test('编辑时间时可合并原生暂停与星期调整，时间冲突仍需�
   assert.deepEqual(result.slots,[{...latest.slots[0],time:'08:00'}])
 })
 
+test('每期子智能体人数在草稿中区分清空、单人采编、不限制和恢复继承', () => {
+  const evening=slot('晚报')
+  const doc=document(evening)
+  const effective=()=>resolveSettings(doc.global,evening.overrides).maxSubagents
+  assert.equal(effective(),4)
+  for (const maxSubagents of [NaN,-1,1.5,Number.MAX_SAFE_INTEGER+1]) {
+    doc.global={maxSubagents}
+    assert.match(validateDraft(doc) ?? '',/整数/)
+    doc.global={}
+    evening.overrides={maxSubagents}
+    assert.match(validateDraft(doc) ?? '',/晚报.*整数/)
+  }
+  doc.global={maxSubagents:0,team:true}
+  for (const maxSubagents of [0,2,12,null]) {
+    evening.overrides={maxSubagents}
+    assert.equal(validateDraft(doc),undefined)
+    assert.equal(effective(),maxSubagents)
+    assert.equal(settingSource('maxSubagents',doc,evening),'时段')
+  }
+  delete evening.overrides.maxSubagents
+  assert.equal(effective(),0)
+  assert.equal(settingSource('maxSubagents',doc,evening),'全局')
+  assert.equal(resolveSettings(doc.global).team,true)
+})
+
 test('全局和每个时段按实际继承值验证篇幅与语言，提示出错的时段', () => {
   const doc = document(slot('晨报'),slot('晚报',{overrides:{maxStories:4}}))
   doc.global = {minStories:4,maxStories:5}

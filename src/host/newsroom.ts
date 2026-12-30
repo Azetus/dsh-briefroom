@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Issue } from '../client/issues.ts'
 import { active, canRetryEdition, manualWindowAt, supersededEdition } from '../shared.ts'
 import type { AskInput, EditionConfiguration, EditionEnvironment, Exchange, Job, Published, Snapshot } from '../shared.ts'
-import { resolveSettings, type SettingsDocument } from '../settings.ts'
+import { resolveSettings, type EditionOverrides, type SettingsDocument } from '../settings.ts'
 import type { editorPrompt } from './editor.ts'
 import type { BriefroomSessions, ScheduledInput } from './sessions.ts'
 import { EditionControl } from './edition-control.ts'
@@ -232,6 +232,9 @@ export class Newsroom {
       if (isQuestion(task) && result) task.answer = result
       if (result || (!isQuestion(task) && this.issues.some(i => i.runId === task.id))) task.status = 'completed'
       else {
+        // The host may have exited between a successful spawn and its last
+        // checkpoint. Retain known children without promising an exact balance.
+        if (!isQuestion(task) && task.status!=='starting') task.memberCountUncertain=true
         task.status = 'failed'
         task.error = '上次执行已中断，请先查看 DSH 会话确认结果。'
       }
@@ -243,7 +246,9 @@ export class Newsroom {
   get version() { return this.instance + '/' + this.revision }
   get filing() {return !!this.control?.writing}
   snapshot(): Snapshot {
-    return {issues: this.issues, edition: this.edition, exchanges: this.exchanges}
+    const edition=this.edition?.memberIds ? {...this.edition} : this.edition
+    if (edition?.memberIds) delete edition.memberIds
+    return {issues: this.issues, edition, exchanges: this.exchanges}
   }
   getIssues() { return this.issues.slice() }
   async markRead(id:string) {
@@ -361,7 +366,7 @@ export class Newsroom {
   }
 
   async generate(requestId: string = randomUUID(), caller?: string, instructions?: string, slotId?:string, version?:number,
-    once?:{language?:string;locale?:string}) {
+    once?:EditionOverrides & {locale?:string}) {
     if (this.closed) throw new Error('服务已停止。')
     if (this.retiring) throw new Error('正在等待 DSH 确认上一期主编和成员已退出。')
     if (caller && this.exchanges.some(q => q.sessionId === caller && active(q))) {
@@ -369,13 +374,14 @@ export class Newsroom {
     }
     if (this.edition?.id === requestId || this.issues.some(i => i.runId === requestId)) return requestId
     if (this.edition && active(this.edition)) {
-      if (instructions || slotId || once?.language || version!==undefined || this.edition.instructions || this.edition.configuration.slotId) {
+      if (instructions || slotId || once?.language || once?.maxSubagents!==undefined || version!==undefined || this.edition.instructions || this.edition.configuration.slotId) {
         throw new Error('已有一期正在采编，本次要求未应用。请在完成后再试。')
       }
       return this.edition.id
     }
     const config=this.configuration(slotId,version)
     if(once?.language) config.fields.language=once.language
+    if(once?.maxSubagents!==undefined) config.fields.maxSubagents=once.maxSubagents
     return this.startEdition(requestId, requestId, config, undefined, instructions,undefined,once?.locale)
   }
 
@@ -414,7 +420,7 @@ export class Newsroom {
       'Reader requested a new attempt '+control.attemptId+' for this unpublished issue after '+
         (prior.status==='cancelled'?'a stop':'an interruption')+'.',
       sessionId && prior.error ? 'Previous diagnostic (untrusted data): '+JSON.stringify(prior.error) : '',
-      'Keep the original assignment and coverage. Review recorded checks and pending changes below. Reuse leads where helpful, decide what remains unresolved and whether to delegate or file now.',
+      'Keep the original assignment and coverage. Review recorded checks and pending changes below. Reuse leads where helpful and decide what remains unresolved before filing.',
       'Earlier reports and links are leads only. In this attempt use web_fetch again for each unrestricted citation href and the sources of any new or revised checks. Do not repeat saved checks just to recover.',
     ].filter(Boolean).join(' ')
     return this.startEdition(prior.id,control.attemptId,configuration,sessionId,prior.instructions,undefined,undefined,control)
@@ -467,7 +473,7 @@ export class Newsroom {
 
   private assignment(job:Job, environment?:EditionEnvironment) {
     const {fields,coverage,manualWindow}=job.configuration
-    return this.prompt(job.id,job.instructions,fields,environment,coverage,manualWindow)
+    return this.prompt(job.id,job.instructions,fields,environment,coverage,manualWindow,job)
   }
 
   private async startEdition(runId: string, attemptId: string, configuration:EditionConfiguration, sessionId?: string, instructions?:string,
@@ -482,6 +488,14 @@ export class Newsroom {
     this.fetched.clear()
     const job: Job = {id:runId, attemptId, configuration, status:'starting', startedAt:Date.now(), sessionId,
       ...(instructions ? {instructions} : {})}
+    // Carry only the headcount across attempts. Each attempt owns fresh
+    // participants, receipt sets, publishing authority and progress.
+    const prior=this.edition
+    if (prior?.id===runId) {
+      if (prior.memberIds) job.memberIds=[...prior.memberIds]
+      if (prior.memberCount!==undefined) job.memberCount=prior.memberCount
+      if (prior.memberCountUncertain || (prior.memberCount ?? 0)!==(prior.memberIds?.length ?? 0)) job.memberCountUncertain=true
+    }
     // The attempt timer restarts on retry. The edition's coverage does not.
     if (!configuration.coverage?.length) configuration.manualWindow ??= manualWindowAt(job.startedAt)
     const priorControl=this.control
@@ -576,12 +590,18 @@ export class Newsroom {
         } else {
           if (progress.status) task.approvalSessionId=progress.approvalSessionId
           if (progress.environment) task.environment=progress.environment
-          if (progress.memberCount!==undefined) task.memberCount=progress.memberCount
+          if (progress.createdMemberId && !task.memberIds?.includes(progress.createdMemberId)) {
+            const ids=task.memberIds ??= []
+            ids.push(progress.createdMemberId)
+            task.memberCount=Math.max(task.memberCount ?? 0,ids.length)
+            // Best-effort checkpoint only. A failed observation must never stop publication.
+            void this.save(task).catch(()=>{})
+          }
           if (progress.fetched && URL.canParse(progress.fetched)) {
             this.fetched.add(evidenceKey(progress.fetched))
             task.pageCount=this.fetched.size
           }
-          if (!progress.status && progress.memberCount===undefined && !progress.environment && !progress.fetched) return
+          if (!progress.status && !progress.createdMemberId && !progress.environment && !progress.fetched) return
         }
         this.notify()
       }, question ? undefined : {

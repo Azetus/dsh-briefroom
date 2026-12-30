@@ -136,14 +136,16 @@ export async function prepareEdition(
   // sessionController.selectModel would also persist this selection as the
   // default for unrelated sessions. Only record it on this editor.
   agent.model.select(selection)
-  const unavailable = delegationLimit(host, agent)
-  const board = await configureTeam(host, agent, !unavailable && fields.team, signal)
+  const solo = fields.maxSubagents === 0
+  const unavailable = solo ? undefined : delegationLimit(host, agent)
+  const delegate = !solo && !unavailable
+  const board = await configureTeam(host, agent, delegate && fields.team, signal)
   signal.throwIfAborted()
   const notice = unavailable ? unavailable + '，本期由主编独立采编。'
-    : fields.team && !board ? '团队任务板不可用，本期仍可委派子代理。' : undefined
+    : delegate && fields.team && !board ? '团队任务板不可用，本期仍可委派子代理。' : undefined
   return {
     provider: selection.provider, model: selection.model,
     ...(selection.reasoningEffort ? { effort: selection.reasoningEffort } : {}),
-    delegate: !unavailable, board, ...(notice ? { notice } : {}),
+    delegate, board, ...(notice ? { notice } : {}),
   }
 }

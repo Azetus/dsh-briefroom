@@ -43,6 +43,9 @@ export interface Job extends TaskState {
   environment?: EditionEnvironment
   approvalSessionId?: string
   memberCount?: number
+  /** Distinct children created in this issue, across retries. Never grants tool access. */
+  memberIds?: string[]
+  memberCountUncertain?: boolean
   pageCount?: number
 }
 export interface Exchange extends TaskState, AskInput {

@@ -7,6 +7,8 @@
   "messages.approval.model": "モデル",
   "messages.approval.effort": "推論レベル",
   "messages.approval.team": "チーム連携",
+  "messages.approval.maxSubagents": "1 号あたりのサブエージェント数の上限",
+  "messages.approval.unlimited": "制限なし",
   "messages.approval.language": "配信言語",
   "messages.approval.minStories": "最小記事数",
   "messages.approval.maxStories": "最大記事数",

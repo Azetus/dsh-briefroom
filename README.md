@@ -76,8 +76,10 @@ DSH can choose from four additional skills there for public research, event time
 The interface follows DSH’s language. Use the gear to set the briefing language, model, and writing style. You can also ask DSH in a chat with plugin access.
 
 - “Draft a Briefroom schedule for 8 am on weekdays, Shanghai time. Cover AI and games.”
-- “Generate one briefing in Japanese. Avoid game spoilers.”
+- “Generate one briefing in Japanese. Use at most two subagents this time and avoid game spoilers.”
 - “Follow the next stable DSH release. Report it once the release notes are public.”
+
+By default, Briefroom asks the editor to create at most **4 subagents per edition**. You can change or remove the limit globally, for a schedule, or for one edition. Choose **0** for a solo editor. Each subagent counts once across retries, even if it finishes or resumes work. The editor may exceed the requested total. DSH enforces its own concurrency limit.
 
 Under **Schedule**, select **Enable schedule** beside a saved draft. Keep DSH running even if you close the panel. Each edition includes checks for events you follow.
 

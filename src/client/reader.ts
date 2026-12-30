@@ -1,6 +1,6 @@
 import { defaultT, type Translate } from './dictionaries.ts'
 import type { Issue, Story } from './issues.ts'
-import type { AskInput, Exchange } from '../shared.ts'
+import type { AskInput, Exchange, Job } from '../shared.ts'
 import type { EvidenceClaim, EvidenceNote } from '../sources.ts'
 
 export type View = 'story' | 'overview' | 'finish' | 'saved'
@@ -9,6 +9,17 @@ export type Place = { issueId: string; index: number; view: View }
 // overview can bring in earlier headlines without inventing user messages.
 export type Turn = { kind: 'story' | 'next' | 'more' | 'finish'; index: number }
 type ReadingLine = string | { kind: 'note' | 'correction'; text: string }
+
+export function editionProgress(edition:Pick<Job,'configuration'|'memberCount'|'memberCountUncertain'|'pageCount'>,t:Translate=defaultT) {
+  const {memberCount:count,memberCountUncertain,pageCount}=edition
+  const limit=edition.configuration.fields.maxSubagents
+  const details=[]
+  if(count && !memberCountUncertain) {
+    details.push(limit==null ? t('reader.team',{count}) : t('reader.teamLimit',{count,limit}))
+  }
+  if(pageCount) details.push(t('reader.pages',{count:pageCount}))
+  return details.length ? ' · '+details.join(' · ') : ''
+}
 
 // Animation and rendering use the same sequence. Omitted copy consumes no turn or delay.
 export function readingLines(issue: Issue, turn: Turn, t: Translate = defaultT): ReadingLine[] {

@@ -7,6 +7,8 @@
   "messages.approval.model": "Модель",
   "messages.approval.effort": "Глубина рассуждения",
   "messages.approval.team": "Команды агентов",
+  "messages.approval.maxSubagents": "Лимит субагентов на выпуск",
+  "messages.approval.unlimited": "Без ограничений",
   "messages.approval.language": "Язык выпуска",
   "messages.approval.minStories": "Минимум новостей",
   "messages.approval.maxStories": "Максимум новостей",

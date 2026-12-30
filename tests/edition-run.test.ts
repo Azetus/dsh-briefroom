@@ -190,6 +190,28 @@ test('来源观察失败或缺少采集锚点仍保留原有引用校验和进�
   assert.deepEqual(f.receipts(),['https://source.test/story','https://legacy.test/'])
 })
 
+test('只从本期参与者的创建记录计人，启动失败、再次唤醒、无关会话和旧事件不算新建',async()=>{
+  const f=fixture()
+  await f.run(()=>{
+    f.begin(f.root)
+    f.finish(f.start('failed'),'one','failed')
+    const child=f.start()
+    f.emit(f.root,'subagent/catalog',{childId:child.id})
+    const sibling=f.start('second')
+    f.emit(f.root,'subagent/catalog',{childId:sibling.id})
+    f.emit(f.start('foreign'),'subagent/catalog',{childId:'outside'})
+    f.bus.emit('session/event',f.root.session,{seq:-1,type:'subagent/catalog',data:{childId:'old'}})
+    const nested=f.start('nested','sub',child.id)
+    f.emit(child,'subagent/catalog',{childId:nested.id})
+    f.finish(nested,'sub')
+    f.finish(child)
+    f.finish(sibling)
+    f.finish(f.start('writer','again'),'again')
+    f.end(f.root)
+  })
+  assert.deepEqual(f.messages.flatMap(p=>p.createdMemberId?[p.createdMemberId]:[]),['writer','second','nested'])
+})
+
 test('只有成员完成通知也能唤醒主编交稿，两个会话相同调用号的取页分别归属',async()=>{
   const f=fixture()
   const {root}=f
@@ -197,6 +219,7 @@ test('只有成员完成通知也能唤醒主编交稿，两个会话相同调�
   await f.run(()=>{
     f.begin(root)
     const child=f.start()
+    f.emit(root,'subagent/catalog',{childId:child.id})
     f.fetch(root)
     f.fetch(child)
     f.result(root,'https://a.test/')
@@ -215,7 +238,7 @@ test('只有成员完成通知也能唤醒主编交稿，两个会话相同调�
   assert.equal(joins,2)
   assert.equal(f.submitted.length,1)
   assert.equal(f.messages[0].status,'running')
-  assert.ok(f.messages.some(p=>p.tool==='subagent' && p.memberCount===1))
+  assert.ok(f.messages.some(p=>p.tool==='subagent' && p.createdMemberId==='writer'))
   assert.deepEqual(f.receipts(),['https://a.test/','https://b.test/'])
   assert.equal(f.messages.filter(p=>p.tool==='briefroom_publish').length,1)
   assert.deepEqual(f.bus.eventNames(),[])

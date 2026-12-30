@@ -23,10 +23,15 @@ const job = taskState.extend({
   attemptId: str.min(1),
   instructions: str.optional(),
   configuration:z.object({
-    version,slotId:str.optional(),slotName:str.optional(),fields:settingsFieldsSchema.required(),coverage,
+    version,slotId:str.optional(),slotName:str.optional(),
+    // A pre-limit job had no additional restriction. New settings resolve to 4.
+    fields:settingsFieldsSchema.required().extend({
+      maxSubagents:settingsFieldsSchema.shape.maxSubagents.unwrap().default(null),
+    }),coverage,
     manualWindow:z.object({through:z.iso.datetime(),timeZone:str.min(1)}).optional(),
   }),
   environment:environment.optional(),
+  memberIds:z.array(str.min(1)).optional(),memberCountUncertain:z.boolean().optional(),
   memberCount:z.number().int().nonnegative().optional(),pageCount:z.number().int().nonnegative().optional(),
 })
 const strings = z.array(str)

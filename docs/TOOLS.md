@@ -81,10 +81,17 @@ type PublishedSource = EvidenceNote & {
 **参数**
 
 ```ts
-type GenerateInput = { instructions?: string; language?: string; slotId?: string }
+type GenerateInput = {
+  instructions?: string
+  language?: string
+  slotId?: string
+  maxSubagents?: number | null
+}
 ```
 
 `instructions` 是仅本期使用的编辑要求，最多 4000 字符，空白忽略。`language` 是仅本期使用的输出语言，1–40 字符。`slotId` 是设置工具返回的时段 ID，1–128 字符，省略使用全局设置。本次调用不修改持久偏好。子代理、当前主编和正在处理追问的会话不能借此再发起一期。
+
+`maxSubagents` 仅覆盖本期累计新建的子智能体人数，可与以上参数同时使用。省略时沿用指定时段或全局设置。传入非负安全整数，`0` 表示独立采编，显式 `null` 取消本期人数要求。重试沿用本期设置及已知人数。计数规则见 [采编设置](#briefroom_settings)。
 
 **回执**
 
@@ -92,7 +99,7 @@ type GenerateInput = { instructions?: string; language?: string; slotId?: string
 type GenerateResult = { status: 'requested'; runId: string }
 ```
 
-`runId` 指已受理的采编任务。已有普通采编且两次请求符合复用条件时返回进行中的 ID。存在不兼容的单期要求、时段或尚未退出的前次任务时可拒绝请求。出版须另看交稿结果。
+`runId` 指已受理的采编任务。已有普通采编且两次请求符合复用条件时返回进行中的 ID。已有另一刊在采编时，显式指定人数（含 `0` 和 `null`）的请求会被拒绝。其他不兼容的单期要求、时段或尚未退出的前次任务也可导致拒绝。出版须另看交稿结果。
 
 ## `briefroom_search`
 
@@ -194,6 +201,7 @@ type SettingsFields = {
   model: ModelRef | null
   effort: string | null
   team: boolean
+  maxSubagents: number | null
   language: string
   minStories: number
   maxStories: number
@@ -229,7 +237,9 @@ type SettingsInput = {
 
 - 写操作须传最新设置 `version` 和 `quote`，除创建外须传 `target`。全局只接受查询、更新和重置。`delete`、`enable`、`run`、`resume`、`unlink` 和修改已绑定时段的 `slot` 会请求额外审批。
 - `name` 最多 120 字符。`time` 为 `HH:mm`，`timeZone` 为 `UTC` 或 IANA 地区时区。`days` 是 1–7 的非重复整数列表，周一为 1，至少选一天。
-- `model` 指提供方与模型 ID，`effort` 指思考档位，显式 `null` 使用宿主或模型默认值。`team` 控制团队协作，`language` 为简报语言，`auto` 跟随 DSH。篇幅上下限均为 1–20 的整数，继承后最小值不能超过最大值。
+- `model` 指提供方与模型 ID，`effort` 指思考档位，显式 `null` 使用宿主或模型默认值。`team` 允许使用团队任务板，关闭后仍可普通委派。`language` 为简报语言，`auto` 跟随 DSH。篇幅上下限均为 1–20 的整数，继承后最小值不能超过最大值。
+- `maxSubagents` 为非负安全整数或 `null`，默认 4。正数要求每期累计最多创建相应人数。`0` 要求主编独立采编并关闭本期任务板，保留已存的 `team`。`null` 明确取消人数要求。`update` 省略此字段保持原值，`reset` 移除该层覆盖。
+- 各层普通和团队委派按新建成员 ID 合并计数，主编、任务卡、消息和失败的创建均不计。成员结束不返还名额，复用不重复计数。重试时正数名额用尽仍可联系已有成员。人数要求仅通过提示词传达，超额不会阻断委派或交稿。DSH 的并发和权限限制照常生效。
 - 地域和题材各至多 24 个不重复的短名称，每项最多 40 字符。`scope` 区分优先考虑与严格限定。`instructions` 与自定义文风 `text` 各至多 4000 字符，保留用户原文。内置文风只传预设名。
 
 **回执**

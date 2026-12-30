@@ -44,7 +44,7 @@ async function fixture(store=persistence(),retirement?:Promise<void>){
       requests.push(session)
       if (refused) throw new Error('当前模型不可用')
       if (edition?.control && retirement) edition.control.retirement=retirement
-      const environment={provider:'ds',model:'flash',delegate:false,board:false}
+      const environment={provider:'ds',model:'flash',delegate:true,board:false}
       progress({environment})
       for(const s of issues[0].stories[0].sources)progress({fetched:s.href})
       edition?.incoming?.ready({environment,prompt:edition.render(environment)})
@@ -176,13 +176,18 @@ test('无效模型拒绝首步，重试保留运行号与覆盖窗口，换用�
   await f.close()
 })
 
-test('同目的离线补报仅生成一次，保留双方任务、时间范围与后续阅读关联',async()=>{
+test('生效人数相同的离线补报共用一个上限，保留双方任务、时间范围与后续阅读关联',async()=>{
   const f=await fixture()
+  const {version,slots}=f.settings.read()
+  slots[1].overrides.maxSubagents=2
+  await f.settings.update({version,global:{maxSubagents:2},slots})
   const a={...delivery('a',130),manual:false}, b={...delivery('b',70),manual:false}
   const [one,two]=await Promise.all([f.accept(a),f.accept(b)])
   assert(one)
   assert.equal(two,undefined)
   assert.equal(f.requests.length,1)
+  assert.equal(f.room.snapshot().edition!.configuration.fields.maxSubagents,2)
+  assert.equal(one.prompt.match(/Create at most 2 subagents in total/g)?.length,1)
   const id=await f.publish()
   await f.idle()
   const {coverage}=f.room.getIssues()[0]
@@ -194,6 +199,48 @@ test('同目的离线补报仅生成一次，保留双方任务、时间范围�
   assert.equal(f.queue.summary().b.runId,id)
   await f.room.markRead(id)
   assert(f.queue.summary().a.read && f.queue.summary().b.read)
+  await f.close()
+})
+
+test('仅人数要求不同的离线补报分开出刊，主编独立采编与不限制各自生效',async()=>{
+  const f=await fixture()
+  const {version,slots}=f.settings.read()
+  slots[1].overrides.maxSubagents=null
+  await f.settings.update({version,global:{maxSubagents:0},slots})
+  const first=f.accept({...delivery('a',130),manual:false})
+  const second=f.accept({...delivery('b',70),manual:false})
+  assert.match((await first)!.prompt,/Do not create or delegate work to subagents/)
+  assert.equal(f.room.snapshot().edition!.configuration.fields.maxSubagents,0)
+  assert.equal(f.queue.summary().b.status,'queued')
+  const id=await f.publish()
+  const followUp=await second
+  assert(followUp)
+  assert.match(followUp.prompt,/Use local subagents/)
+  assert.doesNotMatch(followUp.prompt,/Create at most/)
+  assert.equal(f.room.snapshot().edition!.configuration.fields.maxSubagents,null)
+  assert.notEqual(await f.publish(),id)
+  await f.idle()
+  assert.deepEqual(f.room.getIssues().map(i=>i.coverage?.length),[1,1])
+  await f.close()
+})
+
+test('只调整人数上限不重置定时新闻覆盖窗口，已启动的采编保留原上限',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-28T00:00:00Z')})
+  const f=await fixture()
+  const first={...delivery('a'),manual:false}
+  assert(await f.accept(first))
+  await f.settings.update({version:f.settings.version,global:{maxSubagents:2}})
+  assert.equal(f.room.snapshot().edition!.configuration.fields.maxSubagents,4)
+  await f.publish()
+  await f.idle()
+  t.mock.timers.tick(6*3_600_000)
+  const next={...delivery('a'),manual:false}
+  const result=await f.accept(next)
+  assert(result)
+  assert.equal(f.room.snapshot().edition!.configuration.fields.maxSubagents,2)
+  assertWindows(result.prompt,{from:first.scheduledAt,through:next.scheduledAt,timeZone:'Asia/Shanghai'})
+  await f.publish()
+  await f.idle()
   await f.close()
 })
 

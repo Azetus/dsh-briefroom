@@ -7,6 +7,8 @@
   "messages.approval.model": "模型",
   "messages.approval.effort": "思考强度",
   "messages.approval.team": "团队协作",
+  "messages.approval.maxSubagents": "每期子智能体数量上限",
+  "messages.approval.unlimited": "不限制",
   "messages.approval.language": "简报语言",
   "messages.approval.minStories": "最少条数",
   "messages.approval.maxStories": "最多条数",

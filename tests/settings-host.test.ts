@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { SettingsDocument, SettingsSlot } from '../src/settings.ts'
+import { isMaxSubagents, type SettingsDocument, type SettingsSlot } from '../src/settings.ts'
 import { registerSettingsHttp } from '../src/host/http.ts'
 import { SettingsService, openSettings, settingsCatalog } from '../src/host/settings.ts'
 
@@ -55,6 +55,22 @@ test('设置和旧刊使用独立存储，字段缺省时保留另一部分，�
   await reopened.update({version:2, slots:[{...morning, overrides:{}}]})
   assert.deepEqual(reopened.read().global, global)
   assert.deepEqual(reopened.read().slots[0].overrides, {})
+})
+
+test('每期人数可超过原生并发与新闻条数，设置存储和草稿使用相同的有效范围',async()=>{
+  const {settings,domain}=fixture()
+  for (const maxSubagents of [false,true,'2','',-1,0.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1]) {
+    assert.equal(isMaxSubagents(maxSubagents),false)
+    await assert.rejects(settings.update({version:0,global:{maxSubagents}}),{status:400})
+    await assert.rejects(settings.update({version:0,slots:[{...morning,overrides:{maxSubagents}}]}),{status:400})
+  }
+  assert.equal(settings.version,0)
+  for (const maxSubagents of [4,0,null,21,Number.MAX_SAFE_INTEGER]) {
+    assert.equal(isMaxSubagents(maxSubagents),true)
+    const saved=await settings.update({version:settings.version,global:{maxSubagents}})
+    assert.deepEqual(saved.global,{maxSubagents})
+    assert.deepEqual(new SettingsService(domain).read(),saved)
+  }
 })
 
 test('全局与时段拒绝改写内置文风，自定义原文与未启用草稿重启后分别保留', async()=>{

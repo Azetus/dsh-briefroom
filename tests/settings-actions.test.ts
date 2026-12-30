@@ -133,6 +133,38 @@ test('新建时段只创建草稿，按字段修改、清空与恢复继承均�
   assert.equal(service.read().slots[0].overrides.language,'English')
 })
 
+test('人数上限区分单人、不限制和继承，按版本更新且不改变团队偏好',async()=>{
+  const {run,service}=fixture()
+  const read=await run({action:'get'})
+  assert.equal(read.effective?.maxSubagents,4)
+  assert.deepEqual(read.fields,{})
+  const update={action:'update',target:'global',version:0}
+  for(const maxSubagents of ['2',false,-1,2.5,Number.MAX_SAFE_INTEGER+1]){
+    assert.equal((await run({...update,fields:{maxSubagents}})).status,'invalid')
+  }
+  const global=await run({...update,fields:{maxSubagents:12}})
+  assert.equal(global.effective?.maxSubagents,12)
+  const created=await run({action:'create',version:global.version,slot:{name:'晚报',time:'20:00'},fields:{maxSubagents:0}})
+  assert.equal(created.effective?.maxSubagents,0)
+  assert.equal(created.effective?.team,true)
+  const slot={action:'update',target:created.target,version:created.version}
+  const saved=await run({...slot,fields:{maxSubagents:null}})
+  assert.deepEqual(saved.fields,{maxSubagents:null})
+  assert.equal(saved.effective?.maxSubagents,null)
+  const conflict=await run({...slot,fields:{maxSubagents:4}})
+  assert.equal(conflict.status,'conflict')
+  assert.equal(conflict.effective?.maxSubagents,null)
+  const patch=await run({...slot,version:saved.version,fields:{team:false}})
+  assert.equal(patch.effective?.maxSubagents,null)
+  const reset={action:'reset',reset:['maxSubagents']}
+  const inherited=await run({...reset,version:patch.version,target:created.target})
+  assert.deepEqual(inherited.fields,{team:false})
+  assert.equal(inherited.effective?.maxSubagents,12)
+  await run({...reset,version:inherited.version,target:'global'})
+  assert.deepEqual(service.read().global,{})
+  assert.equal((await run({action:'get',target:created.target})).effective?.maxSubagents,4)
+})
+
 test('同名时段补问，选定 id 后只改目标，删除只允许草稿', async () => {
   const {run,service} = fixture([morning,{...morning,id:'b',time:'09:00',overrides:{topics:['财经']}}])
   const result = await run({action:'update',version:0,target:'晨报',slot:{time:'07:30'}})

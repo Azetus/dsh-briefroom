@@ -186,6 +186,18 @@ test('单期要求只传给该次采编，生成工具不接收长期设置', as
   ])
 })
 
+test('单期人数随时段、语言和编辑要求一起传入，非法上限不发起采编',async()=>{
+  const {call,requests}=setup()
+  for(const maxSubagents of [0,null,8,Number.MAX_SAFE_INTEGER]){
+    await call('generate',{instructions:'电影',slotId:'night',language:'ja',maxSubagents},'reader')
+    assert.deepEqual(requests.at(-1),[undefined,'reader','电影','night',undefined,{language:'ja',maxSubagents}])
+  }
+  for(const maxSubagents of [undefined,-1,1.25,'2',false,[],Number.MAX_SAFE_INTEGER+1]){
+    await assert.rejects(call('generate',{maxSubagents},'reader'),/maxSubagents/)
+  }
+  assert.equal(requests.length,4)
+})
+
 test('普通会话仅委托采编，不能冒充编辑交稿，编辑也不能递归开新任务', async () => {
   const { issues, call } = setup()
   const prompt=editorPrompt('run-1')
@@ -389,6 +401,25 @@ test('只提示本次可用的协作能力，单人和直接委派不依赖团�
     assert.equal(prompt.includes('team_task_create'),env.board)
     if(!env.delegate) assert.doesNotMatch(prompt,/wait_agent|send_message/)
   }
+})
+
+test('累计人数覆盖所有层级，恢复只给剩余额度，已用尽和信息不全时不重发完整名额',()=>{
+  const env={provider:'ds',model:'flash',board:true,delegate:true}
+  const render=(maxSubagents:number|null,memberCount=0,memberCountUncertain=false)=>
+    editorPrompt('run',undefined,{...defaults,maxSubagents},env,undefined,undefined,{memberCount,memberCountUncertain})
+  assert.match(render(defaults.maxSubagents),/at most 4 subagents in total across all delegation levels.*Finished contributors still count/)
+  assert.match(render(1),/at most 1 subagent in total/)
+  assert.match(render(4,3),/Already created 3.*at most 1 additional subagent\./)
+  for (const count of [4,5]) {
+    assert.match(render(4,count),/Do not create any more subagents.*existing contributors/)
+    assert.doesNotMatch(render(4,count),/team_task_create|additional subagent/)
+  }
+  assert.match(render(4,1,true),/counts are incomplete \(1 confirmed\)/)
+  assert.doesNotMatch(render(4,1,true),/additional subagent/)
+  assert.match(render(null),/team_task_create/)
+  assert.doesNotMatch(render(null),/in total across|additional subagent/)
+  assert.match(render(0),/Work solo.*Do not create or delegate/)
+  assert.doesNotMatch(render(0),/team_task_create|Use local subagents/)
 })
 
 test('不传播带令牌或签名的引用，普通文章参数和锚点保持原样',async()=>{

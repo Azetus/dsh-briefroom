@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SettingsDocument } from '../src/settings.ts'
+import { messageDictionaries } from '../src/messages.ts'
 import { SettingsService } from '../src/host/settings.ts'
 import { registerSettingsTool } from '../src/host/settings-tool.ts'
 
@@ -11,7 +12,10 @@ const get={action:'get'}
 type Gate={kind:string;reason?:string;displayReason?:Record<string,string>}
 type Tool={
   name:string
-  parameters:{required:string[];additionalProperties:boolean}
+  parameters:{required:string[];additionalProperties:boolean;properties:{fields:{properties:{
+    maxSubagents:{anyOf:{type:string;minimum?:number}[];description:string}
+  }}}}
+  output:{render:(args:unknown,value:unknown)=>{text:string}[]}
   execute:(args:unknown,exec:unknown)=>Promise<{status:string;version:number}>
 }
 
@@ -84,6 +88,42 @@ test('普通会话可查询自身设置并按版本写入，批准只限这次�
   assert.deepEqual(service.read().global,{team:false})
   await assert.rejects(request.execute())
   await assert.rejects(call().execute())
+})
+
+test('人数审批与工具回执明确区分不限制、跟随 DSH 和移除覆盖',async()=>{
+  const {claim,call,result,tool}=fixture('zh')
+  const schema=tool.parameters.properties.fields.properties.maxSubagents
+  assert.ok(schema.anyOf.some(v=>v.type==='null'))
+  assert.ok(schema.anyOf.some(v=>v.type==='integer' && v.minimum===0))
+  assert.match(schema.description,/per edition.*excluding the lead.*default 4.*0.*solo.*null.*reset/i)
+
+  const text='每期不限制子智能体，思考强度跟随 DSH。'
+  claim(undefined,text)
+  result('web_fetch')
+  const args={...edit,quote:text,fields:{maxSubagents:null,effort:null}}
+  const request=call(args)
+  const approval=await request.gate()
+  assert.equal(approval.kind,'ask')
+  for(const [locale,dict] of Object.entries(messageDictionaries)) {
+    const message=approval.displayReason![locale]
+    assert.ok(message.includes(dict['messages.approval.maxSubagents']+' '+dict['messages.approval.unlimited']))
+    assert.ok(message.includes(dict['messages.approval.effort']+' '+dict['messages.approval.inherit']))
+  }
+  const reply=tool.output.render(args,await request.execute())[0].text
+  assert.match(reply,/effective\.maxSubagents \(null\).*per edition.*null.*limit/i)
+  const data=JSON.parse(reply.split('\n').at(-1)!)
+  assert.ok(data.explicitFields.includes('maxSubagents'))
+  assert.equal(data.effective.maxSubagents,null)
+
+  const reset={action:'reset',target:'global',version:1,reset:['maxSubagents'],quote:'恢复默认人数'}
+  claim(undefined,reset.quote)
+  const restore=call(reset)
+  assert.equal((await restore.gate()).kind,'allow')
+  const restored=tool.output.render(reset,await restore.execute())[0].text
+  assert.match(restored,/effective\.maxSubagents \(number\)/)
+  const inherited=JSON.parse(restored.split('\n').at(-1)!)
+  assert.deepEqual(inherited.explicitFields,['effort'])
+  assert.equal(inherited.effective.maxSubagents,4)
 })
 
 test('直接指令不能跨执行者或轮次沿用，拒绝合成消息、非所有者及子代理',async()=>{

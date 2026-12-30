@@ -9,6 +9,8 @@ export interface SettingsFields {
   model: ModelRef | null
   effort: string | null
   team: boolean
+  /** Requested cumulative new contributors per edition. null leaves the choice to DSH. */
+  maxSubagents: number | null
   language: string
   minStories: number
   maxStories: number
@@ -63,10 +65,16 @@ export interface SettingsData {
 
 export const defaults: SettingsFields = {
   model: {provider:'deepseek-official',model:'deepseek-flash'},
-  effort:'high', team:true, language:'auto', minStories:3, maxStories:5,
+  effort:'high', team:true, maxSubagents:4, language:'auto', minStories:3, maxStories:5,
   regions:[], topics:[], scope:'prefer', instructions:'',
   persona:{preset:'concise',text:''},
 }
+
+export function isMaxSubagents(value:unknown):value is number|null {
+  return value===null || (typeof value==='number' && Number.isSafeInteger(value) && value>=0)
+}
+
+export type EditionOverrides = Partial<Pick<SettingsFields, 'language' | 'maxSubagents'>>
 
 // Arrays and model / persona records are atomic options. Empty lists and false
 // deliberately override inherited selections, just as explicit text does.

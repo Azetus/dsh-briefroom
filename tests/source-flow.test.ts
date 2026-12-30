@@ -143,8 +143,12 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo',list
         data:{turn:round,step:1,message:{toolCallId:callId,source:{kind:'tool',callId},isError:false},
           meta:search?{sources:[{url}]}:{url:finalUrl,statusCode:200}}})
     }
+    function catalog(childId:string) {
+      bus.emit('session/event',session,{type:'subagent/catalog',seq:session.seq++,time:clock,data:{childId}})
+    }
     function contributor() {
       const child=create()
+      catalog(child.id)
       let round=0
       return (...requests:{url:string;search?:boolean;finalUrl?:string}[])=>{
         round++
@@ -165,7 +169,7 @@ async function setup(t:TestContext,delegation:'solo'|'member'|'team'='solo',list
       assert.equal(room.snapshot().edition!.status,status,room.snapshot().edition!.error)
       assert.deepEqual(bus.eventNames(),persistent)
     }
-    return {prompt,runId,attempt:job.attemptId,session:session.id,web,memberFetch,contributor,finish,
+    return {prompt,runId,attempt:job.attemptId,session:session.id,web,memberFetch,contributor,catalog,finish,
       publish:(extra:object={})=>call('publish',{runId,stories:[{...story,...extra}]},session.id),
       research:(args:object=lookup,id=session.id,origin='user')=>call('sources',{runId,...args},id,origin),
     }
@@ -488,6 +492,57 @@ test('成员取页成功但仅见标题仍需公开依据，另一成员取到�
   await run.publish({sources:[restricted,citation]})
   await run.finish()
   assert.deepEqual(f.room.getIssues()[0].stories[0].sources.map(s=>s.href),[headline.href,href])
+})
+
+test('原主编和换会话重试累计同一期的创建人数，复用不加人，超额仍可交稿，下期重新计数',async t=>{
+  const f=await setup(t,'team',true)
+  const first=await f.start()
+  const scout=first.contributor()
+  scout({url:href})
+  first.memberFetch()
+  first.memberFetch()
+  await first.finish('failed')
+  const ids=f.storage.jobs.get('editor')!.memberIds!
+  assert.equal(new Set(ids).size,3)
+  assert.equal(f.room.snapshot().edition!.memberCount,3)
+  assert.equal(f.room.snapshot().edition!.memberIds,undefined)
+
+  const resumed=await f.start('retry')
+  assert.equal(resumed.session,first.session)
+  assert.match(resumed.prompt,/Already created 3.*at most 1 additional subagent/)
+  // A repeated catalog entry and a new activation of an existing member
+  // both leave the cumulative count intact. Only fresh evidence is valid.
+  resumed.catalog(ids[0])
+  await assert.rejects(resumed.publish(),/web_fetch/)
+  scout({url:href})
+  assert.equal(f.room.snapshot().edition!.memberCount,3)
+  resumed.memberFetch()
+  await resumed.finish('failed')
+  assert.equal(f.room.snapshot().edition!.memberCount,4)
+
+  f.agents.get(resumed.session)!.session.seq++
+  const replacement=await f.start('retry')
+  assert.notEqual(replacement.session,first.session)
+  assert.equal(replacement.runId,first.runId)
+  assert.match(replacement.prompt,/limit of 4.*reached.*Do not create any more subagents/)
+  await assert.rejects(replacement.publish(),/web_fetch/)
+  replacement.memberFetch()
+  assert.equal(f.room.snapshot().edition!.memberCount,5)
+  await replacement.publish()
+  await replacement.finish()
+  const stored=f.storage.jobs.get('editor')!
+  assert.equal(stored.memberCount,5)
+  assert.equal(new Set(stored.memberIds).size,5)
+  assert.deepEqual(stored.memberIds!.slice(0,3),ids)
+
+  const next=await f.start()
+  assert.notEqual(next.runId,first.runId)
+  assert.match(next.prompt,/Create at most 4 subagents/)
+  assert.doesNotMatch(next.prompt,/Already created|has been reached/)
+  assert.equal(f.room.snapshot().edition!.memberCount ?? 0,0)
+  next.memberFetch()
+  assert.equal(f.room.snapshot().edition!.memberCount,1)
+  await next.finish('failed')
 })
 
 test('重试连点中仅最先通过核对的请求可以占用原主编，后者不能改写准入 ID',async t=>{

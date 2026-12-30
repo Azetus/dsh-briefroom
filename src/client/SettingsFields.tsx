@@ -1,8 +1,8 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Check, ChevronDown, Plus, RotateCcw, X } from 'lucide-react'
-import { presets, resolveSettings } from '../settings.ts'
+import { defaults, isMaxSubagents, presets, resolveSettings } from '../settings.ts'
 import type { ModelRef, Preset, SettingsCatalog, SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
 
 import { useLocale, type Translate } from './i18n.tsx'
@@ -69,6 +69,24 @@ function modelInfo(v:SettingsFields, catalog:SettingsCatalog,t:Translate) {
   return {entry,label,effort}
 }
 
+function SubagentLimit({value,change}:{value:number|null; change:(next:number|null)=>void}) {
+  const {t}=useLocale()
+  const previous=useRef(defaults.maxSubagents)
+  return <div className="brs-line brs-subagents">
+    <input type="number" className="brs-input" min={0} step={1} max={Number.MAX_SAFE_INTEGER} inputMode="numeric"
+      aria-label={t('settings.maxSubagents')} aria-invalid={!isMaxSubagents(value)} disabled={value===null}
+      value={value===null || Number.isNaN(value) ? '' : value}
+      onChange={e=>change(e.currentTarget.valueAsNumber)}/>
+    <label className="brs-line">
+      <input type="checkbox" checked={value===null} onChange={e=>{
+        if (value!==null && isMaxSubagents(value)) previous.current=value
+        change(e.currentTarget.checked ? null : previous.current)
+      }}/>
+      {t('settings.unlimited')}
+    </label>
+  </div>
+}
+
 export function General(props: Props) {
   const {t,locales}=useLocale()
   const {values:v,set,field,restore} = useEditor(props)
@@ -105,7 +123,9 @@ export function General(props: Props) {
       </Select>
       {entry && missingEffort && <small role="status">{t('settings.effortMissing')}</small>}
     </>)}
-    {field('team',t('settings.team'),t('settings.teamHint'),
+    {field('maxSubagents',t('settings.maxSubagents'),t('settings.subagentsHint'),
+      <SubagentLimit value={v.maxSubagents} change={next=>set('maxSubagents',next)}/>)}
+    {field('team',t('settings.team'),t(v.maxSubagents===0?'settings.teamSoloHint':'settings.teamHint'),
       <Switch label={t('settings.team')} checked={v.team} onChange={next=>set('team',next)}/>)}
     <h3>{t('settings.briefing')}</h3>
     {field('language',t('settings.language'),'',<>
@@ -252,7 +272,10 @@ export function Preview({doc,slot,catalog}: Omit<Props,'update'>) {
   const {label,effort}=modelInfo(v,catalog,t)
   const fields:[Key,string,string][]=[
     ['model',t('settings.model'),label],['effort',t('settings.effort'),effort ? effortName(effort,t) : t('settings.default')],
-    ['team',t('settings.team'),v.team?t('settings.allow'):t('settings.off')],['language',t('settings.language'),languageMenu(locales,v.language,t).label],
+    ['maxSubagents',t('settings.maxSubagents'),v.maxSubagents===null?t('settings.unlimited'):
+      isMaxSubagents(v.maxSubagents)?String(v.maxSubagents):t('settings.invalidSubagents')],
+    ['team',t('settings.team'),t(v.maxSubagents===0?'settings.solo':v.team?'settings.allow':'settings.off')],
+    ['language',t('settings.language'),languageMenu(locales,v.language,t).label],
     ['minStories',t('settings.min'),String(v.minStories)],['maxStories',t('settings.maxCount'),String(v.maxStories)],
     ['regions',t('settings.region'),tagList(v.regions,'regions',locale,t)],['topics',t('settings.categories'),tagList(v.topics,'topics',locale,t)],
     ['scope',t('settings.scope'),v.scope==='prefer'?t('settings.prefer'):t('settings.only')],['instructions',t('settings.instructions'),v.instructions||t('settings.none')],

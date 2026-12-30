@@ -13,7 +13,7 @@ export interface SessionProgress {
   approvalSessionId?: string
   interrupted?: string
   environment?: EditionEnvironment
-  memberCount?: number
+  createdMemberId?: string
   answer?: string
   tool?: string
   fetched?: string

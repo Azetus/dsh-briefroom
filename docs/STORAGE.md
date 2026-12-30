@@ -118,6 +118,8 @@ type Job = TaskState & {
   configuration: EditionConfiguration
   environment?: EditionEnvironment
   memberCount?: number
+  memberIds?: string[]
+  memberCountUncertain?: boolean
   pageCount?: number
 }
 type EditionConfiguration = {
@@ -151,7 +153,8 @@ type Exchange = TaskState & {
 
 - `instructions` 是本期要求。`configuration` 保存采编启动时的设置版本、时段身份、名称和生效配置，排除未启用的自定义文风草稿。`coverage` 见第 3 节。`environment` 记录实际模型提供方、模型、思考档位、可否委派、团队看板状态及能力受限提示。
 - 普通手动、套用时段设置的手动采编与会话委托在 `manualWindow` 保存首次启动的 UTC 时间 `through`（ISO 8601）和当时的主机时区 `timeZone`。起点向前推 24 个实际小时。重试会刷新 `startedAt`，沿用本期窗口。该快照仅存于作业配置，不写入正式刊，也不推进定时覆盖。原生任务（含「立即运行」）沿用各自的 `coverage`。
-- `memberCount` 和 `pageCount` 分别记录成员数量、已取页的去重计数。工具名不随作业持久化。符合学习条件的追问在内存中标记是否调用过管理工具，仅在无显式观察时抑制兜底信号，追问结束即丢弃。运行时用于定位审批的 `approvalSessionId` 不在 `Job` 存储定义中。
+- `configuration.fields.maxSubagents` 保存本期生效的累计人数要求，包含单期覆盖。`memberIds` 记录本期已知的新建子智能体 ID，`memberCount` 为累计去重人数，主编不计。重试保留本期已知成员，结束和再次唤醒均不改变人数。若 `memberCountUncertain` 为 `true`，无法据此确定精确余量。成员记录仅用于计数，不恢复旧尝试的取证权限。这些字段不写入正式刊。
+- `pageCount` 记录已取页的去重计数。工具名不随作业持久化。符合学习条件的追问在内存中标记是否调用过管理工具，仅在无显式观察时抑制兜底信号，追问结束即丢弃。运行时用于定位审批的 `approvalSessionId` 不在 `Job` 存储定义中。
 - `issueId` 为当前期次，`storyIds` 为明确选中的报道，`focusId` 为没有显式选择时的焦点报道。`after` 是提问前的阅读轮次数。`origin` 区分手写、修改推荐、直接选择推荐和来源未知。`memoryVersion` 是提问时的个性化偏好版本，决定回答完成后能否写入观察。完整问答在 `exchanges`，兴趣记录只保存关联和简短观察。
 
 ## 2. `briefroom_settings` · 全局设置与时段
@@ -168,6 +171,7 @@ type SettingsFields = {
   model: {provider: string, model: string} | null
   effort: string | null
   team: boolean
+  maxSubagents: number | null
   language: string
   minStories: number
   maxStories: number
@@ -204,6 +208,7 @@ type ScheduleBinding = {
 ```
 
 - 初始 `version` 为 0，`global` 为空对象，`slots` 为空数组。依次应用内置值、全局设置、时段覆盖和单期覆盖。缺省字段沿用上层设置，数组与对象整体覆盖。`model` 或 `effort` 为 `null` 时使用宿主默认值。`team` 表示允许使用团队看板，实际能力见 `EditionEnvironment`。
+- `maxSubagents` 接受非负安全整数或 `null`，默认 4。正数为每期累计新建子智能体的人数上限，`0` 要求主编独立采编，`null` 明确取消插件的人数要求。单期覆盖和本期关闭任务板均不改写持久设置。人数由采编指令传达，实际计数可超出设定值，DSH 独立管理并发。
 - `language` 为出刊语言，`auto` 跟随 DSH。篇幅范围是 1 至 20，最小值不得大于最大值。`regions` 和 `topics` 各最多 24 项，`prefer` 优先覆盖、`only` 限定范围。`instructions` 为编辑要求。自定义文风按原文使用 `persona.text`。内置预设的 `text` 固定为空字符串，说明取自语言字典。仅内置预设可通过 `customText` 保留切回预设后尚未启用的草稿。文风原文和草稿各限 4,000 字符。
 - 最多 20 个时段，`id` 在文档内唯一。`time` 用 `HH:mm`，`timeZone` 为 UTC 或 IANA 时区，`days` 为去重的 1 至 7，周一为 1。没有 `schedule` 表示草稿。
 - `schedule.id` 指向原生任务，`workspaceId` 必须保存原目标工作区 ID。读取原生任务时不能反向补入或改绑这个 ID。`nextAt` 为下次计划时间，`updatedAt` 用于检测原生修改，`lastAt` 为最近一次确认送达时间，`lastOccurrence` 为该次原计划时间。`failure`、`problem` 和 `missing` 表示同步故障类型、说明与任务缺失标志。`deliveryError` 可提示逾期未确认。时段绑定与投递记录分开保存，模型目录和页面的 `deliveries` 汇总按需生成。
@@ -241,7 +246,7 @@ type Coverage = {
 ```
 
 - `taskId` 和 `slotId` 分别指向原生任务与插件时段。`scheduledAt` 是此次原生投递的计划时刻，`sessionId` 和 `messageId` 指向接收会话及消息。`manual` 标识手动运行原生任务。`receivedAt` 为插件接收时刻，`unconfirmed` 标识未经确认的诊断。
-- 兼容的逾期投递可共享 `runId`。`window` 只记初始范围下界。`Coverage` 写入采编配置及正式刊，每项描述时区和实际区间。只有正式刊的 `coverage` 才能推进已经覆盖的上界 `through`。
+- 兼容的逾期投递可共享 `runId` 和本期人数要求，生效的 `maxSubagents` 不同则不合并。单改人数不重置覆盖窗口。`window` 只记初始范围下界。`Coverage` 写入采编配置及正式刊，每项描述时区和实际区间。只有正式刊的 `coverage` 才能推进已经覆盖的上界 `through`。
 - 两处 `scope` 都是对排序后的地域数组、排序后的题材数组、范围模式和编辑要求组成的数组进行 JSON 序列化后求得的 SHA-256 十六进制摘要。覆盖历史按时段与摘要匹配。
 
 ## 4. `briefroom_events` · 事件时间线

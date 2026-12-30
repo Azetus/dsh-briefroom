@@ -7,6 +7,8 @@
   "messages.approval.model": "Model",
   "messages.approval.effort": "Reasoning effort",
   "messages.approval.team": "Agent teams",
+  "messages.approval.maxSubagents": "Subagents per issue",
+  "messages.approval.unlimited": "No limit",
   "messages.approval.language": "Briefing language",
   "messages.approval.minStories": "Minimum stories",
   "messages.approval.maxStories": "Maximum stories",

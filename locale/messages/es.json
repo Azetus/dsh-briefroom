@@ -7,6 +7,8 @@
   "messages.approval.model": "Modelo",
   "messages.approval.effort": "Esfuerzo de razonamiento",
   "messages.approval.team": "Equipos de agentes",
+  "messages.approval.maxSubagents": "Límite de subagentes por edición",
+  "messages.approval.unlimited": "Sin límite",
   "messages.approval.language": "Idioma del boletín",
   "messages.approval.minStories": "Mínimo de noticias",
   "messages.approval.maxStories": "Máximo de noticias",

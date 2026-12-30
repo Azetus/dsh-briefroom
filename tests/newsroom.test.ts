@@ -35,6 +35,14 @@ test('采编必须保存尝试 ID 和配置快照，追问只保留共用状态�
     const state={id:'run',status:'running',startedAt:1}
     const editorial={attemptId:'retry',configuration,instructions:'brief',memberCount:1,pageCount:3}
     assert.deepEqual(job.parse({...state,...editorial}),{...state,...editorial})
+    const {maxSubagents,...oldFields}=configuration.fields
+    assert.equal(maxSubagents,4)
+    const old={...editorial,configuration:{...configuration,fields:oldFields}}
+    assert.deepEqual(job.parse({...state,...old}),{...state,...editorial,configuration:{
+      ...configuration,fields:{...oldFields,maxSubagents:null},
+    }})
+    const interrupted={...state,...editorial,memberIds:['desk'],memberCountUncertain:true}
+    assert.deepEqual(job.parse(interrupted),interrupted)
     const manualWindow={through:'2026-12-29T17:12:53.353Z',timeZone:'Asia/Hong_Kong'}
     const manual={...state,...editorial,configuration:{...configuration,manualWindow}}
     assert.deepEqual(job.parse(manual),manual)
@@ -241,6 +249,9 @@ test('只允许指定采编轮次交稿，来源需要本轮读取，重复发�
   assert.equal(sent.length,1)
   assert.equal(room.settingsRequest(sent[0],'other','改设置'),undefined)
   await assert.rejects(room.generate(undefined,'reader','另一份要求'),/未应用/)
+  for(const maxSubagents of [null,0,3]){
+    await assert.rejects(room.generate(undefined,'reader',undefined,undefined,undefined,{maxSubagents}),/未应用/)
+  }
   const issue = {...issues[0],id,stories:[issues[0].stories[0]]}
   await assert.rejects(room.publish('other',id,issue))
   await assert.rejects(room.publish(sent[0],id,{...issues[0],id}),/web_fetch/)
@@ -530,6 +541,62 @@ test('原生会话在交稿写盘途中被打断，先等写入回执再判定�
   await waitForIdle(room)
   assert.equal(room.snapshot().edition?.status,'completed')
   assert.equal(room.getIssues().length,1)
+  await room.close()
+})
+
+test('单期人数覆盖时段、不改设置，重试保留，另一期按时段或全局重新取值',async()=>{
+  const doc:SettingsDocument={version:0,global:{maxSubagents:4},
+    slots:[{id:'film',time:'19:00',days:[1],timeZone:'Asia/Shanghai',name:'电影',overrides:{maxSubagents:2}}]}
+  const original=structuredClone(doc)
+  const sessions={
+    ensure:async(id?:string)=>id??randomUUID(),recover:async()=>undefined,cancel:()=>false,run:async()=>'',
+  }
+  const room=new Newsroom(storage(),sessions,editorPrompt,()=>doc)
+  const check=async(expected:number|null)=>{
+    await waitForIdle(room)
+    assert.equal(room.snapshot().edition?.configuration.fields.maxSubagents,expected)
+    assert.deepEqual(doc,original)
+  }
+  for (const maxSubagents of [0,null,8]){
+    const id=await room.generate(randomUUID(),'reader',undefined,'film',0,{maxSubagents,language:'ja'})
+    await check(maxSubagents)
+    await room.retry(id)
+    await check(maxSubagents)
+    await room.generate(randomUUID(),undefined,undefined,'film',0)
+    await check(2)
+  }
+  await room.generate()
+  await check(4)
+  await room.close()
+})
+
+test('异常退出保留已确认人数，恢复不假定余额，不向阅读页泄露成员 ID，新一期重新计数',async()=>{
+  const store=storage()
+  await store.jobs.put('editor',{id:'first',attemptId:'first',configuration,status:'running',startedAt:1,
+    memberCount:1,memberIds:['writer']})
+  const prompts:string[]=[]
+  const room=new Newsroom(store,{
+    ensure:async()=>randomUUID(),recover:async()=>undefined,cancel:()=>false,
+    async run(_session,_id,_prompt,progress,edition){
+      prompts.push(edition!.render({provider:'ds',model:'flash',delegate:true,board:true}))
+      progress({createdMemberId:'writer'})
+      progress({createdMemberId:'writer'})
+      return ''
+    },
+  },editorPrompt)
+  await room.load()
+  assert.equal(room.snapshot().edition?.memberCountUncertain,true)
+  assert.equal(room.snapshot().edition?.memberIds,undefined)
+  await room.retry('first')
+  await waitForIdle(room)
+  assert.match(prompts[0],/counts are incomplete \(1 confirmed\)/)
+  assert.equal(room.snapshot().edition?.memberCount,1)
+  assert.deepEqual(store.jobs.get('editor')?.memberIds,['writer'])
+  await room.generate()
+  await waitForIdle(room)
+  assert.doesNotMatch(prompts[1],/counts are incomplete|Already created/)
+  assert.equal(room.snapshot().edition?.memberCountUncertain,undefined)
+  assert.equal(room.snapshot().edition?.memberCount,1)
   await room.close()
 })
 

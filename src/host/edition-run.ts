@@ -12,6 +12,7 @@ interface Session { id:string; seq:number }
 interface Activation { id:string; runId:string; parentSessionId:string; local:boolean }
 type Event =
   | { type:'turn/start'; data:{turn:number} }
+  | { type:'subagent/catalog'; seq?:number; data:{childId:string} }
   | { type:'turn/end'; data:{turn:number;reason:{kind:string;reason?:{kind:string};error?:{message:string}}} }
   | CallEvent
   | ResultEvent
@@ -194,7 +195,7 @@ export async function runEdition(
       members.add(id)
       control?.members.set(id,runId)
       participants.set(id,new Participant(agent,runId))
-      reportActivity({tool:'subagent',memberCount:members.size})
+      reportActivity({tool:'subagent'})
     }),
     host.on('subagent/end',({id,runId})=>{
       if (stop.aborted || id===sessionId || participants.get(id)?.runId!==runId) return
@@ -221,6 +222,15 @@ export async function runEdition(
       if (member.turn===undefined || !data || typeof data!=='object' || ('turn' in data && data.turn!==member.turn)) return
       let fetched:string|undefined
       switch (type) {
+        case 'subagent/catalog': {
+          // The parent's catalog confirms creation. A start can also be a
+          // reactivation, or fail before the first message is admitted.
+          if (event.seq!==undefined && event.seq<(nextCall.get(session.id) ?? 0)) return
+          if (typeof data.childId==='string' && data.childId && data.childId!==sessionId) {
+            reportActivity({tool:'subagent',createdMemberId:data.childId})
+          }
+          return
+        }
         case 'tool/call': {
           const {seq}=event
           if (seq!==undefined && Number.isSafeInteger(seq)) {

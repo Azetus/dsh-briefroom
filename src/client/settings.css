@@ -101,6 +101,11 @@
 .brs .brs-select select { appearance:none; padding-right:31px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .brs .brs-select select:hover { background-color:var(--hover); }
 .brs .brs-select option { color:var(--ink); background-color:var(--bg); }
+.brs .brs-subagents { width:218px; max-width:100%; gap:12px; flex-wrap:wrap; }
+.brs .brs-subagents .brs-input { flex:1 0 74px; }
+.brs .brs-subagents .brs-input:disabled { opacity:.5; }
+.brs .brs-subagents label { gap:6px; color:var(--text); font-size:13px; cursor:pointer; }
+.brs .brs-subagents input[type=checkbox] { margin:0; appearance:auto; accent-color:var(--accent); cursor:pointer; }
 .brs .brs-count .brs-select { width:62px; }
 .brs .brs-count { color:var(--text); font-size:13px; }
 .brs .brs-count .brs-line { gap:3px; }
@@ -173,8 +178,8 @@
   .brs .brs-toolbar button { font-size:12px; padding-inline:9px; }
   .brs .brs-nav button { flex-direction:column; text-align:center; gap:3px; font-size:12px; padding:8px 0; }
   .brs .brs-field { flex-wrap:wrap; gap:10px; padding:16px 0; }
-  .brs .brs-control:has(select) { min-width:100%; }
-  .brs .brs-control .brs-select { width:100%; }
+  .brs .brs-control:has(select,.brs-subagents) { min-width:100%; }
+  .brs .brs-control :is(.brs-select,.brs-subagents) { width:100%; }
   .brs .brs-preview div { align-items:start; }
   .brs .brs-preview small { max-width:90px; text-align:end; }
   .brs .brs-slot { padding:14px; }

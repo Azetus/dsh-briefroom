@@ -1,5 +1,5 @@
 import type { SettingsDocument, SettingsFields, SettingsSlot } from '../settings.ts'
-import { resolveSettings } from '../settings.ts'
+import { isMaxSubagents, resolveSettings } from '../settings.ts'
 import { defaultT, type Translate } from './dictionaries.ts'
 
 export interface Draft { base: SettingsDocument; mine: SettingsDocument }
@@ -82,6 +82,8 @@ export function chooseStyle(previous:Style,preset:Style['preset'],copy?:string):
 
 export function validateDraft(doc: SettingsDocument,t:Translate=defaultT): string | undefined {
   function check(fields: SettingsFields) {
+    // A cleared numeric input has valueAsNumber=NaN. Never serialize it as null (unlimited).
+    if (!isMaxSubagents(fields.maxSubagents)) return t('settings.invalidSubagents')
     if ([fields.minStories,fields.maxStories].some(n=>!Number.isInteger(n)||n<1||n>20)) return t('settings.invalidCount')
     if (fields.minStories > fields.maxStories) return t('settings.invalidRange')
     if (!fields.language.trim()) return t('settings.invalidLanguage')
