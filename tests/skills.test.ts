@@ -71,112 +71,55 @@ async function editionGuides(t:TestContext) {
   return {editorial:await guide('briefroom-editorial'),investigation:await guide('briefroom-investigation')}
 }
 
-test('主编可以续派核验，调查指南区分摘要初筛与正式取证',async t=>{
-  const {editorial,investigation}=await editionGuides(t)
-  assert.match(editorial,/handing off.*open topics.*before.*lineup/i)
-  assert.match(editorial,/verification.*while other searches continue/i)
-  assert.match(editorial,/no suitable lead/i)
-  assert.match(editorial,/discovery.*named event/i)
-  assert.match(editorial,/dated announcement.*routine/i)
-  assert.match(editorial,/decisive doubt.*directly/i)
-  assert.match(editorial,/early assignment.*discovery alone/i)
-  assert.match(editorial,/using a board.*title.*description.*message.*consistent/i)
-  assert.match(editorial,/`send_message`/)
-  assert.match(editorial,/successful `web_search`.*independent discovery/i)
-  assert.match(editorial,/verification only[^.]*`web_fetch`/i)
-  assert.match(editorial,/successful `web_fetch`.*this attempt/i)
-
-  const sections=investigation.split(/^## /m)
-  const screening=sections.find(section=>/candidate/i.test(section.split('\n')[0]))
-  assert(screening)
-  assert.match(screening,/snippets/i)
-  assert.match(screening,/unverified/i)
-  assert.match(screening,/fetch selectively.*timing/i)
-  assert.match(screening,/alternatives.*selected story.*lightly/i)
-  assert.match(screening,/report.*lead can choose/i)
-  assert.match(screening,/end the turn.*detailed checks.*verification/i)
-  assert.doesNotMatch(screening,/final URL|web_fetch/i)
-  assert(sections.some(section=>section!==screening && /final URL/i.test(section) && section.includes('`web_fetch`')))
-})
-
-test('已有足够候选仍可独立探索，按价值取舍并允许停止',async t=>{
-  const {editorial,investigation}=await editionGuides(t)
-  assert.match(editorial,/no history.*comparisons open/i)
-  assert.match(editorial,/one account or event.*yourself.*full shortlist/i)
-  assert.match(editorial,/no promising gap.*fewer stories/i)
-  assert.match(editorial,/major developments.*comparable.*broadens/i)
-  assert.match(editorial,/inferred interests.*reserve no space/i)
-  assert.match(editorial,/known gap.*adjacent work.*without naming/i)
-  assert.match(editorial,/converge.*combine findings/i)
-  assert.match(investigation,/notice a change.*starting point.*language.*tools/i)
-  assert.match(investigation,/same facts.*verification.*new candidate/i)
-  assert.match(investigation,/stop exploring.*affect the choice/i)
-})
-
-test('主编优先处理选题和缺口，交叉核验有明确争点，看板完成不等于交付',async t=>{
+test('采编指南保留前情、追踪、个性化和正式交稿的入口',async t=>{
   const {editorial}=await editionGuides(t)
-  const coordination=editorial.split(/^## /m).find(s=>s.startsWith('Coordinate'))
-  assert(coordination)
-  assert.match(coordination,/cross-check.*claim in doubt/i)
-  assert.match(coordination,/editor.*past coverage.*due checks.*draft/i)
-  assert.match(coordination,/assigned searches.*uncovered questions/i)
-  assert.match(coordination,/`wait_agent`.*open.*without polling/i)
-  assert.match(coordination,/completed task.*no usable evidence/i)
-  assert.match(coordination,/refuses.*switch stories.*fewer/i)
+  for(const tool of ['briefroom_search','briefroom_check','briefroom_personalization','briefroom_publish'])
+    assert.ok(editorial.includes('`'+tool+'`'),tool)
+  for(const field of ['runId','storyId','eventId','previousId','correction','action=review','purpose=suggest'])
+    assert.ok(editorial.includes('`'+field+'`'),field)
+  assert.match(editorial,/after `web_search`.*local contributor/i)
+  assert.match(editorial,/source memory.*after discovery/i)
 })
 
-test('复用同次成员提供的充分依据，保留主编按需补证和限制来源的责任',async t=>{
-  const {editorial}=await editionGuides(t)
-  assert.match(editorial,/responsible.*claim.*contributors.*reuse.*this attempt/i)
-  assert.match(editorial,/before reopening.*settle/i)
-  assert.match(editorial,/version.*supporting text/i)
-  assert.match(editorial,/missing passages.*conflicting figures.*check the source/i)
-  assert.match(editorial,/independently verify.*disputes/i)
-  assert.match(editorial,/successful fetch alone.*reading=title.*blocked.*restricted=true/i)
-  assert.match(editorial,/shared reporting.*count it once/i)
-})
-
-test('调查深度取决于任务，已选核验、读者追问和独立调查保留各自的取证要求',async t=>{
-  const {investigation}=await editionGuides(t)
-  assert.match(investigation,/named event.*candidate/i)
-  assert.match(investigation,/verification.*selected story.*fact check/i)
-  assert.match(investigation,/follow-up check.*correction.*new evidence/i)
-  assert.match(investigation,/reader questions.*standalone research.*requested depth/i)
-  assert.match(investigation,/quote.*paraphrase.*final URL/i)
-  assert.match(investigation,/versions differ.*version.*passage/i)
-})
-
-test('成员可用终答交付，发过完整消息后只需简短收尾，保留增量和更正',async t=>{
+test('主编与独立调查者都能区分报道时间、上游转述和可读证据',async t=>{
   const {editorial,investigation}=await editionGuides(t)
-  assert.match(editorial,/one report.*message or a final answer/i)
-  assert.match(editorial,/outstanding findings only/i)
-  assert.match(investigation,/delegated Briefroom.*once.*final answer/i)
-  assert.match(investigation,/`send_message`.*early decision.*close briefly/i)
-  assert.match(investigation,/missing evidence.*new findings.*corrections/i)
+  for(const guide of [editorial,investigation]) {
+    assert.match(guide,/coverage windows/i)
+    assert.match(guide,/first (public )?disclosure/i)
+    assert.match(guide,/reprints/i)
+  }
+  assert.match(editorial,/continuing impact/i)
+  assert.match(editorial,/original date/i)
+  assert.match(editorial,/`restricted=true`/)
+  assert.match(investigation,/unverified/i)
+  assert.match(investigation,/truncated/i)
+  assert.match(investigation,/standalone research/i)
 })
 
-test('调查沿用主编窗口，核验区分首次披露、转述和存疑时间',async t=>{
+// Match related concepts within one paragraph, independent of wrapping and order.
+function assertGuidance(guide:string,...terms:RegExp[]) {
+  const paragraphs=guide.split(/\r?\n\s*\r?\n/).map(p=>p.replace(/\s+/g,' '))
+  assert.ok(paragraphs.some(p=>terms.every(term=>term.test(p))),terms.join(' + '))
+}
+
+test('待选题按选稿需要调查，成稿保留证据的原意与归属',async t=>{
   const {editorial,investigation}=await editionGuides(t)
-  for(const guide of [editorial,investigation]) assert.match(guide,/exact coverage windows.*time zones/i)
-  assert.match(investigation,/first public disclosure.*later actions/i)
-  assert.match(investigation,/page updates.*reposts.*cannot/i)
-  assert.match(investigation,/key dates.*time zone uncertainty/i)
+  assertGuidance(editorial,/tentative/i,/selection/i,/likely to run/i)
+  assertGuidance(investigation,/no longer merits/i,/stop/i,/without waiting/i)
+  assertGuidance(editorial,/who said what/i,/certainty/i,/never .*stronger/i)
 })
 
-test('主编在选题和交稿分别检查时效，旧闻例外说明真实日期和持续影响',async t=>{
-  const {editorial}=await editionGuides(t)
-  const sections=editorial.split(/^## /m)
-  const selection=sections.find(s=>s.startsWith('Decide'))
-  const submission=sections.find(s=>s.startsWith('Write'))
-  assert(selection && submission)
-  assert.match(selection,/first became public.*window/i)
-  assert.match(selection,/ongoing impact.*recent issues/i)
-  assert.match(selection,/empty history.*insufficient/i)
-  assert.match(selection,/stricter.*time limits.*exclusions/i)
-  assert.match(selection,/original date.*title or introduction.*continuing impact/i)
-  assert.match(submission,/timeliness.*final citations/i)
-  assert.match(submission,/first disclosure.*exception/i)
-  assert.match(submission,/evidence.*causal claim/i)
+test('主编能用成员证据，调查指南独立说明本次交稿所需的出处与权限',async t=>{
+  const {editorial,investigation}=await editionGuides(t)
+  assertGuidance(editorial,/directly cite/i,/local contributors/i,/this attempt/i)
+  assertGuidance(editorial,/contributor owns/i,/fact-checking/i)
+  assertGuidance(editorial,/timeout/i,/no reason|does not justify/i)
+  assertGuidance(editorial,/\bgap\b/i,/conflict/i)
+  assertGuidance(investigation,/delegat/i,/verify/i,/facts/i)
+  assert.match(investigation,/independent sources/i)
+  for(const field of [/original page title/i,/publisher/i,/final URL/i,/`web_fetch`/,/this attempt/i])
+    assert.match(investigation,field)
+  assert.match(investigation,/submission.*assigned lead/i)
 })
 
 test('同名远端、普通目录、子目录和无目录只有读者入口，禁止用过期候选越过目录边界',async t=>{

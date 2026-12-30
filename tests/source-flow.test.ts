@@ -419,10 +419,10 @@ test('三种协作方式下追踪和记忆与独立发现并存，恢复保留�
     const retry=await f.start('retry')
     for(const {prompt} of [first,retry]) {
       assertWindows(prompt,window)
-      assert.match(prompt,/full shortlist/i)
+      assert.ok(prompt.includes('briefroom_search({})'))
       assert.equal(prompt.includes('Work solo'),mode==='solo')
       assert.equal(prompt.includes('team_task_create'),mode==='team')
-      assert.equal(/reuse.*dated quotes/i.test(prompt),mode!=='solo')
+      assert.equal(prompt.includes('subagent'),mode!=='solo')
       assert.ok(prompt.includes(id) && prompt.includes('briefroom_check'))
       const instructions=prompt.split('\n').find(line=>line.includes('purpose=suggest')) ?? ''
       assert.match(instructions,/web_search/)

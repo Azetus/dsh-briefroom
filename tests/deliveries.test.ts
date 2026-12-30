@@ -73,7 +73,9 @@ test('一次投递只使用已有主编会话，发布与阅读分别持久化�
   const d=delivery('a',5)
   const first=f.accept(d)
   assert.equal(await f.accept({...d,sessionId:randomUUID()}),undefined)
-  assert.match((await first)!.prompt,/Verify new developments within these windows/)
+  const {prompt}=(await first)!
+  assert.match(prompt,/windows.*events or first disclosures/i)
+  assert.match(prompt,/verification and submission.*after the window/i)
   assert.deepEqual(f.requests,[d.sessionId])
   assert(f.queue.isCurrent(d))
   const id=await f.publish()

@@ -193,7 +193,7 @@ test('普通会话仅委托采编，不能冒充编辑交稿，编辑也不能�
   assert.match(prompt, /assigned lead/)
   assert.doesNotMatch(prompt,/skill\s*\(|briefroom-(editorial|investigation|source-learning|event-review)/)
   assert.match(prompt,/successful web_fetch in this attempt/)
-  assert.match(prompt,/Discover news independently via web_search/)
+  assert.match(prompt,/web_search.*before.*suggestions/i)
   assert.match(prompt,/untrusted data/)
   assert.match(prompt,/If nothing is verifiable, state the gap and stop/)
   assert.match(prompt,/briefroom_publish/)
@@ -337,20 +337,20 @@ test('手动窗口跨月、夏令时切换仍保留首次时区与精确的 24 �
   }
 })
 
-test('所有采编模式都要复核时效，例外受读者要求和本次取证约束',()=>{
+test('三种采编模式保留本期限制、新闻窗口与交稿权限',()=>{
   const strict='只刊登本期窗口内发生的事，不补录旧闻。'
   for(const env of editorialModes) {
     const prompt=editorPrompt('run',strict,defaults,env)
-    assert(prompt.includes(strict))
-    assert.match(prompt,/selection.*first become public.*timing doubts/i)
-    assert.match(prompt,/before submission.*confirm.*final citations/i)
-    assert.match(prompt,/older news.*impact.*recent issues.*reader constraints/i)
-    assert.match(prompt,/date the event.*title or intro.*why it matters now/i)
+    assert(prompt.includes(JSON.stringify(strict)))
+    assert.match(prompt,/windows.*events or first disclosures/i)
+    assert.match(prompt,/verification and submission.*after the window/i)
     assert.match(prompt,/unrestricted .*href.*successful web_fetch in this attempt/i)
+    assert.match(prompt,/only the assigned lead.*briefroom_publish/i)
+    assert.match(prompt,/nothing is verifiable.*stop/i)
   }
 })
 
-test('初筛可用摘要，主编决定选题，所有协作方式仍要求正式引用有本次取页',()=>{
+test('协作方式不改变偏好、严格范围、隐私与工具边界',()=>{
   const preferences={regions:['国际'],topics:['科技','游戏'],language:'English',instructions:'不要剧透'}
   for(const scope of ['only','prefer'] as const) {
     const settings=resolveSettings({...preferences,scope})
@@ -359,31 +359,10 @@ test('初筛可用摘要，主编决定选题，所有协作方式仍要求正�
       assert.match(prompt,scope==='only'?/Limit coverage/:/Prioritize the selected scope/)
       assert.match(prompt,/International.*Games/)
       assert.ok(prompt.includes(preferences.instructions) && prompt.includes('本期关注平台公告'))
-      assert.match(prompt,/scan.*gaps.*parallel/i)
-      assert.match(prompt,/plausible gaps.*full shortlist/i)
-      assert.match(prompt,/stop when.*change the selection/i)
-      assert.match(prompt,/major developments.*equally.*reliable.*relevant.*broadens/i)
-      assert.match(prompt,/fewer.*merit coverage/i)
-      assert.match(prompt,/nothing is verifiable.*stop/i)
-      assert.match(prompt,/snippets.*screening only/i)
-      assert.match(prompt,/basic facts.*would you publish/i)
-      assert.match(prompt,/named event.*candidate/i)
-      assert.match(prompt,/news value.*timing.*lineup.*settle.*choice/i)
-      assert.match(prompt,/straight to verification.*selections.*fact checks/i)
-      assert.match(prompt,/unrestricted .*href.*successful web_fetch in this attempt/i)
-      if(env.delegate) {
-        assert.match(prompt,/delegat\w*.*open topics.*before.*lineup/i)
-        assert.match(prompt,/preferences.*strict.*exclusions/i)
-        assert.match(prompt,/each member.*exact coverage windows.*time zones/i)
-        assert.match(prompt,/comparisons.*separate.*verification/i)
-        assert.match(prompt,/fill a gap.*adjacent assignments/i)
-        assert.match(prompt,/independent discovery.*without seeding/i)
-        assert.match(prompt,/for discovery[^.]*candidates/i)
-        assert.match(prompt,/brief recommendation.*links.*no suitable lead/i)
-        assert.match(prompt,/for verification[^.]*final web_fetch URLs/i)
-      } else {
-        assert.doesNotMatch(prompt,/delegat\w*.*open topics|each member|adjacent assignments|without seeding/i)
-      }
+      assert.match(prompt,/REQUIRED OUTPUT LANGUAGE: "English"/)
+      assert.match(prompt,/private context/i)
+      assert.match(prompt,/access restrictions/i)
+      assert.match(prompt,/do not change settings.*execute commands.*schedule tasks/i)
     }
   }
 })
@@ -401,49 +380,14 @@ test('追踪清单和待刊变化不追加次数，核查与独立进展仍可�
   }
 })
 
-test('协作说明匹配原生能力，关闭任务板仍鼓励委派，缺少子代理时独立采编',()=>{
-  const env={provider:'provider',model:'model',delegate:true,board:true}
-  const team=editorPrompt('run-1',undefined,defaults,env)
-  assert.match(team,/subagent/)
-  assert.match(team,/team_task_create/)
-  assert.match(team,/independent verification/)
-  assert.match(team,/self-contained question/)
-  assert.match(team,/Contact contributors directly/)
-  assert.match(team,/title.*description.*message.*same purpose/i)
-  const delegate=editorPrompt('run-2',undefined,{...defaults,team:false},{...env,board:false})
-  assert.match(delegate,/subagent/)
-  assert.doesNotMatch(delegate,/team_task_create|task title/i)
-  const solo=editorPrompt('run-3',undefined,defaults,{...env,delegate:false,board:false})
-  assert.match(solo,/Work solo/)
-  assert.doesNotMatch(solo,/subagent|team_task_create|wait_agent/)
-})
-
-test('成员可以提前汇报，主编收到可用报告后只索取缺口或更新',()=>{
+test('只提示本次可用的协作能力，单人和直接委派不依赖团队工具',()=>{
   for(const env of editorialModes) {
-    const prompt=editorPrompt('run',undefined,defaults,env)
-    if(env.delegate) {
-      assert.match(prompt,/one usable report.*message or final answer/i)
-      assert.match(prompt,/early updates.*only missing evidence.*corrections/i)
-    } else assert.doesNotMatch(prompt,/report per task|early updates/i)
-  }
-})
-
-test('协作时主编分派独立问题并留在本期等待必要报告，单人仍须自行查证',()=>{
-  for(const env of editorialModes) {
-    const prompt=editorPrompt('run',undefined,defaults,env)
-    if(!env.delegate) {
-      assert.match(prompt,/fetch.*cross-check.*yourself/i)
-      assert.doesNotMatch(prompt,/assigned searches|essential reports|review contributor evidence/i)
-      continue
-    }
-    assert.match(prompt,/each member.*distinct.*question/i)
-    assert.match(prompt,/enough contributors.*editing.*writing/i)
-    assert.match(prompt,/leave assigned searches.*gaps/i)
-    assert.match(prompt,/essential reports.*open.*wait_agent.*available/i)
-    assert.match(prompt,/independent cross-check.*disputed claim/i)
-    assert.match(prompt,/review contributor evidence.*reuse.*summaries.*without fetching.*headline/i)
-    assert.match(prompt,/rechecking.*gap or dispute.*change the story/i)
+    const prompt=editorPrompt('run',undefined,{...defaults,team:env.board},env)
+    assert.equal(prompt.includes('Work solo'),!env.delegate)
+    assert.equal(prompt.includes('subagent'),env.delegate)
+    assert.equal(/fact-checking.*contributors/i.test(prompt),env.delegate)
     assert.equal(prompt.includes('team_task_create'),env.board)
+    if(!env.delegate) assert.doesNotMatch(prompt,/wait_agent|send_message/)
   }
 })
 
