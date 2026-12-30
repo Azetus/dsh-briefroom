@@ -49,7 +49,7 @@ function renderResearch(_:unknown,value:ReturnType<Newsroom['research']>) {
   if(value.status==='unavailable') return 'Source memory unavailable for this attempt. Continue without it.'
   if(value.status==='queued') return (value.count ? 'Lesson decisions queued: '+value.count+'.' : 'Unused lead queued.')+
     ' Awaiting evidence and attribution checks at the end of this attempt. Saving is not guaranteed.'
-  if(value.results?.length===0) return 'No matching channels in source memory. Continue investigating independently.'
+  if(value.results?.length===0) return 'No matching channels in source memory.'
   return receipt(value,{
     ...lessonFields,status:'Lookup or review completed.',
     sourceId:'Publishing channel ID for review or confirmed attribution.',

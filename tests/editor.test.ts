@@ -159,6 +159,7 @@ function setup(settings: SettingsFields = defaults) {
     assert.equal(type,'text')
     if(name==='search' && (result as {results:unknown[]}).results.length) {
       assert.match(text,/results\[\]\.storyId \(string\)/)
+      if(args && typeof args==='object' && 'storyId' in args) assert.match(text,/historical links.*lead or local contributors/i)
       assert.deepEqual(JSON.parse(text.split('\n').at(-1)!),result)
     } else if(name==='search') assert.match(text,/No published stories/)
     else if(name==='generate') assert.match(text,/accepted.*requested-id.*not confirmed/)

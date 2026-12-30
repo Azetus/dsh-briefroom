@@ -176,5 +176,7 @@ test('来源工具的真实回执区分历史线索、调查观察、已排队�
   assert.match(show({status:'queued',count:1}),/not guaranteed/)
   assert.match(show({status:'queued'}),/Unused lead queued/)
   assert.match(show({status:'unavailable'}),/unavailable/)
-  assert.match(show({status:'ok',results:[]}),/No matching/)
+  const empty=show({status:'ok',results:[]})
+  assert.match(empty,/No matching/)
+  assert.doesNotMatch(empty,/independently/i)
 })

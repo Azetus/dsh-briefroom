@@ -424,7 +424,9 @@ test('三种协作方式下追踪和记忆与独立发现并存，恢复保留�
       assert.equal(prompt.includes('team_task_create'),mode==='team')
       assert.equal(/reuse.*dated quotes/i.test(prompt),mode!=='solo')
       assert.ok(prompt.includes(id) && prompt.includes('briefroom_check'))
-      assert.match(prompt,/independently.*web_search.*purpose=suggest/i)
+      const instructions=prompt.split('\n').find(line=>line.includes('purpose=suggest')) ?? ''
+      assert.match(instructions,/web_search/)
+      assert.match(instructions,/local contributor/i)
       assert.match(prompt,/Discover current events first.*briefroom_sources/i)
     }
     assert.match(retry.prompt,/earlier reports and links are leads only.*do not repeat saved checks/i)

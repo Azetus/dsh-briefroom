@@ -353,7 +353,7 @@ export function registerEditor(ctx: Context, api: EditorApi): void {
       storyId:'Published story ID for full text or previousId.', title:'Story headline.',
       intro:'Lead, abbreviated unless retrieved by storyId.', previousId:'Earlier story ID.',
       correction:'Correction of prior coverage.', details:'Expanded story paragraphs.', note:'Editorial note.',
-      sources:'Historical citations. Verify independently for current reporting.',
+      sources:'Historical links are leads. Base current coverage on evidence gathered this attempt by the lead or local contributors.',
       'results[].sources[].title':'Original page title.', publisher:'Page publisher.',
       restricted:'Access limited. Cannot establish public support on its own.',
     })), parameters: searchSchema,

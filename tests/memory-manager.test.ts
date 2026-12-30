@@ -98,7 +98,11 @@ async function setup(t:TestContext,available=false,slots:SettingsSlot[]=[]) {
       if(value.evidence?.length) assert.match(text,/evidence\[\]\.evidenceId \(string\)/)
       if(value.interests?.length) assert.match(text,/interests\[\]\.interestId \(string\)/)
     } else if(value.status==='already_saved') assert.match(text,/already saved/)
-    else if(value.status==='discover_first') assert.match(text,/web_search/)
+    else if(value.status==='discover_first') {
+      assert.match(text,/web_search/)
+      assert.match(text,/local contributor/i)
+    }
+    else if(value.status==='unavailable') assert.match(text,/without suggestions/i)
     else if(value.status==='ok') assert(!text.includes(exchangeId))
     return value
   }
