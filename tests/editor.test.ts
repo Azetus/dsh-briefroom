@@ -336,6 +336,18 @@ test('手动窗口跨月、夏令时切换仍保留首次时区与精确的 24 �
   }
 })
 
+test('所有采编模式都要复核时效，例外受读者要求和本次取证约束',()=>{
+  const strict='只刊登本期窗口内发生的事，不补录旧闻。'
+  for(const env of editorialModes) {
+    const prompt=editorPrompt('run',strict,defaults,env)
+    assert(prompt.includes(strict))
+    assert.match(prompt,/selection.*before submission.*first became public/i)
+    assert.match(prompt,/older news.*impact.*recent issues.*reader constraints/i)
+    assert.match(prompt,/date the event.*title or intro.*why it matters now/i)
+    assert.match(prompt,/unrestricted .*href.*successful web_fetch in this attempt/i)
+  }
+})
+
 test('初筛可用摘要，主编决定选题，所有协作方式仍要求正式引用有本次取页',()=>{
   const preferences={regions:['国际'],topics:['科技','游戏'],language:'English',instructions:'不要剧透'}
   for(const scope of ['only','prefer'] as const) {

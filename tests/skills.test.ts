@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync,mkdirSync,readFileSync,rmdirSync,writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -57,7 +57,7 @@ test('主编与成员可发现调查方法，采编正文指向实际注册的�
   for(const audience of [/lead editor/i,/delegated/i,/standalone/i]) assert.match(investigation.description,audience)
 })
 
-test('主编可以续派核验，调查指南区分摘要初筛与正式取证',async t=>{
+async function editionGuides(t:TestContext) {
   const {provider,catalog,stop}=fixture()
   t.after(()=>stop.abort())
   const {candidates}=await catalog()
@@ -68,7 +68,11 @@ test('主编可以续派核验，调查指南区分摘要初筛与正式取证',
     assert(body?.content)
     return body.content
   }
-  const editorial=await guide('briefroom-editorial')
+  return {editorial:await guide('briefroom-editorial'),investigation:await guide('briefroom-investigation')}
+}
+
+test('主编可以续派核验，调查指南区分摘要初筛与正式取证',async t=>{
+  const {editorial,investigation}=await editionGuides(t)
   assert.match(editorial,/handing off.*open topics.*before.*lineup/i)
   assert.match(editorial,/verify.*while other searches continue/i)
   assert.match(editorial,/no suitable lead/i)
@@ -77,12 +81,36 @@ test('主编可以续派核验，调查指南区分摘要初筛与正式取证',
   assert.match(editorial,/verification only[^.]*`web_fetch`/i)
   assert.match(editorial,/successful `web_fetch`.*this attempt/i)
 
-  const sections=(await guide('briefroom-investigation')).split(/^## /m)
+  const sections=investigation.split(/^## /m)
   const screening=sections.find(section=>/candidate/i.test(section.split('\n')[0]))
   assert(screening)
   assert.match(screening,/snippets/i)
   assert.match(screening,/unverified/i)
   assert(sections.some(section=>section!==screening && /final URL/i.test(section) && section.includes('`web_fetch`')))
+})
+
+test('调查沿用主编窗口，核验区分首次披露、转述和存疑时间',async t=>{
+  const {editorial,investigation}=await editionGuides(t)
+  for(const guide of [editorial,investigation]) assert.match(guide,/exact coverage windows.*time zones/i)
+  assert.match(investigation,/first public disclosure.*later actions/i)
+  assert.match(investigation,/page updates.*reposts.*cannot/i)
+  assert.match(investigation,/key dates.*time zone uncertainty/i)
+})
+
+test('主编在选题和交稿分别检查时效，旧闻例外说明真实日期和持续影响',async t=>{
+  const {editorial}=await editionGuides(t)
+  const sections=editorial.split(/^## /m)
+  const selection=sections.find(s=>s.startsWith('Decide'))
+  const submission=sections.find(s=>s.startsWith('Write'))
+  assert(selection && submission)
+  assert.match(selection,/first became public.*window/i)
+  assert.match(selection,/ongoing impact.*recent issues/i)
+  assert.match(selection,/empty history.*insufficient/i)
+  assert.match(selection,/stricter.*time limits.*exclusions/i)
+  assert.match(selection,/original date.*title or introduction.*continuing impact/i)
+  assert.match(submission,/timeliness.*final citations/i)
+  assert.match(submission,/first disclosure.*exception/i)
+  assert.match(submission,/evidence.*causal claim/i)
 })
 
 test('同名远端、普通目录、子目录和无目录只有读者入口，禁止用过期候选越过目录边界',async t=>{

@@ -18,10 +18,10 @@ If assigned discovery only, briefly tell the lead what appears new, why it matte
 
 ## Verify the evidence
 
-Check the facts that matter to the answer. Separate the event date, announcement, reporting period and first publication. Check time zones and whether figures are provisional, revised or cumulative. Compare like periods, units, currencies, definitions and entities.
+Check the facts that matter to the answer. Distinguish the event, its first public disclosure, later actions and the reporting period. Check whether figures are provisional, revised or cumulative. Compare like periods, units, currencies, definitions and entities.
 
 - Read the underlying announcement, filing, dataset, interview or other original account if available. Check author, date, jurisdiction, scope and version. Verify that the quoted passage supports the specific claim. A primary statement can establish what someone said while leaving its truth open.
-- Treat search snippets as leads. Keep details found only in snippets out of confirmed findings. Check what each date describes. An announcement, repost or page update can concern an earlier event whose exact date remains unknown.
+- Treat search snippets as leads. Keep details found only in snippets out of confirmed findings. Search dates, popularity, page updates and reposts alone cannot establish a new development. Look for the passage that dates the action or first disclosure. If a date or time zone is ambiguous near a cutoff, explain what the evidence supports and leave the timing uncertain.
 - For social posts, check the original account, context, timestamp, later edits and replies. A screenshot, trend or embed is a lead. Several outlets repeating a single account still provide one line of evidence.
 - Seek independent confirmation for disputed or consequential claims. Compare the actual disagreement, including timing, estimates, definitions and attribution. If it persists, describe what each source supports and the remaining uncertainty.
 - Distinguish who made a claim, who reported it and where you read it. Follow bylines, credits and links back to the original. A syndicated article is a relay even on a different host. A reporter may independently verify one claim while quoting a press release for another.
@@ -37,7 +37,7 @@ Stop when further searches would only repeat the evidence. If a material questio
 
 Answer with dated facts, supporting links and material uncertainty. Label analysis and distinguish direct evidence from inference. Cite a page once and explain which facts it verifies directly and which it attributes to others. A useful conclusion may be that the evidence does not settle the question.
 
-For delegated Briefroom verification, send a concise account of what changed and why it matters. Tie each fact to a supporting passage and the exact final URL of a successful `web_fetch` in this attempt. Name shared sources even if the original link is unknown. Flag disagreements and gaps. Include alternatives only if they could change the choice. Omit search history and repeated source lists.
+For delegated Briefroom verification, report what changed, when and why it matters. Include the basis for key dates and any time zone uncertainty. Flag cases where only the retelling is recent. Tie each fact to a supporting passage and the exact final URL of a successful `web_fetch` in this attempt. Name shared sources even if the original link is unknown. Flag disagreements and gaps. Include alternatives only if they could change the choice. Omit search history and repeated source lists.
 
 For these citations, pass along a verified channel name, homepage and how you confirmed them when evident on the page. A platform account or section may have its own page. Never infer ownership from the domain or substitute the original author's website for a syndication channel. Leave uncertain identities open.
 
