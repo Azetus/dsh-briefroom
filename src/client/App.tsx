@@ -261,7 +261,8 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
   const [target, setTarget] = useState<Target>({ at:'restore' })
   const [back, setBack] = useState<{place: Place; y: number} | null>(null)
   const [storageError, setStorageError] = useState(false)
-  const scroll = useRef<HTMLDivElement>(null)
+  const room = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   const { place, saved, selected } = reader
   const { view, index } = place
   const issue = catalog.find(it => it.id === place.issueId)!
@@ -291,7 +292,6 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
   const pinned=laterView ? memory.later : saved
   const items = view === 'saved' ? allStories.filter(it => pinned.includes(it.story.id))
     : allStories.filter(it => it.issue.id === issue.id)
-  const instant = (y = 0) => requestAnimationFrame(() => { if (scroll.current) scroll.current.scrollTop = y })
   const change = (patch: Partial<Reader>) => setReader(old => ({ ...old, ...patch }))
   const changeDraft = (patch: Pick<Reader,'draft'|'selected'>, suggestion?:string) => {
     if(memory.enabled && patch.draft.trim()) {
@@ -323,16 +323,17 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
     </span>
   }
   const thread = reader.threads[issue.id]
-  const go = (next: Place, remember = false, at: Target['at'] = 'restore') => {
-    setBack(remember ? { place, y: scroll.current?.scrollTop ?? 0 } : null)
+  const go = (next: Place, remember = false, at: Target['at'] = 'restore', y = 0) => {
+    setBack(remember ? { place, y: list.current?.scrollTop ?? 0 } : null)
     setTarget({ at })
     setReader(move(reader, next, at === 'restore' ? 'resume' : 'jump', catalog))
     setOverlay(null)
-    instant()
+    if (next.view === 'overview' || next.view === 'saved') {
+      requestAnimationFrame(() => { if (list.current) list.current.scrollTop = y })
+    }
   }
   const returnTo = () => {
-    go(back?.place ?? resume(reader, issue))
-    if (back) instant(back.y)
+    go(back?.place ?? resume(reader, issue), false, 'restore', back?.y)
   }
   const jump = (id: string) => {
     const target = lookup(id, allStories)
@@ -364,10 +365,10 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
   }, [key, reader])
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (hidden || !scroll.current?.getClientRects().length || overlay || source || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.repeat) return
+      if (hidden || !room.current?.getClientRects().length || overlay || source || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.repeat) return
       const node = e.target as HTMLElement | null
       if (node?.closest('input,textarea,select,[contenteditable="true"],[role="textbox"]')) return
-      if (node && node !== document.body && !scroll.current.contains(node)) return
+      if (node && node !== document.body && !room.current.contains(node)) return
       if ((view === 'story' || (view === 'finish' && e.key === 'ArrowLeft')) && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
         e.preventDefault()
         navigate(e.key === 'ArrowRight' ? 1 : -1)
@@ -410,7 +411,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
   const generate = () => { if (!generating) void editing.run(onGenerate) }
   const fault = error || editing.error || asking.error
 
-  return <div className={chat ? 'br-room br-chat' : 'br-room'} lang={locale} ref={scroll} inert={hidden}>
+  return <div className={chat ? 'br-room br-reader br-chat' : 'br-room br-reader'} lang={locale} ref={room} inert={hidden}>
     <header className="br-mast">
       <Wordmark/>
       <nav>
@@ -496,26 +497,29 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
         reread={() => go({...place, index:0, view:'story'}, false, 0)}>
         {draft}
       </Thread>}
-      {over && issue.greeting?.trim() && <p className="br-overview-intro">{issue.greeting}</p>}
-      {(over || library) && <section className="br-paper br-stack">
-        {!items.length && <div className="br-empty">{laterView ? <Clock size={36}/> : <Bookmark size={36}/>}
-          <h2>{laterView?t('reader.emptyLater'):t('reader.emptySaved')}</h2>
-          <p>{laterView?t('reader.hintLater'):t('reader.hintSaved')}</p>
-          <button className="br-main" onClick={returnTo}>{t('reader.continue')} <ArrowRight size={16}/></button></div>}
-        {items.map(({story:entry, index:i, issue:edition}) => {
-          const savedLabel=library && issueLabels(edition,t,locale)
-          return <div key={entry.id} className="br-preview">
-            <button className="br-preview-link" onClick={() => jump(entry.id)}>
-              <span><small>{savedLabel ? savedLabel.date+' '+savedLabel.edition : number(i)} · {entry.topic}
-                {entry.correction ? ' · '+t('reader.corrected') : entry.previousId ? ' · '+t('reader.update') : ''}</small>
-                <strong>{entry.title}</strong><span>{entry.intro}</span>
-              </span>
-            </button>
-            {controls(entry)}
-          </div>
-        })}
-      </section>}
-      {(over || (library && items.length > 0)) && draft}
+      {!chat && <div className="br-list" ref={list} tabIndex={0} role="region"
+        aria-label={t(library ? laterView ? 'reader.later' : 'reader.saved' : 'reader.overview')}>
+        {over && issue.greeting?.trim() && <p className="br-overview-intro">{issue.greeting}</p>}
+        <section className="br-paper br-stack">
+          {!items.length && <div className="br-empty">{laterView ? <Clock size={36}/> : <Bookmark size={36}/>}
+            <h2>{laterView?t('reader.emptyLater'):t('reader.emptySaved')}</h2>
+            <p>{laterView?t('reader.hintLater'):t('reader.hintSaved')}</p>
+            <button className="br-main" onClick={returnTo}>{t('reader.continue')} <ArrowRight size={16}/></button></div>}
+          {items.map(({story:entry, index:i, issue:edition}) => {
+            const savedLabel=library && issueLabels(edition,t,locale)
+            return <div key={entry.id} className="br-preview">
+              <button className="br-preview-link" onClick={() => jump(entry.id)}>
+                <span><small>{savedLabel ? savedLabel.date+' '+savedLabel.edition : number(i)} · {entry.topic}
+                  {entry.correction ? ' · '+t('reader.corrected') : entry.previousId ? ' · '+t('reader.update') : ''}</small>
+                  <strong>{entry.title}</strong><span>{entry.intro}</span>
+                </span>
+              </button>
+              {controls(entry)}
+            </div>
+          })}
+        </section>
+      </div>}
+      {!chat && items.length > 0 && <footer className="br-dock">{draft}</footer>}
     </main>
     {overlay && typeof overlay==='object' && <Sheet title={t('reader.events')} close={close}>
       <Tracker storyId={overlay.storyId} jump={jump}/>

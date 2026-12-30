@@ -1,26 +1,25 @@
-/* The transcript owns its scroll area. The issue and reply controls stay
-   reachable even when a long conversation fills the panel. */
-.br-chat {
+/* Only the transcript or story list scrolls between the header and reply controls. */
+.br-reader {
   display:flex;
   flex-direction:column;
   overflow:hidden;
 }
-.br-chat .br-mast { flex:none; }
-.br-chat .br-body {
+.br-reader .br-mast { flex:none; }
+.br-reader .br-body {
   flex:1;
   min-height:0;
   display:flex;
   flex-direction:column;
   margin:clamp(14px,3vh,32px) auto 0;
 }
-.br-chat .br-back { align-self:flex-start; margin:0 0 6px; }
-.br-chat .br-heading { margin-bottom:9px; }
+.br-reader .br-back { align-self:flex-start; margin:0 0 6px; }
+.br-reader .br-heading { margin-bottom:9px; }
 .br-chat .br-progress { margin:0; }
 .br-chat .br-progress button[data-lit=true]:not([aria-current])::before { opacity:.65; }
 .br-history { flex:1; position:relative; min-height:0; }
-.br-transcript {
-  --br-width:min(84%,555px);
-  height:100%;
+.br-transcript { --br-width:min(84%,555px); height:100%; }
+.br-list { flex:1; min-height:0; }
+.br-list, .br-transcript {
   margin:0 -20px;
   padding:clamp(14px,2.6vh,32px) 20px 10px;
   scrollbar-width:thin;
@@ -100,49 +99,50 @@
 }
 @keyframes br-arrive { from { opacity:.2; transform:translateY(5px) } }
 @keyframes br-typing { 0%,70% { opacity:.4 } 35% { opacity:1; transform:translateY(-3px) } }
-.br-chat .br-dock { flex:none; padding-bottom:clamp(12px,2.5vh,30px); }
+.br-reader .br-dock { flex:none; padding-bottom:clamp(12px,2.5vh,30px); }
 .br-responses { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:10px; padding:10px 0 16px; }
-.br-chat .br-draft { border-top:1px solid var(--br-edge); margin:0; padding-top:14px; }
-.br-chat .br-suggest { margin-bottom:9px; }
-.br-chat .br-suggest button { max-width:100%; text-align:left; overflow-wrap:anywhere; }
-.br-chat .br-box { padding-block:9px; }
-.br-chat .br-fine { padding-top:9px; }
-.br-chat .br-chips { flex-wrap:nowrap; overflow:auto; scrollbar-width:thin; }
-.br-chat textarea { max-height:min(14vh,110px); }
+.br-reader .br-draft { border-top:1px solid var(--br-edge); margin:0; padding-top:14px; }
+.br-reader .br-suggest { margin-bottom:9px; }
+.br-reader .br-suggest button { max-width:100%; text-align:left; overflow-wrap:anywhere; }
+.br-reader .br-box { padding-block:9px; }
+.br-reader .br-fine { padding-top:9px; }
+.br-reader .br-chips { flex-wrap:nowrap; overflow:auto; scrollbar-width:thin; }
+.br-reader textarea { max-height:min(14vh,110px); }
 @media (max-height:900px) {
-  .br-chat .br-body { margin-top:14px; }
-  .br-chat .br-meta { margin-top:2px; }
-  .br-chat .br-heading { margin-bottom:3px; }
-  .br-chat .br-heading h1 { font-size:20px; }
-  .br-chat .br-transcript { padding-block:12px 4px; }
+  .br-reader .br-body { margin-top:14px; }
+  .br-reader .br-meta { margin-top:2px; }
+  .br-reader .br-heading { margin-bottom:3px; }
+  .br-reader .br-heading h1 { font-size:20px; }
+  .br-reader :is(.br-list,.br-transcript) { padding-block:12px 4px; }
   .br-chat .br-incoming { gap:7px; }
   .br-chat .br-responses { padding:6px 0 10px; }
-  .br-chat .br-draft { padding-top:8px; }
-  .br-chat .br-suggest { margin-bottom:7px; }
-  .br-chat .br-box { padding-block:6px; }
-  .br-chat .br-dock { padding-bottom:10px; }
-  .br-chat .br-fine { padding-top:6px; }
+  .br-reader .br-draft { padding-top:8px; }
+  .br-reader .br-suggest { margin-bottom:7px; }
+  .br-reader .br-box { padding-block:6px; }
+  .br-reader .br-dock { padding-bottom:10px; }
+  .br-reader .br-fine { padding-top:6px; }
 }
 @container briefroom (max-width:660px) {
-  .br-chat .br-body { margin-top:14px; }
-  .br-chat .br-heading h1 { font-size:17px; }
-  .br-chat .br-heading { margin-bottom:3px; }
-  .br-chat .br-transcript { --br-width:96%; margin:0 -12px; padding:13px 12px 6px; }
+  .br-reader .br-body { margin-top:14px; }
+  .br-reader .br-heading h1 { font-size:17px; }
+  .br-reader .br-heading { margin-bottom:3px; }
+  .br-reader :is(.br-list,.br-transcript) { margin:0 -12px; padding:13px 12px 6px; }
+  .br-chat .br-transcript { --br-width:96%; }
   .br-chat .br-story-tools { gap:0; }
   .br-chat .br-story-tools button { font-size:12px; gap:4px; padding:4px 6px; }
   .br-chat .br-story-tools .br-bookmark { width:30px; }
-  .br-chat .br-dock { padding-bottom:max(8px, env(safe-area-inset-bottom)); }
-  .br-chat .br-draft { padding-top:9px; }
-  .br-chat .br-suggest { display:flex; flex-wrap:nowrap; overflow:auto; scrollbar-width:none; gap:6px; }
-  .br-chat .br-suggest>span { display:none; }
-  .br-chat .br-suggest button { padding:6px 9px; white-space:nowrap; max-width:none; }
-  .br-chat .br-fine { font-size:11px; }
+  .br-reader .br-dock { padding-bottom:max(8px, env(safe-area-inset-bottom)); }
+  .br-reader .br-draft { padding-top:9px; }
+  .br-reader .br-suggest { display:flex; flex-wrap:nowrap; overflow:auto; scrollbar-width:none; gap:6px; }
+  .br-reader .br-suggest>span { display:none; }
+  .br-reader .br-suggest button { padding:6px 9px; white-space:nowrap; max-width:none; }
+  .br-reader .br-fine { font-size:11px; }
   .br-chat .br-responses { padding:6px 0 11px; }
 }
 @container briefroom (max-width:355px) {
   .br-chat .br-story-tools button { font-size:11.5px; padding-inline:4px; }
   .br-chat .br-story-tools .br-bookmark { width:25px; }
-  .br-chat .br-fine { font-size:10px; }
+  .br-reader .br-fine { font-size:10px; }
   .br-responses small { font-size:11px; white-space:nowrap; }
 }
 @container briefroom (max-width:390px) {
@@ -151,17 +151,11 @@
   .br-responses .br-native { padding-inline:10px; font-size:13px; gap:5px; }
 }
 @media (max-height:620px) {
-  .br-chat .br-mast { height:44px; }
-  .br-chat .br-body { margin-top:5px; }
-  .br-chat .br-meta, .br-chat .br-draft .br-suggest { display:none; }
-  .br-chat .br-draft { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
-  .br-chat .br-box { flex:1; min-width:0; padding:3px 6px; }
-  .br-chat .br-fine { width:100%; padding:0; }
+  .br-reader .br-mast { height:44px; }
+  .br-reader .br-body { margin-top:5px; }
+  .br-reader .br-meta, .br-reader .br-draft .br-suggest { display:none; }
+  .br-reader .br-draft { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+  .br-reader .br-box { flex:1; min-width:0; padding:3px 6px; }
+  .br-reader .br-fine { width:100%; padding:0; }
   .br-chat .br-responses { padding-block:4px; }
-}
-@media (max-height:500px) {
-  .br-chat { overflow:auto; }
-  .br-chat .br-body { min-height:fit-content; }
-  .br-chat .br-history { min-height:160px; }
-  .br-chat .br-transcript { position:absolute; inset:0; }
 }
