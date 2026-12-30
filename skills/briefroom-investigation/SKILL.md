@@ -14,7 +14,7 @@ Search across independent channels and relevant languages. Give each query a dis
 
 If the question is whether a story merits space, compare its value with other possibilities. Treat examples as optional unless required. Headlines, dates and search snippets can support an **unverified** recommendation. Fetch selectively when a misleading headline, uncertain timing or doubtful source could change your choice.
 
-If delegated discovery only, report as soon as the lead can choose. Briefly explain the apparent change, relevance, approximate timing and doubts, with links to promising leads. Reporting no suitable candidate is fine. End the turn there. Save detailed checks, channel identification and citation work for verification. Keep useful evidence already found.
+When an assignment also asks for alternatives to a selected story, screen those alternatives lightly. Report as soon as the lead can choose. Briefly explain the apparent change, relevance, approximate timing and doubts, with links to promising leads. Reporting no suitable candidate is fine. For discovery alone, end the turn there. Save detailed checks, channel identification and citation work for verification. Keep useful evidence already found.
 
 ## Verify the evidence
 

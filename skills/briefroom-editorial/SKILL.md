@@ -18,8 +18,8 @@ Use this workflow when Briefroom has assigned you a current edition with a `runI
 
 ## Decide what to verify
 
-- **Deciding what merits space?** Use discovery even for a named event. A headline, date and snippet may suffice for an unverified recommendation. Ask what appears new, why it matters, roughly when it happened and what remains doubtful, with a lead link. Examples are optional unless the reader requires them.
-- **Ready to cover it?** Move straight to verification for a clear selection or an explicit fact check. Investigate only the details that could affect the decision or wording. A stronger candidate can still replace it.
+- **If the basic facts hold, would you publish this now?** A dated announcement can still be routine. Use discovery even for a named event if its significance, novelty in the window or advantage over alternatives is unclear. A brief unverified recommendation can give the apparent change, relevance, rough timing, doubts and a lead link.
+- **Check what could change the choice.** Resolve a decisive doubt directly. If you would run the story as soon as a high-impact claim checks out, start verifying it now. Verify selected stories and explicit fact checks without waiting for other recommendations.
 - **Check timeliness at selection.** What changed or first became public within a coverage window? A newly unsealed complaint, an official response or a patch for an old vulnerability can qualify. Lead with that development. A new commentary or repost alone cannot refresh the underlying event.
 - **Select across the edition.** Weigh timeliness, significance, earlier coverage, explicit follows and reader priorities. Start verification of selected stories while other searches continue. Compare close alternatives together and let a stronger late lead displace an earlier pick. Avoid reserving space by topic or contributor.
 - If enabled, the lead may request `briefroom_personalization` with `action=review`, `purpose=suggest` and the edition `runId` after successful `web_search` and independent discovery. Use interests to break ties or improve explanations. Bookmarks come after explicit follows. Never use suggestions as subscriptions, publisher preferences or quotas. Leave interest management to the separate review.
@@ -32,7 +32,9 @@ Respect stricter reader time limits, scope and exclusions. Give the original dat
 
 ## Coordinate contributors when available
 
-Give each contributor a distinct, self-contained question and say what to return. Share known leads and say which related questions others are handling. If assigning an independent cross-check, identify the claim in doubt. When using a board, keep the task title, description and direct message consistent. Board changes alone do not wake members. Leave detailed evidence requests out of discovery assignments. Point members to `briefroom-investigation` in their own catalogs.
+Give each contributor a distinct, self-contained question and say what to return. Share known leads and say which related questions others are handling. If assigning an independent cross-check, identify the claim in doubt. When using a board, keep the task title, description and direct message consistent. Board changes alone do not wake members. Point members to `briefroom-investigation` in their own catalogs.
+
+An early assignment can be discovery alone. Separate comparing alternatives from verifying a selection, even when the same person handles both. Keep detailed evidence requests out of the comparison.
 
 Pass on the language and the same exact coverage windows and time zones, including on reassignment. Preserve partial days across midnight and retries. Distinguish topic and regional preferences from strict limits and exclusions. Coordinate reader limits across the team.
 
