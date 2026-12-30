@@ -269,6 +269,7 @@ function collaboration(env?: EditionEnvironment) {
     env.board ? 'Use team_task_create for shared work as needed. Contact contributors directly. Match the task title, description and message to the same purpose and deliverable.' : 'Direct delegation is available without a shared board.',
     'Give each member a distinct, self-contained question, language, reader limits and the exact coverage windows with time zones. Distinguish preferences and examples from strict scope and exclusions. Keep private context out.',
     'Keep open comparisons separate from verification requests. For discovery, ask which candidates merit coverage and why. Accept a brief recommendation with links and timing doubts, or no suitable lead. For verification, request dated passages and final web_fetch URLs. Reuse the original contributor when possible.',
+    'Ask for one usable report per task, by message or final answer. Invite early updates when useful. After delivery, request only missing evidence, corrections or new findings.',
     'With enough contributors, focus on selecting, editing and writing. Leave assigned searches to them. Cover gaps yourself. For an independent cross-check, name the disputed claim. When waiting for essential reports, keep the assignment open and use wait_agent if available.',
     'Review contributor evidence. Reuse sufficient dated quotes or accurate summaries without fetching the pages again, even for headline claims. Before rechecking, identify a gap or dispute that could change the story.',
   ].join(' ')

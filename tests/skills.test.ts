@@ -132,6 +132,15 @@ test('调查深度取决于任务，已选核验、读者追问和独立调查�
   assert.match(investigation,/versions differ.*version.*passage/i)
 })
 
+test('成员可用终答交付，发过完整消息后只需简短收尾，保留增量和更正',async t=>{
+  const {editorial,investigation}=await editionGuides(t)
+  assert.match(editorial,/one report.*message or a final answer/i)
+  assert.match(editorial,/outstanding findings only/i)
+  assert.match(investigation,/delegated Briefroom.*once.*final answer/i)
+  assert.match(investigation,/`send_message`.*early decision.*close briefly/i)
+  assert.match(investigation,/missing evidence.*new findings.*corrections/i)
+})
+
 test('调查沿用主编窗口，核验区分首次披露、转述和存疑时间',async t=>{
   const {editorial,investigation}=await editionGuides(t)
   for(const guide of [editorial,investigation]) assert.match(guide,/exact coverage windows.*time zones/i)

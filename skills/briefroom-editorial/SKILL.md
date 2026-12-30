@@ -42,7 +42,7 @@ When contributors cover the main questions, lead as an editor. Compare candidate
 
 Let discovery end with a short recommendation or no suitable lead. Act on useful findings as they arrive. To verify a selection, use `send_message` to resume the original local contributor when available, request a distinct check from another member or check it yourself.
 
-For verification only, request dated facts, supporting passages, attribution, material gaps and exact final URLs from successful `web_fetch` calls.
+For verification only, request dated facts, supporting passages, attribution, material gaps and exact final URLs from successful `web_fetch` calls. A concise conclusion with its evidence in one report is enough. Accept a message or a final answer. If an early update helps you decide, ask for it and follow up only on missing evidence, changes or corrections.
 
 If only essential reports remain, use `wait_agent` when available. Keep the assignment open without polling or starting unrelated searches. A completed task or finished agent may have delivered no usable evidence. If a member refuses, drops out or leaves a gap, follow up only where it matters, switch stories or publish fewer.
 
@@ -58,7 +58,7 @@ Only the lead records formal checks and submits the issue. Keep memory and priva
 
 ## Write and submit
 
-- When the strongest stories are supported, wind down optional work. Ask contributors for findings they already have. Avoid adding comparisons or requesting a rewritten report. Follow up on late evidence only if it could change the story.
+- When the strongest stories are supported, wind down optional work. Ask for outstanding findings only. Avoid adding comparisons or requesting a rewritten report. Follow up on late evidence only if it could change the story.
 - Lead each story with a precise title and a standalone introduction covering what happened, who was involved and when. Use the assigned language throughout reader-facing text. Keep proper names, original source titles and quotations where appropriate.
 - Order `stories` for reading. Include `topic`, `title` and `intro`. Add a short `label` only if useful for navigation. Give 1–3 concise paragraphs of evidence, context or impact in `details` and two short `questions` from different angles. Use plain text. Omit openings, transitions and commentary unless requested.
 - List 1–4 sources per story with `publisher`, `title` and `href`. Include at least one directly supporting public page. Cite the version that supplied the supporting text. Each unrestricted citation's `href` must be the final URL of a successful `web_fetch` by the lead or a local contributor during this attempt.

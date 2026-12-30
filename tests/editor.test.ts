@@ -410,6 +410,16 @@ test('协作说明匹配原生能力，关闭任务板仍鼓励委派，缺少�
   assert.doesNotMatch(solo,/subagent|team_task_create|wait_agent/)
 })
 
+test('成员可以提前汇报，主编收到可用报告后只索取缺口或更新',()=>{
+  for(const env of editorialModes) {
+    const prompt=editorPrompt('run',undefined,defaults,env)
+    if(env.delegate) {
+      assert.match(prompt,/one usable report.*message or final answer/i)
+      assert.match(prompt,/early updates.*only missing evidence.*corrections/i)
+    } else assert.doesNotMatch(prompt,/report per task|early updates/i)
+  }
+})
+
 test('协作时主编分派独立问题并留在本期等待必要报告，单人仍须自行查证',()=>{
   for(const env of editorialModes) {
     const prompt=editorPrompt('run',undefined,defaults,env)
