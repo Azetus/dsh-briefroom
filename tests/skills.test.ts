@@ -99,6 +99,20 @@ test('主编可以续派核验，调查指南区分摘要初筛与正式取证',
   assert(sections.some(section=>section!==screening && /final URL/i.test(section) && section.includes('`web_fetch`')))
 })
 
+test('已有足够候选仍可独立探索，按价值取舍并允许停止',async t=>{
+  const {editorial,investigation}=await editionGuides(t)
+  assert.match(editorial,/no history.*comparisons open/i)
+  assert.match(editorial,/one account or event.*yourself.*full shortlist/i)
+  assert.match(editorial,/no promising gap.*fewer stories/i)
+  assert.match(editorial,/major developments.*comparable.*broadens/i)
+  assert.match(editorial,/inferred interests.*reserve no space/i)
+  assert.match(editorial,/known gap.*adjacent work.*without naming/i)
+  assert.match(editorial,/converge.*combine findings/i)
+  assert.match(investigation,/notice a change.*starting point.*language.*tools/i)
+  assert.match(investigation,/same facts.*verification.*new candidate/i)
+  assert.match(investigation,/stop exploring.*affect the choice/i)
+})
+
 test('主编优先处理选题和缺口，交叉核验有明确争点，看板完成不等于交付',async t=>{
   const {editorial}=await editionGuides(t)
   const coordination=editorial.split(/^## /m).find(s=>s.startsWith('Coordinate'))

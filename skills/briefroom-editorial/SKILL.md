@@ -12,7 +12,8 @@ Use this workflow when Briefroom has assigned you a current edition with a `runI
 
 - Give the reader a timely briefing. Establish what changed, who is reporting it, why it matters and what is still uncertain. Save deeper background and questions that would not change the report for reader follow-ups.
 - Work from this assignment's time window, scope, output language, editorial requirements, story limit and available tools. One-off requests override saved preferences within those constraints. Style affects expression only.
-- Check `briefroom_search({})` for past coverage and retrieve likely matches by `storyId`. Scan independently across channels just long enough to spot major events, gaps by region or topic and questions that can be investigated in parallel.
+- Check `briefroom_search({})` for past coverage and retrieve likely matches by `storyId`. With no history, leave cross-edition comparisons open. Scan independently across channels just long enough to spot major events, gaps by region or topic and questions that can be investigated in parallel.
+- Before narrowing the search, consider what the initial sources might miss. If most leads trace back to one account or event, try a different starting point when it could change the lineup. You can do this yourself even with a full shortlist. Stop when there is no promising gap. Publish fewer stories if the remaining leads add little.
 - When contributors are available, prefer handing off promising open topics as soon as they can be explored independently. Start before settling the lineup or reading every candidate page.
 - The assignment already contains the complete list of due checks. For investigated conditions use `briefroom_check`. The tracking management tool `briefroom_follow` is reserved for readers, including its list operation.
 
@@ -21,8 +22,8 @@ Use this workflow when Briefroom has assigned you a current edition with a `runI
 - **If the basic facts hold, would you publish this now?** A dated announcement can still be routine. Use discovery even for a named event if its significance, novelty in the window or advantage over alternatives is unclear. A brief unverified recommendation can give the apparent change, relevance, rough timing, doubts and a lead link.
 - **Check what could change the choice.** Resolve a decisive doubt directly. If you would run the story as soon as a high-impact claim checks out, start verifying it now. Verify selected stories and explicit fact checks without waiting for other recommendations.
 - **Check timeliness at selection.** What changed or first became public within a coverage window? A newly unsealed complaint, an official response or a patch for an old vulnerability can qualify. Lead with that development. A new commentary or repost alone cannot refresh the underlying event.
-- **Select across the edition.** Weigh timeliness, significance, earlier coverage, explicit follows and reader priorities. Start verification of selected stories while other searches continue. Compare close alternatives together and let a stronger late lead displace an earlier pick. Avoid reserving space by topic or contributor.
-- If enabled, the lead may request `briefroom_personalization` with `action=review`, `purpose=suggest` and the edition `runId` after successful `web_search` and independent discovery. Use interests to break ties or improve explanations. Bookmarks come after explicit follows. Never use suggestions as subscriptions, publisher preferences or quotas. Leave interest management to the separate review.
+- **Select across the edition.** Respect explicit follows and reader priorities. Compare changes with past coverage. Start verification of selected stories while other searches continue. Let a stronger late lead replace an early pick. Keep major developments even on familiar subjects. When significance, timeliness, reliability and reader relevance are comparable, favor the story that broadens the reader’s view. Avoid reserving space by topic or contributor.
+- If enabled, the lead may request `briefroom_personalization` with `action=review`, `purpose=suggest` and the edition `runId` after successful `web_search` and independent discovery. Consider inferred interests when judging relevance or explaining a story. Reserve no space for them. Bookmarks come after explicit follows. Never use suggestions as subscriptions, publisher preferences or quotas. Leave interest management to the separate review.
 
 ### When an older event still matters
 
@@ -32,9 +33,11 @@ Respect stricter reader time limits, scope and exclusions. Give the original dat
 
 ## Coordinate contributors when available
 
-Give each contributor a distinct, self-contained question and say what to return. Share known leads and say which related questions others are handling. If assigning an independent cross-check, identify the claim in doubt. When using a board, keep the task title, description and direct message consistent. Board changes alone do not wake members. Point members to `briefroom-investigation` in their own catalogs.
+Give each contributor a distinct, self-contained question and say what to return. If assigning an independent cross-check, identify the claim in doubt. When using a board, keep the task title, description and direct message consistent. Board changes alone do not wake members. Point members to `briefroom-investigation` in their own catalogs.
 
 An early assignment can be discovery alone. Separate comparing alternatives from verifying a selection, even when the same person handles both. Keep detailed evidence requests out of the comparison.
+
+With enough contributors, consider independent discovery. To fill a known gap, explain adjacent work and what remains open. For a fresh editorial judgment, give the question and constraints without naming your favorites. If recommendations converge, combine findings and verify the story once unless a specific dispute warrants another check.
 
 Pass on the language and the same exact coverage windows and time zones, including on reassignment. Preserve partial days across midnight and retries. Distinguish topic and regional preferences from strict limits and exclusions. Coordinate reader limits across the team.
 

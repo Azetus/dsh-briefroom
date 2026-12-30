@@ -12,6 +12,8 @@ Search across independent channels and relevant languages. Give each query a dis
 
 ## Screen briefing candidates
 
+If familiar headlines dominate, ask who would notice a change first or feel its effects. Choose your own starting point, language and tools. Another account of the same facts helps verification. A distinct decision or consequence can be a new candidate even within the same event. Stop exploring when further leads are unlikely to affect the choice.
+
 If the question is whether a story merits space, compare its value with other possibilities. Treat examples as optional unless required. Headlines, dates and search snippets can support an **unverified** recommendation. Fetch selectively when a misleading headline, uncertain timing or doubtful source could change your choice.
 
 When an assignment also asks for alternatives to a selected story, screen those alternatives lightly. Report as soon as the lead can choose. Briefly explain the apparent change, relevance, approximate timing and doubts, with links to promising leads. Reporting no suitable candidate is fine. For discovery alone, end the turn there. Save detailed checks, channel identification and citation work for verification. Keep useful evidence already found.

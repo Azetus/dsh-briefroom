@@ -359,6 +359,11 @@ test('初筛可用摘要，主编决定选题，所有协作方式仍要求正�
       assert.match(prompt,/International.*Games/)
       assert.ok(prompt.includes(preferences.instructions) && prompt.includes('本期关注平台公告'))
       assert.match(prompt,/scan.*gaps.*parallel/i)
+      assert.match(prompt,/plausible gaps.*full shortlist/i)
+      assert.match(prompt,/stop when.*change the selection/i)
+      assert.match(prompt,/major developments.*equally.*reliable.*relevant.*broadens/i)
+      assert.match(prompt,/fewer.*merit coverage/i)
+      assert.match(prompt,/nothing is verifiable.*stop/i)
       assert.match(prompt,/snippets.*screening only/i)
       assert.match(prompt,/basic facts.*would you publish/i)
       assert.match(prompt,/named event.*candidate/i)
@@ -370,11 +375,13 @@ test('初筛可用摘要，主编决定选题，所有协作方式仍要求正�
         assert.match(prompt,/preferences.*strict.*exclusions/i)
         assert.match(prompt,/each member.*exact coverage windows.*time zones/i)
         assert.match(prompt,/comparisons.*separate.*verification/i)
+        assert.match(prompt,/fill a gap.*adjacent assignments/i)
+        assert.match(prompt,/independent discovery.*without seeding/i)
         assert.match(prompt,/for discovery[^.]*candidates/i)
         assert.match(prompt,/brief recommendation.*links.*no suitable lead/i)
         assert.match(prompt,/for verification[^.]*final web_fetch URLs/i)
       } else {
-        assert.doesNotMatch(prompt,/delegat\w*.*open topics|each member/i)
+        assert.doesNotMatch(prompt,/delegat\w*.*open topics|each member|adjacent assignments|without seeding/i)
       }
     }
   }
