@@ -50,7 +50,8 @@ export interface SettingsCatalog {
 }
 export interface DeliveryState {
   unconfirmed?:boolean
-  status:'queued'|'running'|'published'|'failed'|'cancelled'
+  status:'queued'|'running'|'published'|'failed'|'cancelled'|'skipped'
+  skipReason?:'newer'|'expired'
   scheduledAt:string
   error?:string
   runId?:string

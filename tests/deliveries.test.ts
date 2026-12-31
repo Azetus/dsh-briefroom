@@ -65,7 +65,7 @@ async function fixture(store=persistence(),retirement?:Promise<void>){
     return id
   }
   async function close(){disconnect();await room.close();await queue.close()}
-  return {queue,room,requests,accept,publish,close}
+  return {queue,room,requests,accept,publish,close,slots:doc.slots}
 }
 
 const start=Date.parse('2026-12-28T00:00:00Z')
@@ -115,27 +115,74 @@ test('首期失败后重启，下一期从最早未刊范围继续',async t=>{
   await restored.close()
 })
 
-test('两个时段同时补报，合刊只启动一名主编且重启后两份回执都关联正式刊物',async t=>{
-  t.mock.timers.enable({apis:['Date','setTimeout'],now:start})
+const hour=3_600_000
+const iso=(time:number)=>new Date(time).toISOString()
+
+test('跨日离线后旧提醒先到也只补最近一期，重启不重放或替旧时段推进覆盖',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:start})
   const store=persistence()
   const f=await fixture(store)
-  const morning=delivery('a'),evening=delivery('b')
-  t.mock.timers.tick(2*3_600_000)
-  const pending=Promise.all([f.accept(morning),f.accept(evening)])
-  await setImmediate()
-  t.mock.timers.runAll()
-  const [primary,secondary]=await pending
-  assert.ok(primary)
-  assert.equal(secondary,undefined)
-  assert.deepEqual(f.requests,[morning.sessionId])
+  const [a,b]=f.slots
+  a.schedule!.nextAt=iso(start+day)
+  // Monday 10:00 in Shanghai. DSH has not yet advanced last week's task.
+  Object.assign(b,{time:'10:00',timeZone:'Asia/Shanghai',days:[1],overrides:{topics:['gaming']}})
+  b.schedule!.nextAt=iso(start-7*day+2*hour)
+  const old=delivery('a')
+  t.mock.timers.tick(2*hour)
+  const recent=delivery('b')
+  t.mock.timers.tick(hour/2)
+  assert.equal(await f.accept(old),undefined)
+  assert.deepEqual(f.requests,[])
+  assert.equal([...store.receipts.entries()][0][1].window,undefined)
+  b.schedule!.nextAt=iso(start+7*day+2*hour)
+  b.schedule!.lastOccurrence=recent.scheduledAt
+  assert.ok(await f.accept(recent))
   const id=await f.publish()
+  assert.deepEqual(f.requests,[recent.sessionId])
+  assert.deepEqual(f.room.getIssues()[0].coverage?.map(c=>c.slotId),['b'])
   await f.close()
   const restored=await fixture(store)
-  const {a,b}=restored.queue.summary()
-  assert.deepEqual([a.runId,b.runId],[id,id])
-  assert.deepEqual([a.status,b.status],['published','published'])
-  assert.deepEqual(restored.room.getIssues()[0].coverage?.map(item=>item.slotId),['a','b'])
+  const summary=restored.queue.summary()
+  assert.deepEqual([summary.a.status,summary.a.skipReason,summary.b.status,summary.b.runId],['skipped','newer','published',id])
+  assert.equal(await restored.accept(old),undefined)
+  assert.deepEqual(restored.requests,[])
   await restored.close()
+})
+
+test('补刊不抢占在途主编，排队到中点或满四小时后跳过',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:start-day})
+  const f=await fixture()
+  t.after(f.close)
+  const first=delivery()
+  assert.ok(await f.accept(first))
+  t.mock.timers.tick(day)
+  const old=delivery()
+  const [a,b]=f.slots
+  a.schedule!.nextAt=iso(start+day)
+  b.schedule!.nextAt=iso(start+2*hour)
+  t.mock.timers.tick(hour-1)
+  const pending=f.accept(old)
+  await setImmediate()
+  assert.equal(f.queue.summary().a.status,'queued')
+  assert.ok(f.queue.isCurrent(first))
+  t.mock.timers.tick(1)
+  await f.publish()
+  assert.equal(await pending,undefined)
+  assert.equal(f.queue.summary().a.skipReason,'expired')
+  b.schedule!.enabled=false
+  t.mock.timers.tick(day-hour)
+  const tomorrow=delivery()
+  a.schedule!.nextAt=iso(start+2*day)
+  t.mock.timers.tick(4*hour)
+  assert.equal(await f.accept(tomorrow),undefined)
+  assert.equal(f.queue.summary().a.skipReason,'expired')
+  assert.deepEqual(f.requests,[first.sessionId])
+  t.mock.timers.tick(day-4*hour)
+  const next=delivery()
+  a.schedule!.nextAt=iso(start+3*day)
+  t.mock.timers.tick(4*hour-1)
+  assert.ok(await f.accept(next))
+  assert.equal(f.room.snapshot().edition!.configuration.coverage![0].from,first.scheduledAt)
 })
 
 test('手动执行不能被同一时段的新投递取消',async t=>{
@@ -143,6 +190,7 @@ test('手动执行不能被同一时段的新投递取消',async t=>{
   const f=await fixture()
   t.after(f.close)
   const manual=delivery('a',true)
+  t.mock.timers.tick(5*hour)
   assert.ok(await f.accept(manual))
   t.mock.timers.tick(day)
   const next=delivery()
@@ -150,6 +198,8 @@ test('手动执行不能被同一时段的新投递取消',async t=>{
   await setImmediate()
   assert.ok(f.queue.isCurrent(manual))
   assert.deepEqual(f.requests,[manual.sessionId])
+  // A punctual delivery can wait behind a manual run beyond the catch-up limit.
+  t.mock.timers.tick(5*hour)
   await f.publish()
   assert.ok(await queued)
   assert.ok(f.queue.isCurrent(next))

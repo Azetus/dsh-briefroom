@@ -229,7 +229,8 @@ type Receipt = {
   manual: boolean
   receivedAt: Millis
   runId: string
-  status: 'queued' | 'running' | 'published' | 'cancelled' | 'failed'
+  status: 'queued' | 'running' | 'published' | 'cancelled' | 'failed' | 'skipped'
+  skipReason?: 'newer' | 'expired'
   error?: string
   unconfirmed?: boolean
   window?: {scope: string, from: ISO}
@@ -246,7 +247,8 @@ type Coverage = {
 ```
 
 - `taskId` 和 `slotId` 分别指向原生任务与插件时段。`scheduledAt` 是此次原生投递的计划时刻，`sessionId` 和 `messageId` 指向接收会话及消息。`manual` 标识手动运行原生任务。`receivedAt` 为插件接收时刻，`unconfirmed` 标识未经确认的诊断。
-- 兼容的逾期投递可共享 `runId` 和本期人数要求，生效的 `maxSubagents` 不同则不合并。单改人数不重置覆盖窗口。`window` 只记初始范围下界。`Coverage` 写入采编配置及正式刊，每项描述时区和实际区间。只有正式刊的 `coverage` 才能推进已经覆盖的上界 `through`。
+- 自动补刊只考虑最近一期。若多个时段同时到期，按设置中的时段顺序选第一份。终态 `skipped` 保留投递键以防重放。`skipReason` 为 `newer` 时表示另一期优先，为 `expired` 时表示已到下一期间隔的中点或距原定时间已满 4 小时。跳过的投递没有对应的采编任务或刊物，也不保留 `window`。
+- 新投递各有独立的 `runId`，历史合刊的回执仍可共用 `runId`。`window` 只记初始范围下界。`Coverage` 写入采编配置及正式刊，每项描述时区和实际区间。只有正式刊的 `coverage` 才能推进已经覆盖的上界 `through`。单改人数不重置覆盖窗口。
 - 两处 `scope` 都是对排序后的地域数组、排序后的题材数组、范围模式和编辑要求组成的数组进行 JSON 序列化后求得的 SHA-256 十六进制摘要。覆盖历史按时段与摘要匹配。
 
 ## 4. `briefroom_events` · 事件时间线

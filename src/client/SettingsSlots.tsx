@@ -63,6 +63,7 @@ function Progress({slot,service}:{slot:SettingsSlot;service:Scheduling}) {
     {delivery && <small>{delivery.unconfirmed?t('settings.unconfirmed'):t('settings.latest')} {when(schedule.lastAt ?? delivery.scheduledAt)}
       {schedule.lastAt && Date.parse(schedule.lastAt)-Date.parse(delivery.scheduledAt)>=60_000 &&
         t('settings.originalTime',{time:when(delivery.scheduledAt)})} · {t('settings.'+delivery.status)}
+      {delivery.status==='skipped' && delivery.skipReason && ' · '+t('settings.skipReason.'+delivery.skipReason)}
       {delivery.status==='published' && delivery.read!==undefined && ' · '+t(delivery.read?'settings.read':'settings.unread')}
     </small>}
     {delivery?.error && <p>{message(delivery.error)}</p>}

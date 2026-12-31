@@ -13,6 +13,8 @@ dsh-briefroom is a personal news editor for [DeepSeek Harness](https://deepseek-
 - **Schedule different editions.** Choose topics, regions, language, and writing style separately for your morning and evening briefings. Pick a model and ask the editor to work alone or with subagents.
 - **Manage your interests.** Personalization is on by default. DSH can use what you read and ask about to help select future stories. You can review, correct, or clear the interests it remembers.
 
+When DSH restarts, only the latest missed edition is eligible for catch-up. The window closes halfway to the next scheduled edition or four hours after the missed time, whichever comes first. You can still generate a briefing manually at any time.
+
 Briefroom stores memory on the machine running DSH. When updating your interests, DSH may send relevant reading activity and questions to your model provider.
 
 ## Installation
