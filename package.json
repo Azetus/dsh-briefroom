@@ -4,6 +4,24 @@
   "private": true,
   "description": "Read and explore personal news briefings in DeepSeek Harness.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Azetus/dsh-briefroom.git"
+  },
+  "homepage": "https://github.com/Azetus/dsh-briefroom#readme",
+  "bugs": {
+    "url": "https://github.com/Azetus/dsh-briefroom/issues"
+  },
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "news",
+    "brief",
+    "briefing",
+    "ai"
+  ],
   "type": "module",
   "engines": {
     "dsh": ">=0.4.0-rc.1",
@@ -21,7 +39,10 @@
     "skills/*/SKILL.md",
     "guidance/*.md",
     "cordis.patch.yml",
-    "README.zh.md"
+    "LICENSE",
+    "README.md",
+    "README.zh.md",
+    "THIRD_PARTY_NOTICES.txt"
   ],
   "dsh": {
     "bundle": {
@@ -39,7 +60,9 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "bundle": "npm run build && node scripts/bundle.mjs",
+    "bundle": "node scripts/bundle.mjs",
+    "release:dry-run": "node scripts/publish.mjs --dry-run",
+    "release:publish": "node scripts/publish.mjs",
     "preview": "node scripts/preview.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"tests/*.test.ts\"",

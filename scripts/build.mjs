@@ -3,18 +3,19 @@ import { build } from 'esbuild'
 
 const { name } = JSON.parse(await readFile('package.json', 'utf8'))
 
-await build({
+const host = await build({
   entryPoints: ['src/index.ts'],
   outfile: 'lib/index.js',
   platform: 'node',
   target: 'node22',
   format: 'esm',
   bundle: true,
+  metafile: true,
 })
 
 // DSH provides React and its shared primitives. The renderer mounts and removes CSS
 // from the module manifest alongside the corresponding plugin registration.
-const { outputFiles } = await build({
+const { outputFiles, metafile: client } = await build({
   entryPoints: ['src/client/index.tsx'],
   outfile: 'lib/client.js',
   platform: 'browser',
@@ -22,8 +23,10 @@ const { outputFiles } = await build({
   format: 'cjs',
   external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives/client'],
   bundle: true,
+  metafile: true,
   write: false,
 })
+export const metafiles = [host.metafile, client]
 const js = outputFiles.find(file => file.path.endsWith('.js'))
 const css = outputFiles.find(file => file.path.endsWith('.css'))
 if (!js || !css) throw new Error('Expected the Briefroom client and its stylesheet.')

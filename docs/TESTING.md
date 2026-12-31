@@ -2,6 +2,19 @@
 
 日常运行 `npm run typecheck`、`npm test` 和 `npm run build`。离线测试使用项目依赖，验证核心业务风险，无需安装 DSH。类型检查只覆盖项目实际引用的类型，不能证明新版宿主运行时兼容。
 
+## npm 发布预演
+
+在仓库根目录运行以下命令。需要已安装的项目依赖、可用的 `tar` 命令和 npm 官方注册表连接。
+
+```sh
+npm run bundle
+npm run release:dry-run
+```
+
+`bundle` 生成 `bundles/dsh-briefroom-<版本号>.tgz`，供离线安装和 npm 发布共用。根项目保留 `private: true`。只有发布包移除该字段，并根据构建实际使用的依赖生成 `THIRD_PARTY_NOTICES.txt`。
+
+预演会重新构建并逐文件核对已有安装包，检查 npm 上的同名版本和标签，再执行 `npm publish --dry-run`。若包已过期，重新打包后再预演。**`npm run release:publish` 会实际提交发布**，使用相同的校验流程。
+
 ## 升级 DSH 时
 
 在仓库根目录依次传入目标路径、预期版本号和可选的 `playwright-core` 包目录。路径指向 Windows Desktop 安装目录或 npm 安装的 DSH CLI 入口。CLI 使用当前 Node，请先确认它满足目标版本的要求。
