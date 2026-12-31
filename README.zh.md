@@ -28,9 +28,9 @@ dsh-briefroom 是 [DeepSeek Harness](https://deepseek-harness.github.io/deepseek
 
 ### DSH 官方桌面版
 
-点击左侧栏 “插件” -> "添加插件"，在添加插件弹窗输入 **`dsh-briefroom`**，或指定版本 **`dsh-briefroom@<version>`**。若需要离线安装，请在弹窗中输入 tgz 的**绝对路径**。
+点击左侧栏 “插件” -> “添加插件”，在添加插件弹窗输入 **`dsh-briefroom`**，或指定版本 **`dsh-briefroom@<version>`**。若需要离线安装，请在弹窗中输入 tgz 的**绝对路径**。
 
-### 安装至特定 dsh profile
+### 安装至特定 DSH profile
 
 > 以 web 为例
 
