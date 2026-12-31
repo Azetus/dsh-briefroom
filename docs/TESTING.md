@@ -2,9 +2,9 @@
 
 日常运行 `npm run typecheck`、`npm test` 和 `npm run build`。离线测试使用项目依赖，验证核心业务风险，无需安装 DSH。类型检查只覆盖项目实际引用的类型，不能证明新版宿主运行时兼容。
 
-## npm 发布预演
+## 本地打包与 npm 暂存
 
-在仓库根目录运行以下命令。需要已安装的项目依赖、可用的 `tar` 命令和 npm 官方注册表连接。
+发布工具使用 Node 24 和 npm 12.0.2，需要 `tar` 命令。安装项目依赖后，在仓库根目录打包并预演。预演和暂存均需连接 npm 官方注册表。
 
 ```sh
 npm run bundle
@@ -13,7 +13,23 @@ npm run release:dry-run
 
 `bundle` 生成 `bundles/dsh-briefroom-<版本号>.tgz`，供离线安装和 npm 发布共用。根项目保留 `private: true`。只有发布包移除该字段，并根据构建实际使用的依赖生成 `THIRD_PARTY_NOTICES.txt`。
 
-预演会重新构建并逐文件核对已有安装包，检查 npm 上的同名版本和标签，再执行 `npm publish --dry-run`。若包已过期，重新打包后再预演。**`npm run release:publish` 会实际提交发布**，使用相同的校验流程。
+本地预演会重新构建，逐文件核对已有安装包，检查 npm 上的同名版本和标签，再执行 `npm stage publish --dry-run`。已公开或已有对应标签的版本会跳过。若安装包过期，重新打包后再预演。
+
+**`npm run release:stage` 会上传已有安装包，等待维护者审批。** 请用有权限的 npm 账号登录。选择本地或 GitHub Release 其中一种方式暂存同一版本。
+
+## GitHub Actions
+
+- `ci.yml` 在向 `main`、`dev` 推送或发起 PR 时，在 Ubuntu 和 Windows 检查类型、运行离线测试并打包。DSH 升级检查仍按需单独运行。
+- `publish-npm.yml` 支持手动运行和 GitHub Release 发布事件。手动运行与预发布仅构建和保存 Actions 制品，保留 14 天。正式 Release 的标签必须与 `package.json` 版本对应，例如版本 `0.1.1` 使用 `v0.1.1`。只推送标签不会触发暂存。
+- 正式 Release 在 Ubuntu 上构建并检查安装包。独立的暂存任务核对 SHA-256 和包清单，通过 OIDC 暂存同一份安装包。只有该任务有 `id-token: write`。工作流不修改 GitHub Release 附件。
+
+首次使用前，在 npm 的 `dsh-briefroom` 包设置中添加 [GitHub Actions Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)。所有者填 `Azetus`，仓库填 `dsh-briefroom`，工作流文件名填 `publish-npm.yml`，环境名称留空。仅允许 `npm stage publish`，不授予直接发布和修改 dist-tag 的权限。无需在 GitHub 配置 npm 令牌。
+
+## 审批暂存版本
+
+在 npmjs.com 的 **Staged Packages** 中检查版本与内容，或在本地运行 `npm stage list dsh-briefroom` 和 `npm stage view <stage-id>`。确认后在网页点击 **Approve**，或运行 `npm stage approve <stage-id>` 并完成两步验证。只有审批后版本才会公开。
+
+若暂存中断或重跑时报版本冲突，先检查待审批列表。工作流的 OIDC 凭证不能查询此列表，切勿将暂存失败视为已发布。
 
 ## 升级 DSH 时
 

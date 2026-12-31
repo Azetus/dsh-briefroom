@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { archive, filename, files, npm, verifyArchive } from './release.mjs'
+import { archive, buildFiles, filename, npm, verifyArchive } from './release.mjs'
 
+const files = await buildFiles()
 const output = dirname(archive)
 await mkdir(output, { recursive: true })
 const stage = await mkdtemp(join(output, '.pack-'))
@@ -13,7 +14,7 @@ try {
     await writeFile(target, contents)
   }
   npm(['pack', '--offline', '--ignore-scripts'], stage)
-  verifyArchive(join(stage, filename))
+  verifyArchive(join(stage, filename), files)
   await rename(join(stage, filename), archive)
   console.log(archive)
 } finally {

@@ -1,11 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { glob, readFile, readdir } from 'node:fs/promises'
 import { join, posix } from 'node:path'
-import { metafiles } from './build.mjs'
 
 // esbuild also lists inputs that were fully tree-shaken. Include only packages
 // that contributed bytes, resolving the innermost installed copy for each input.
-async function thirdPartyNotices() {
+async function thirdPartyNotices(metafiles) {
   const roots = new Set()
   for (const { outputs } of metafiles) {
     for (const { inputs } of Object.values(outputs)) {
@@ -43,29 +42,34 @@ export const { name, version } = manifest
 export const filename = `${name}-${version}.tgz`
 export const archive = join('bundles', filename)
 
-// Both commands build from the current checkout. Only bundle.mjs replaces the
-// tarball, so a stale archive cannot silently become the one being published.
-export const files = new Map([['package.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n')]])
-for (const pattern of manifest.files) {
-  if (pattern === 'THIRD_PARTY_NOTICES.txt') {
-    files.set(pattern, await thirdPartyNotices())
-    continue
-  }
-  const matches = await Array.fromAsync(glob(pattern))
-  if (!matches.length) throw new Error(`Missing bundle input: ${pattern}`)
-  for (const path of matches) {
-    const key = path.replaceAll('\\', '/')
-    if (key.startsWith('docs/') || key.startsWith('../') || posix.isAbsolute(key) || files.has(key)) {
-      throw new Error(`Unexpected bundle input: ${key}`)
+export const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n')
+
+// The OIDC job checks the already-verified artifact without loading build dependencies.
+export async function buildFiles() {
+  const { metafiles } = await import('./build.mjs')
+  const files = new Map([['package.json', manifestBytes]])
+  for (const pattern of manifest.files) {
+    if (pattern === 'THIRD_PARTY_NOTICES.txt') {
+      files.set(pattern, await thirdPartyNotices(metafiles))
+      continue
     }
-    files.set(key, await readFile(path))
+    const matches = await Array.fromAsync(glob(pattern))
+    if (!matches.length) throw new Error(`Missing bundle input: ${pattern}`)
+    for (const path of matches) {
+      const key = path.replaceAll('\\', '/')
+      if (key.startsWith('docs/') || key.startsWith('../') || posix.isAbsolute(key) || files.has(key)) {
+        throw new Error(`Unexpected bundle input: ${key}`)
+      }
+      files.set(key, await readFile(path))
+    }
   }
-}
-for (const key of ['LICENSE', 'README.md', 'README.zh.md', 'THIRD_PARTY_NOTICES.txt', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js']) {
-  if (!files.get(key)?.length) throw new Error(`Missing or empty release file: ${key}`)
+  for (const key of ['LICENSE', 'README.md', 'README.zh.md', 'THIRD_PARTY_NOTICES.txt', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js']) {
+    if (!files.get(key)?.length) throw new Error(`Missing or empty release file: ${key}`)
+  }
+  return files
 }
 
-export function verifyArchive(path) {
+export function verifyArchive(path, files) {
   const entries = execFileSync('tar', ['-tf', path], { encoding: 'utf8' }).trimEnd().split(/\r?\n/)
   const expected = [...files.keys()].map(key => 'package/' + key).sort()
   if (entries.length !== expected.length || entries.sort().some((item, i) => item !== expected[i])) {

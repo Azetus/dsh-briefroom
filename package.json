@@ -61,8 +61,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "bundle": "node scripts/bundle.mjs",
-    "release:dry-run": "node scripts/publish.mjs --dry-run",
-    "release:publish": "node scripts/publish.mjs",
+    "release:dry-run": "node scripts/stage.mjs --dry-run",
+    "release:stage": "node scripts/stage.mjs",
     "preview": "node scripts/preview.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"tests/*.test.ts\"",
