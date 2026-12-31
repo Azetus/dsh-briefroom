@@ -20,7 +20,7 @@ import { Sheet } from './Sheet.tsx'
 import { IssuePicker } from './IssuePicker.tsx'
 import type { Issue, Story } from './issues.ts'
 import {
-  compose, editionProgress, expand, hasStory, hasUpstream, latestPlace, listStories, lookup, move, publishedKey, questionLimit, questionMemory,
+  compose, draftReferences, editionProgress, expand, hasStory, hasUpstream, latestPlace, listStories, lookup, move, publishedKey, questionLimit, questionMemory,
   issueLabels, restore, resume, selectionLimit, step, toggle, webLink,
 } from './reader.ts'
 import type { Entries, Place, Reader } from './reader.ts'
@@ -79,9 +79,9 @@ function Draft({ reader, change, current, toggleId, choose, entries, submit, tra
   const {t,locale}=useLocale()
   const { draft, selected } = reader
   const text = useRef<HTMLTextAreaElement>(null)
-  const focus = selected.length === 1 ? lookup(selected[0], entries)?.story : current
-  const suggestions = selected.length > 1 ? [t('reader.related'), t('reader.updates')] : focus?.questions
-  const ids = selected.length || !current ? selected : [current.id]
+  const ids = draftReferences(reader,current)
+  const suggestions = ids.length > 1 ? [t('reader.related'), t('reader.updates')]
+    : ids.length ? lookup(ids[0], entries)?.story.questions : undefined
   const ready = !!draft.trim() && draft.length <= questionLimit && !waiting && !pending
   return <section className="br-draft" aria-label={t('reader.draft')}>
     {suggestions && <div className="br-suggest">
@@ -104,6 +104,7 @@ function Draft({ reader, change, current, toggleId, choose, entries, submit, tra
           </button>
         })}
       </div>}
+      {draft && !selected.length && <small className="br-issue-scope">{t('reader.issueScope')}</small>}
       <div className="br-write">
         <button className="br-add br-icon" onClick={choose} title={t('reader.pick')} aria-label={t('reader.pick')}><Plus size={18}/></button>
         <textarea aria-label={t('reader.editQuestion')} rows={1} placeholder={selected.length ? t('reader.askSelected') :
@@ -240,6 +241,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [source, setSource] = useState<Story | null>(null)
   const [target, setTarget] = useState<Target>({ at:'restore' })
+  const [readingFocus, setReadingFocus] = useState<number | null | undefined>(undefined)
   const [back, setBack] = useState<{place: Place; y: number} | null>(null)
   const [storageError, setStorageError] = useState(false)
   const room = useRef<HTMLDivElement>(null)
@@ -363,17 +365,17 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
   const done = view === 'finish'
   const library = view === 'saved'
   const chat = !over && !library
-  const replyTo = reader.context[issue.id]?.replyTo ?? (done ? undefined : index)
-  const current = chat && replyTo !== undefined ? issue.stories[replyTo] : undefined
+  const focus = readingFocus === undefined ? reader.context[issue.id]?.replyTo ?? (done ? null : index) : readingFocus
+  const current = chat && focus !== null ? issue.stories[focus] : undefined
   const submit = (repeat?: Exchange) => {
     if (pending || asking.waiting) return
     const question = repeat?.question ?? reader.draft.trim()
-    const storyIds = repeat?.storyIds ?? selected
+    const storyIds = repeat?.storyIds ?? draftReferences(reader,current)
     if (!question || question.length > questionLimit) return
     void asking.run(async () => {
       if (!chat) go(resume(reader, issue), true, 'bottom')
       else setTarget({ at:'bottom' })
-      const focusId=repeat ? repeat.focusId : !storyIds.length ? current?.id : undefined
+      const focusId = repeat?.focusId
       await onQuestion({ issueId: issue.id, storyIds, question, ...(focusId && {focusId}), after: thread.length,
         ...questionMemory(memory.memoryVersion,question,inserted.current,repeat) })
       // A delayed acknowledgement must not discard a newer draft or selection.
@@ -382,7 +384,7 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
     })
   }
   const transfer = (item?: Exchange) => {
-    const ids = item?.storyIds ?? (selected.length || !current || reader.draft ? selected : [current.id])
+    const ids = item?.storyIds ?? draftReferences(reader,current)
     const text = item ? [t('reader.readerQuestion'),item.question,'',t('reader.editorAnswer'),item.answer].join('\n') : reader.draft
     onAsk(compose(ids, text, catalog, issue, t, locale))
   }
@@ -464,11 +466,12 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
       </section>
       {!library && !over && <div className="br-progress" aria-label={t('reader.progress')}>
         <div>{issue.stories.map((item,i) => <button key={item.id} title={item.title}
-          aria-label={t('reader.story',{n:i+1})+' · '+item.title} aria-current={i === index && !done ? 'step' : undefined}
+          aria-label={t('reader.story',{n:i+1})+' · '+item.title} aria-current={i === focus ? 'step' : undefined}
           onClick={() => go({...place, index:i, view:'story'}, false, i)} data-lit={hasStory(thread,i)}/>)}</div>
-        <span aria-live="polite">{number(index)} <em>/ {number(issue.stories.length-1)}</em></span>
+        <span aria-live="polite">{number(focus ?? index)} <em>/ {number(issue.stories.length-1)}</em></span>
       </div>}
       {chat && <Thread key={issue.id} issue={issue} thread={thread} index={index} done={done}
+        focus={focus} onFocus={setReadingFocus}
         exchanges={exchanges} actions={{ entries: allStories, onOpen, retry: submit, transfer, busy: !!pending || asking.waiting }}
         target={target} jump={jump} source={setSource} more={more} next={() => navigate(1)} latest={latest}
         bookmark={controls}

@@ -74,6 +74,50 @@ export const listStories = (catalog: Issue[]) =>
 export type Entries = ReturnType<typeof listStories>
 export const lookup = (id: string, entries: Entries) => entries.find(item => item.story.id === id)
 
+// Once typing starts, even an empty selection is deliberate (the whole issue).
+export function draftReferences({draft, selected}: Pick<Reader, 'draft' | 'selected'>, current?: Story) {
+  return selected.length || draft || !current ? selected : [current.id]
+}
+
+export function focusForTurn(issue: Issue, item: Turn | Exchange): number | null {
+  if ('kind' in item) return item.kind === 'finish' ? null : item.index
+  if (item.issueId !== issue.id || item.storyIds.length !== 1) return null
+  const index = issue.stories.findIndex(story => story.id === item.storyIds[0])
+  return index < 0 ? null : index
+}
+
+type FocusBlock = { top: number; bottom: number; focus: number | null }
+
+// Share the transcript's sticky edge with focus tracking. On a barely
+// overflowing page both the first and last message must remain reachable.
+export function edgeThreshold(maxScroll: number) {
+  return Math.min(8, maxScroll / 2)
+}
+
+// Block bounds are relative to the transcript viewport. Give short messages
+// at each end a chance to take focus even if they cannot reach the guide.
+export function focusAt(view: { top: number; height: number; total: number }, blocks: FocusBlock[],
+  previous?: number | null): number | null {
+  if (!blocks.length) return null
+  const max = view.total - view.height
+  if (max - view.top <= edgeThreshold(max)) return blocks[blocks.length - 1].focus
+  if (view.top <= edgeThreshold(max)) return blocks[0].focus
+  const guide = view.height * 0.4
+  let nearest = blocks[0]
+  let distance = Infinity
+  for (const block of blocks) {
+    const gap = Math.max(block.top - guide, guide - block.bottom)
+    if (gap < distance) {
+      nearest = block
+      distance = gap
+    }
+  }
+  // Hold the previous side through the gap and 8 px past the boundary.
+  if (distance > -8 && previous !== undefined &&
+    blocks.some(block => block.focus === previous && block.bottom > 0 && block.top < view.height)) return previous
+  return nearest.focus
+}
+
 export function hasStory(thread: Turn[], index: number) {
   return thread.some(t => t.index === index && (t.kind === 'story' || t.kind === 'next'))
 }

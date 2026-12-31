@@ -87,8 +87,7 @@
 .br-transcript .br-reply { width:fit-content; max-width:var(--br-width); margin:0 0 16px auto; }
 .br-reply small { display:block; margin-bottom:5px; padding-bottom:5px; border-bottom:1px solid var(--br-edge); color:var(--br-copy); font-size:12px; }
 .br-responses .br-native { gap:8px; }
-.br-responses .br-latest, .br-responses small { margin-right:auto; font-size:12px; color:var(--br-dim); }
-.br-responses .br-latest { padding:9px; color:var(--br-accent); }
+.br-responses .br-latest { margin-right:auto; font-size:12px; padding:9px; color:var(--br-accent); }
 .br-room .br-typing { background:var(--br-top); padding:15px 16px; gap:4px; border-radius:var(--dsw-radius-xl); }
 .br-typing i { width:6px; height:6px; border-radius:50%; background:var(--br-dim); }
 @media (prefers-reduced-motion:no-preference) {
@@ -143,7 +142,6 @@
   .br-chat .br-story-tools button { font-size:11.5px; padding-inline:4px; }
   .br-chat .br-story-tools .br-bookmark { width:25px; }
   .br-reader .br-fine { font-size:10px; }
-  .br-responses small { font-size:11px; white-space:nowrap; }
 }
 @container briefroom (max-width:390px) {
   .br-responses .br-latest span { display:none; }

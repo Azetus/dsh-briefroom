@@ -43,7 +43,7 @@ export type QuestionActions = {
   busy: boolean
 }
 
-export function Question({ item, actions }: { item: Exchange; actions: QuestionActions }) {
+export function Question({ item, actions, focus }: { item: Exchange; actions: QuestionActions; focus: number | null }) {
   const {t,locale,message}=useLocale()
   const { entries, onOpen, retry, transfer, busy } = actions
   const { sessionId, status, question, answer, storyIds } = item
@@ -56,7 +56,7 @@ export function Question({ item, actions }: { item: Exchange; actions: QuestionA
     const edition = item.issueId === issue.id ? '' : [labels.date, labels.edition, labels.time].filter(Boolean).join(' ') + ' · '
     return edition+t('reader.story',{n:index+1})+' · '+(story.label ?? story.title)
   })
-  return <section className="br-turn br-question" aria-label={t('reader.followUp')}>
+  return <section className="br-turn br-question" data-focus={focus ?? 'issue'} aria-label={t('reader.followUp')}>
     <UserMessageBubble className="br-reply" aria-label={t('reader.myQuestion')}>
       <small>{names.length ? names.join('　/　') : t('reader.thisIssue')}</small>
       <span>{question}</span>

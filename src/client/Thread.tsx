@@ -10,7 +10,7 @@ import type { Story, Issue } from './issues.ts'
 import type { Exchange } from '../shared.ts'
 import { Formatted, Question } from './Question.tsx'
 import type { QuestionActions } from './Question.tsx'
-import { lookup, hasDetails, publishedKey, readingLines, timeline } from './reader.ts'
+import { edgeThreshold, focusAt, focusForTurn, lookup, hasDetails, hasStory, publishedKey, readingLines, timeline } from './reader.ts'
 import type { Turn } from './reader.ts'
 import './thread.css'
 
@@ -18,6 +18,7 @@ export type Target = { at: number | 'reply' | 'restore' | 'bottom' }
 
 type Props = {
   issue: Issue; thread: Turn[]; index: number; done: boolean; target: Target
+  focus: number | null; onFocus: (index: number | null) => void
   exchanges: Exchange[]; actions: QuestionActions
   skip?: () => void
   jump: (id: string) => void; source: (story: Story) => void
@@ -39,7 +40,7 @@ function TranscriptItem({ props, turn, previous, visible, skip }: {
   const historical = done || index !== turn.index
   const quoted = turn.kind === 'more' && (previous?.index !== turn.index || previous.kind === 'finish')
   const picked = selected.includes(story.id)
-  return <section className="br-turn" data-story={overview ? turn.index : undefined}
+  return <section className="br-turn" data-story={overview ? turn.index : undefined} data-focus={focusForTurn(issue,turn) ?? 'issue'}
     aria-label={turn.kind === 'finish' ? t('reader.end') : story.title}>
     {turn.kind !== 'story' && <UserMessageBubble className="br-reply" aria-label={t('reader.myReply')}>
       {quoted && <small>{t('reader.story',{n:turn.index+1})} · {story.label ?? story.title}</small>}
@@ -77,18 +78,51 @@ function TranscriptItem({ props, turn, previous, visible, skip }: {
 
 // Keep the position independent from the publication cursor. Reading back
 // through old replies should never rewind the next-story button.
-function useTranscript(key: string, target: Target, visible: number, exchanges: Exchange[]) {
+function useTranscript(props: Props, visible: number) {
+  const { issue, target, exchanges, thread, onFocus } = props
+  const key = publishedKey + '.scroll.' + issue.id
   const ref = useRef<HTMLDivElement>(null)
   const bottom = useRef(true)
+  const top = useRef(0)
+  const frame = useRef<number | undefined>(undefined)
+  const focused = useRef<number | null | undefined>(undefined)
+  const tail = useRef<Element | null>(null)
   const [away, setAway] = useState(false)
-  const track = (node: HTMLDivElement) => {
-    bottom.current = node.scrollHeight - node.clientHeight - node.scrollTop < 24
+  const remember = (node: HTMLDivElement) => {
+    top.current = node.scrollTop
+    tail.current = node.lastElementChild
+    const max = node.scrollHeight - node.clientHeight
+    bottom.current = max - node.scrollTop <= edgeThreshold(max)
     setAway(!bottom.current)
   }
-  const latest = () => {
+  const measure = (node: HTMLDivElement, previous?: number | null) => {
+    const origin = node.getBoundingClientRect().top
+    const blocks = Array.from(node.querySelectorAll<HTMLElement>(':scope > [data-focus]'), item => {
+      const rect = item.getBoundingClientRect()
+      return { top: rect.top - origin, bottom: rect.bottom - origin,
+        focus: item.dataset.focus === 'issue' ? null : Number(item.dataset.focus) }
+    })
+    return focusAt({top:node.scrollTop, height:node.clientHeight, total:node.scrollHeight}, blocks, previous)
+  }
+  const publish = (index: number | null) => {
+    if (focused.current === index) return
+    focused.current = index
+    onFocus(index)
+  }
+  const track = () => {
     const node = ref.current!
-    node.scrollTop = node.scrollHeight
-    track(node)
+    // An explicit jump wins even if the browser clamps its scroll position.
+    if (top.current === node.scrollTop || frame.current !== undefined) return
+    frame.current = requestAnimationFrame(() => {
+      frame.current = undefined
+      if (top.current === node.scrollTop) return
+      // A shorter dock can clamp scrollTop before ResizeObserver runs. That
+      // layout change must not undo a jump to an explicitly selected story.
+      const max = node.scrollHeight - node.clientHeight
+      if (top.current > max && node.scrollTop >= max - 1) return
+      remember(node)
+      publish(measure(node, focused.current))
+    })
   }
   useLayoutEffect(() => {
     const node = ref.current!
@@ -105,11 +139,21 @@ function useTranscript(key: string, target: Target, visible: number, exchanges: 
       if (item) y = item.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop - 12
     }
     node.scrollTop = y
-    track(node)
+    remember(node)
+    publish(typeof at === 'number' ? at : measure(node))
+    return () => {
+      if (frame.current !== undefined) cancelAnimationFrame(frame.current)
+      frame.current = undefined
+    }
   }, [target, key])
   useLayoutEffect(() => {
-    if (bottom.current) latest()
-  }, [visible, exchanges])
+    if (!bottom.current || frame.current !== undefined) return
+    const node = ref.current!
+    const changed = tail.current !== node.lastElementChild
+    node.scrollTop = node.scrollHeight
+    remember(node)
+    if (changed) publish(measure(node))
+  }, [visible, exchanges, thread])
   useLayoutEffect(() => {
     const node = ref.current!
     const save = () => {
@@ -119,10 +163,14 @@ function useTranscript(key: string, target: Target, visible: number, exchanges: 
       } catch { /* Keep the conversation usable without storage. */ }
     }
     const size = new ResizeObserver(() => {
-      if (!node.clientHeight) return
-      // A resize should not hide the opening greeting on small screens.
-      if (bottom.current && node.querySelectorAll('.br-turn').length > 1) node.scrollTop = node.scrollHeight
-      track(node)
+      if (!node.clientHeight || frame.current !== undefined) return
+      const max = node.scrollHeight - node.clientHeight
+      // Hiding suggestions can enlarge the viewport while reading back. Keep
+      // enough room to scroll back to the latest message even after clamping.
+      if (!bottom.current && max - node.scrollTop <= edgeThreshold(max)) {
+        node.scrollTop = Math.max(0, max - edgeThreshold(max) - 1)
+      } else if (bottom.current && node.childElementCount > 1) node.scrollTop = max
+      remember(node)
     })
     size.observe(node)
     window.addEventListener('pagehide', save)
@@ -136,14 +184,16 @@ function useTranscript(key: string, target: Target, visible: number, exchanges: 
 }
 
 export function Thread(props: Props) {
-  const { issue, thread, index, done, target, more, next, reread, review, children, exchanges, actions } = props
+  const { issue, thread, index, focus, done, target, more, next, reread, review, children, exchanges, actions } = props
   const {t}=useLocale()
   const last = thread.length-1
   const count = readingLines(issue,thread[last],t).length
   const rows = timeline(thread, exchanges)
   const [visible, setVisible] = useState(Infinity)
-  const { ref, away, track } = useTranscript(publishedKey + '.scroll.' + issue.id, target, visible, exchanges)
+  const { ref, away, track } = useTranscript(props, visible)
   const atEnd = index === issue.stories.length-1
+  const reviewing = focus !== index || (away && rows.length > 1)
+  const expandable = focus !== null && hasStory(thread,focus) && !hasDetails(thread,focus)
   // Persist the complete turn immediately. Only the presentation is timed.
   useLayoutEffect(() => {
     setVisible(target.at === 'reply' && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Infinity)
@@ -156,9 +206,9 @@ export function Thread(props: Props) {
   return <>
     <div className="br-history">
       <div className="br-transcript" ref={ref} role="log" aria-label={t('reader.chatLog')} tabIndex={0}
-        onScroll={event => track(event.currentTarget)}>
+        onScroll={track}>
         {rows.map((turn,i) => {
-          if ('question' in turn) return <Question key={turn.id} item={turn} actions={actions}/>
+          if ('question' in turn) return <Question key={turn.id} item={turn} actions={actions} focus={focusForTurn(issue,turn)}/>
           const previous = rows[i-1]
           return <TranscriptItem key={turn.kind + turn.index} turn={turn} previous={previous && 'kind' in previous ? previous : undefined}
             props={props} visible={turn === thread[last] ? visible : Infinity} skip={() => setVisible(Infinity)}/>
@@ -170,16 +220,16 @@ export function Thread(props: Props) {
         {away && rows.length > 1 && <button onClick={props.latest} className="br-latest" aria-label={t('reader.latest')} title={t('reader.latest')}>
           <ArrowDown size={15}/><span>{t('reader.latest')}</span>
         </button>}
-        {!away && !done && thread[last].kind === 'more' && thread[last].index !== index &&
-          <small>{t('reader.resumeAt',{n:index+1})}</small>}
+        {!done && !reviewing && props.skip && expandable && <button className="br-icon" aria-label={t('reader.skip')}
+          title={t('reader.skipHint')} onClick={props.skip}><SkipForward size={16}/></button>}
+        {expandable && <Button variant="outline" className="br-native" onClick={() => more(focus)}>{t('reader.more')}</Button>}
         {done ? <>
           <Button variant="outline" className="br-native" onClick={reread}><RotateCcw size={15}/>{t('reader.reread')}</Button>
           <Button variant="primary" className="br-native" onClick={review}>{t('reader.reviewIssue')}<ArrowRight size={16}/></Button>
         </> : <>
-          {props.skip && !hasDetails(thread,index) && <button className="br-icon" aria-label={t('reader.skip')}
-            title={t('reader.skipHint')} onClick={props.skip}><SkipForward size={16}/></button>}
-          {!hasDetails(thread,index) && <Button variant="outline" className="br-native" onClick={() => more(index)}>{t('reader.more')}</Button>}
-          <Button variant="primary" className="br-native" onClick={next}>{atEnd ? t('reader.finish') : t('reader.next')}<ArrowRight size={17}/></Button>
+          <Button variant="primary" className="br-native" onClick={next}>
+            {atEnd ? t('reader.finish') : reviewing ? t('reader.continueAt',{n:index+2}) : t('reader.next')}<ArrowRight size={17}/>
+          </Button>
         </>}
       </div>
       {children}
