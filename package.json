@@ -42,7 +42,8 @@
     "bundle": "npm run build && node scripts/bundle.mjs",
     "preview": "node scripts/preview.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test \"tests/*.test.ts\""
+    "test": "node --experimental-strip-types --test \"tests/*.test.ts\"",
+    "test:upstream": "node scripts/check-upstream.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.3.0",
