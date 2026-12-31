@@ -188,9 +188,6 @@
 .br-sheet-foot { margin-top:18px; position:sticky; bottom:0; padding-block:10px; background:var(--br-top); flex-wrap:wrap; }
 .br-sheet .br-help { font-size:13px; color:var(--br-dim); padding:10px 0; }
 .br-sheet .br-line,.br-sheet .br-pick { display:flex; align-items:center; gap:12px; width:100%; padding:15px 5px; text-align:left; border-radius:0; border-top:1px solid var(--br-edge); justify-content:flex-start; }
-.br-issue-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; border-top:1px solid var(--br-edge); }
-.br-issue-row .br-line { border-top:0; }
-.br-issue-row .br-icon { color:var(--br-dim); }
 .br-line>span, .br-pick>span { flex:1; min-width:0; overflow-wrap:anywhere; }
 .br-line small,.br-line strong { display:block; }
 .br-line strong { font-size:15px; line-height:1.65; }

@@ -1,9 +1,8 @@
 import { useLocale, type Translate } from './i18n.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
 import {
   IconSendOutlineMedium, IconPlusOutlineMedium as Plus, IconCloseOutlineRegular as X,
-  IconCheckOutlineMedium as Check, IconChevronDownOutlineRegular as ChevronDown,
+  IconChevronDownOutlineRegular as ChevronDown,
   IconChevronLeftOutlineRegular as ChevronLeft, IconFlatListOutlineRegular as List,
   IconLayersOutlineRegular as Layers, IconClockOutlineRegular as History,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -17,6 +16,8 @@ import type { BriefroomProps, Exchange } from '../shared.ts'
 import { statusLabel } from './Question.tsx'
 import { Tracker } from './Tracker.tsx'
 import { Citation } from './Citation.tsx'
+import { Sheet } from './Sheet.tsx'
+import { IssuePicker } from './IssuePicker.tsx'
 import type { Issue, Story } from './issues.ts'
 import {
   compose, editionProgress, expand, hasStory, hasUpstream, latestPlace, listStories, lookup, move, publishedKey, questionLimit, questionMemory,
@@ -41,26 +42,6 @@ function Wordmark() {
     </svg>
     <span>Briefroom</span>
   </div>
-}
-
-function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  const {t}=useLocale()
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const node = ref.current!
-    node.showModal()
-    return () => node.close()
-  }, [])
-  return <dialog ref={ref} className="br-dialog" aria-label={title}
-    onCancel={event => { event.preventDefault(); close() }}
-    onClick={event => { if (event.target === event.currentTarget) close() }}>
-    <div className="br-sheet">
-      <div className="br-row br-sheet-title">
-        <strong>{title}</strong><button type="button" className="br-icon" aria-label={t('reader.close')} onClick={close}><X size={19}/></button>
-      </div>
-      {children}
-    </div>
-  </dialog>
 }
 
 function Sources({ story }: { story: Story }) {
@@ -524,23 +505,8 @@ function ReadingRoom({onAsk, onQuestion, onOpen, onGenerate, onCancel, onRead, e
     {overlay && typeof overlay==='object' && <Sheet title={t('reader.events')} close={close}>
       <Tracker storyId={overlay.storyId} jump={jump}/>
     </Sheet>}
-    {overlay === 'issues' && <Sheet title={t('reader.switch')} close={close}>
-      {snapshot.issues.map(it => {
-        const {date,edition,time,day}=issueLabels(it,t,locale)
-        const sessionId = 'sessionId' in it && it.sessionId
-        return <div key={it.id} className="br-issue-row">
-          <button className="br-line" onClick={() => switchIssue(it)}>
-            <EditionIcon issue={it}/>
-            <span><strong>{date} · {edition} {time}</strong>
-              <small>{day} · {t('reader.storyCount',{count:it.stories.length})} · {t('reader.minutes',{count:it.minutes})}</small></span>
-            {it.id === issue.id && <Check size={19}/>}
-          </button>
-          {typeof sessionId === 'string' && <button className="br-icon" title={t('reader.viewEditor')}
-            aria-label={[t('reader.viewEditor'),date,edition,time].join(' · ')}
-            onClick={() => { close(); onOpen(sessionId) }}><ArrowUpRight size={17}/></button>}
-        </div>
-      })}
-    </Sheet>}
+    {overlay === 'issues' && <IssuePicker issues={snapshot.issues} current={issue.id} close={close}
+      select={switchIssue} jump={id => { asking.setError(''); jump(id) }} open={onOpen}/>}
     {source && <Sheet title={t('reader.sources')} close={close}><Sources story={source}/></Sheet>}
     {overlay === 'choose' && <Sheet title={t('reader.selectStories')} close={close}>
       {allStories.map(({story: item, issue: it, index:i}) => {
