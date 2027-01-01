@@ -3,6 +3,11 @@
 /TODO.md
 /Task-State.md
 
+# 本地环境配置与凭据
+.npmrc
+.env
+.credentials.yaml
+
 # Dependencies, build output and isolated DSH preview
 /node_modules/
 /lib/
