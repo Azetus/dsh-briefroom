@@ -1,4 +1,4 @@
-name: Build and stage npm package
+name: Build, upload release asset and stage npm package
 
 on:
   workflow_dispatch:
@@ -51,6 +51,50 @@ jobs:
           path: ${{ steps.package.outputs.path }}
           if-no-files-found: error
           retention-days: 14
+
+  upload-release:
+    name: Attach offline package to GitHub Release
+    needs: build
+    if: github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dsh-briefroom
+          path: bundles
+      - name: Verify and attach the release package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+          BRIEFROOM_SHA256: ${{ needs.build.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob dotglob
+          file="dsh-briefroom-${TAG#v}.tgz"
+          files=(bundles/*)
+          if (( ${#files[@]} != 1 )) || [[ ! -f "bundles/$file" ]]; then
+            echo "::error::Expected exactly one package named $file"
+            exit 1
+          fi
+          printf '%s  %s\n' "$BRIEFROOM_SHA256" "bundles/$file" | sha256sum --check
+
+          assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          if grep -Fxq -- "$file" <<< "$assets"; then
+            gh release download "$TAG" --pattern "$file" --dir existing
+            if ! cmp -s "bundles/$file" "existing/$file"; then
+              echo "::error::Release asset $file differs from the build. Refusing to overwrite it."
+              exit 1
+            fi
+            echo "Identical release asset already exists. Skipping upload."
+          else
+            gh release upload "$TAG" "bundles/$file"
+          fi
 
   stage:
     needs: build
