@@ -25,8 +25,8 @@ DSH 重启后，简报室只尝试补发最近错过的一期。补刊有效期�
 
 > 简报室沿用你在 DSH「网页搜索与获取」中选择的提供方。使用 DeepSeek Search API 或 DeepSeek Fetch API 可能产生额外费用。
 
-- **npm 安装**　使用包名 `dsh-briefroom` 安装最新版，也可以指定版本，例如 `dsh-briefroom@0.1.0`。
-- **离线安装**　将 `.tgz` 安装包复制到运行 DSH 的电脑上，无需解压。如果还没有安装包，可以在联网的电脑上运行 `npm pack dsh-briefroom@0.1.0` 获取。
+- **npm 安装**　使用包名 `dsh-briefroom` 安装最新版，也可以指定版本，例如 `dsh-briefroom@0.1.1`。
+- **离线安装**　将 `.tgz` 安装包复制到运行 DSH 的电脑上，无需解压。如果还没有安装包，可以在联网的电脑上运行 `npm pack dsh-briefroom@0.1.1` 获取。
 
 ### DSH 官方桌面版
 

@@ -25,8 +25,8 @@ Install DSH `0.4.0-rc.1` or later. For the Web UI, make sure you can run `dsh` i
 
 > Briefroom uses the providers you select in DSH’s **Web search and fetch** settings. DeepSeek Search API and DeepSeek Fetch API may incur additional charges.
 
-- **npm** — Install `dsh-briefroom` for the latest version, or specify a version such as `dsh-briefroom@0.1.0`.
-- **Offline** — Copy the `.tgz` package to the machine running DSH without extracting it. If you need the package, run `npm pack dsh-briefroom@0.1.0` on a machine with internet access.
+- **npm** — Install `dsh-briefroom` for the latest version, or specify a version such as `dsh-briefroom@0.1.1`.
+- **Offline** — Copy the `.tgz` package to the machine running DSH without extracting it. If you need the package, run `npm pack dsh-briefroom@0.1.1` on a machine with internet access.
 
 ### DSH Desktop
 
